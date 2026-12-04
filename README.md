@@ -20,6 +20,7 @@ reports are published with identifiers removed:
 
 | Run | Image | Result | Evidence |
 |---|---|---|---|
+| **Boot .27 A: first start of PEP 3.0.0.27** | `D2` | **PASS**, all main criteria: install exit 0, `pnputil` 3010; build `0x3001b`, EPSS and TSENS-cap modules present but off; k3 and k4 (after 705 s) values same as .22; touch, scrolling and BT headphones OK; no WHEA / 41 / 1001 / 6008, no dumps; two clean shutdowns | [docs/boot-reports/p27a.md](docs/boot-reports/p27a.md) |
 | **D2-b: first start of PEP 3.0.0.25** | `D2` | **PASS**, all main criteria: build `0x30019` with all new modes 0; k1 and k2 (after 703 s) values same as .22; touch, scrolling and BT headphones OK; no WHEA / 41 / 1001 / 6008, no dumps; clean shutdown | [docs/boot-reports/d2b.md](docs/boot-reports/d2b.md) |
 | **Install 25: `pipapep` 3.0.0.25 installed** | `D2` | **PASS**, all main criteria: install script exit 0, `pnputil` 3010 (reboot needed), proven by the install log; no WHEA / 41 / 1001 / 6008, no new dumps; Wi-Fi service at Start=4; clean shutdown | [docs/boot-reports/install-25.md](docs/boot-reports/install-25.md) |
 | **Boot 7: Wi-Fi in one step (`wifi-on`)** | `win-r13` | **PASS by maintainer decision.** Both gates OK, one attempt, 11 steps in order, `qcwlan` back at Start=4; heartbeat largest gap **2.22 s**; probes **39/40** (97.5 %) over 19 min; **WHEA 0**, no new dumps, clean shutdown. The analyser said FAIL on duration only (21 min < 30 min): the run was shortened on purpose, 60 min were already proven in boot 6 | [docs/boot-reports/boot7.md](docs/boot-reports/boot7.md) |
@@ -44,7 +45,7 @@ Legend: ✅ works (hardware evidence) · 🔧 works with limitations or a workar
 | Power and volume buttons | ✅ | ACPI button device; checked by the maintainer. |
 | Backlight / brightness | ✅ | Own driver `pipabl` for the KTZ8866 over I2C (GENI, direct FIFO); level survives reboot ([drivers/pipabl](drivers/pipabl/)). |
 | RTC | 🔧 | `PipaRtcTimeDxe` provides the real PM8150 RTC time to Windows; correct on the boots checked, no long-term test. |
-| Power management (PEP) | ✅ | Own platform extension plugin `pipapep` 3.0.0.22 in daily use (CPU performance states, thermal sampling, BT clock). 3.0.0.25 (RPMh/cmd-db read module, modes off) running since D2-b; .26/.27 next. Source: [drivers/pipapep](drivers/pipapep/) (MIT). See [pep](docs/findings/pep.md). |
+| Power management (PEP) | ✅ | Own platform extension plugin `pipapep` (CPU performance states, thermal sampling, BT clock): 3.0.0.22 was the daily build; 3.0.0.27 running since .27 A (EPSS and TSENS-cap modules present, off); next: EPSS read mode. Source: [drivers/pipapep](drivers/pipapep/) (MIT). See [pep](docs/findings/pep.md). |
 | USB (OTG host) | ✅ | Hub, keyboard, mass storage, phone tethering via INF-only packages over inbox drivers ([drivers/inf-only](drivers/inf-only/)). USB-C PD controller intentionally disabled. |
 | Charging | 🔧 | Charges in Windows, but only ~1–2.2 W: the Qualcomm battery manager applies the "USB3 900 mA" input limit because no Type-C layer runs. Register-level analysis done, nothing written to the PMIC. See [charging-900ma](docs/findings/charging-900ma.md). |
 | Battery level | 🔧 | Percentage shown; capacity not calibrated. A WMI battery query crashes Windows (0x1000007E) and is avoided. |
