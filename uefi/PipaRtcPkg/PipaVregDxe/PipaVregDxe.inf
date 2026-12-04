@@ -1,0 +1,41 @@
+## @file
+#  UEFI-D2: RPMh vote for PM8150 L16A (QCA6390 vddasd) from the APPS HLOS DRV, + read-only diagnostics.
+#  Uses the RpmhDxe / CmdDbDxe binaries already in the image. Kill switch: \EFI\pipa\vreg-off.
+#  Copyright (c) 2026 cag56
+#  SPDX-License-Identifier: MIT
+##
+
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = PipaVregDxe
+  FILE_GUID      = 3f8e2a61-4c7d-4b9e-a15f-7d2c90e4b5a8
+  MODULE_TYPE    = DXE_DRIVER
+  VERSION_STRING = 1.0
+  ENTRY_POINT    = PipaVregDxeEntry
+
+[Sources]
+  PipaVregDxe.c
+  PipaQcomRpmh.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  PipaRtcPkg/PipaRtcPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DxeServicesTableLib
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gEfiSimpleFileSystemProtocolGuid     ## CONSUMES
+  gEfiVariableArchProtocolGuid         ## CONSUMES
+  gEfiVariableWriteArchProtocolGuid    ## CONSUMES
+  gPipaQcomRpmhProtocolGuid            ## CONSUMES
+  gPipaQcomCmdDbProtocolGuid           ## CONSUMES
+
+[Depex]
+  gEfiVariableArchProtocolGuid AND gEfiVariableWriteArchProtocolGuid AND gPipaQcomRpmhProtocolGuid AND gPipaQcomCmdDbProtocolGuid

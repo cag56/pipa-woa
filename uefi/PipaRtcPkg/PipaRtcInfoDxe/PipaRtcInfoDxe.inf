@@ -1,0 +1,38 @@
+## @file
+#  Publish the Qualcomm RTCInfo UEFI variable (PM8150 RTC offset) for Windows on pipa.
+#  Copyright (c) 2026 cag56
+#  SPDX-License-Identifier: MIT
+##
+
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = PipaRtcInfoDxe
+  FILE_GUID      = a8764c9b-ba90-423e-b083-d1d123ee850b
+  MODULE_TYPE    = DXE_DRIVER
+  VERSION_STRING = 1.0
+  ENTRY_POINT    = PipaRtcInfoDxeEntry
+
+[Sources]
+  PipaRtcInfoDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid         ## CONSUMES
+  gEfiFirmwareVolume2ProtocolGuid     ## CONSUMES
+  gEfiSimpleFileSystemProtocolGuid    ## CONSUMES
+  gEfiVariableArchProtocolGuid        ## CONSUMES
+  gEfiVariableWriteArchProtocolGuid   ## CONSUMES
+
+[Depex]
+  gEfiVariableArchProtocolGuid AND gEfiVariableWriteArchProtocolGuid

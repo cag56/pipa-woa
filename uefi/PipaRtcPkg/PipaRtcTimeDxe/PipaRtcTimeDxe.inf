@@ -1,0 +1,40 @@
+## @file
+#  Real gRT->GetTime for pipa: PM8150 RTC counter (SPMI arbiter v5 observer) + RTCInfo offset, UTC.
+#  Copyright (c) 2026 cag56
+#  SPDX-License-Identifier: MIT
+##
+
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = PipaRtcTimeDxe
+  FILE_GUID      = 13492466-23cd-47e0-84e6-0eb53e0ebbc9
+  MODULE_TYPE    = DXE_RUNTIME_DRIVER
+  VERSION_STRING = 1.0
+  ENTRY_POINT    = PipaRtcTimeDxeEntry
+
+[Sources]
+  PipaRtcTimeDxe.c
+  PipaTimeConv.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DxeServicesTableLib
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Guids]
+  gEfiEventExitBootServicesGuid        ## CONSUMES ## Event
+  gEfiEventVirtualAddressChangeGuid    ## CONSUMES ## Event
+
+[Protocols]
+  gEfiRealTimeClockArchProtocolGuid    ## CONSUMES
+  gEfiVariableArchProtocolGuid         ## CONSUMES
+
+[Depex]
+  gEfiRealTimeClockArchProtocolGuid AND gEfiVariableArchProtocolGuid

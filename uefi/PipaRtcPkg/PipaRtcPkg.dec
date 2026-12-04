@@ -1,0 +1,15 @@
+## @file
+#  pipa UEFI add-ons (binary-patched into the randomux69 Mu-Silicium image).
+#  Copyright (c) 2026 cag56
+#  SPDX-License-Identifier: MIT
+##
+[Defines]
+  DEC_SPECIFICATION = 0x00010005
+  PACKAGE_NAME      = PipaRtcPkg
+  PACKAGE_GUID      = d082ac45-6c4e-422a-a4f9-be510b3d291b
+  PACKAGE_VERSION   = 1.0
+
+[Protocols]
+  ## Qualcomm binaries in the randomux69 image (RpmhDxe, CmdDbDxe); interop only, see PipaVregDxe/PipaQcomRpmh.h
+  gPipaQcomRpmhProtocolGuid  = { 0xe1d0b573, 0xf29f, 0x495d, { 0x93, 0x52, 0xca, 0x0d, 0xd4, 0x2a, 0x0a, 0x74 } }
+  gPipaQcomCmdDbProtocolGuid = { 0x1c34f691, 0xd33d, 0x4e14, { 0xb8, 0xf8, 0x32, 0xc6, 0xc0, 0x29, 0xe9, 0x5b } }

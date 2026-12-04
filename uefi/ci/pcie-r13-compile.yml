@@ -1,0 +1,57 @@
+name: pcie-r13-compile
+
+# Compile check of PipaPcieDxe (mode 8 = r12, mode 7, and r13 = BDF_WRITE) on the r13 branch. No image, no artifact: the .efi for images is built locally
+# (check-r13win.sh compares bit by bit, the CodeView path of a CI build differs). uefi-w2.yml is independent of this file.
+
+on:
+  push:
+    branches: [ uefi-d3-r13 ]
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      EDK2_TAG: edk2-stable202405
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu uuid-dev build-essential python3
+
+      - name: edk2 + BaseTools
+        run: |
+          git clone --depth 1 --branch "$EDK2_TAG" https://github.com/tianocore/edk2.git edk2
+          git -C edk2 submodule update --init --depth 1 BaseTools/Source/C/BrotliCompress/brotli MdePkg/Library/MipiSysTLib/mipisyst
+          make -C edk2/BaseTools -j"$(nproc)"
+
+      - name: Compile PipaPcieDxe
+        run: |
+          export WORKSPACE="$GITHUB_WORKSPACE"
+          export PACKAGES_PATH="$GITHUB_WORKSPACE/edk2:$GITHUB_WORKSPACE"
+          export EDK_TOOLS_PATH="$GITHUB_WORKSPACE/edk2/BaseTools"
+          export GCC5_AARCH64_PREFIX=aarch64-linux-gnu-
+          source edk2/edksetup.sh BaseTools
+          b() { rm -rf Build; build -a AARCH64 -t GCC5 -b RELEASE -p PipaRtcPkg/PipaRtcPkg.dsc -n "$(nproc)" -m PipaRtcPkg/PipaPcieDxe/PipaPcieDxe.inf \
+            -D PIPA_PCIE_MAX_STEP=9 -D PIPA_D3F_SSDT=1 -D PIPA_D3F_OEMID=1 "$@"; }
+          b -D PIPA_PCIE_SMMU_BYPASS=7 -D PIPA_PCIE_HALT=1
+          b -D PIPA_PCIE_SMMU_BYPASS=8 -D PIPA_PCIE_HALT=1
+          sha256sum Build/PipaRtcPkg/RELEASE_GCC5/AARCH64/PipaPcieDxe.efi
+          b -D PIPA_PCIE_SMMU_BYPASS=8 -D PIPA_PCIE_HALT=0 -D PIPA_PCIE_SMMU8_WIN=1
+          sha256sum Build/PipaRtcPkg/RELEASE_GCC5/AARCH64/PipaPcieDxe.efi
+          b -D PIPA_PCIE_SMMU_BYPASS=8 -D PIPA_PCIE_HALT=0 -D PIPA_PCIE_SMMU8_WIN=1 -D PIPA_PCIE_BDF_WRITE=1
+          sha256sum Build/PipaRtcPkg/RELEASE_GCC5/AARCH64/PipaPcieDxe.efi
+          # mode 8 without HALT must not compile, and for the right reason
+          if b -D PIPA_PCIE_SMMU_BYPASS=8 -D PIPA_PCIE_HALT=0 > nohalt.log 2>&1; then echo "mode 8 compiled without HALT"; exit 1; fi
+          grep -m1 'PIPA_PCIE_SMMU_BYPASS=8 is a diagnostic' nohalt.log
+          if b -D PIPA_PCIE_SMMU_BYPASS=8 -D PIPA_PCIE_HALT=1 -D PIPA_PCIE_SMMU8_WIN=1 > winhalt.log 2>&1; then echo "SMMU8_WIN compiled with HALT"; exit 1; fi
+          grep -m1 'PIPA_PCIE_SMMU8_WIN=1 needs' winhalt.log
+          if b -D PIPA_PCIE_SMMU_BYPASS=8 -D PIPA_PCIE_HALT=1 -D PIPA_PCIE_BDF_WRITE=1 > bdf1.log 2>&1; then echo "BDF_WRITE compiled without SMMU8_WIN"; exit 1; fi
+          grep -m1 'PIPA_PCIE_BDF_WRITE=1 needs' bdf1.log
+          if b -D PIPA_PCIE_SMMU_BYPASS=8 -D PIPA_PCIE_HALT=0 -D PIPA_PCIE_SMMU8_WIN=1 -D PIPA_PCIE_BLOCKER=1 -D PIPA_PCIE_BDF_WRITE=1 > bdf2.log 2>&1; then echo "BDF_WRITE compiled with BLOCKER"; exit 1; fi
+          grep -m1 'PIPA_PCIE_BDF_WRITE=1 needs' bdf2.log

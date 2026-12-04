@@ -1,0 +1,57 @@
+## @file
+#  UEFI-D3: PCIe0 bring-up for QCA6390 (pipa, SM8250) with the Linux v7.1 sequence, steps S0..S9.
+#  Build switches: -D PIPA_PCIE_MAX_STEP=3|5|8|9 (D3a|D3b|D3c|D3d), PIPA_PCIE_VOTE_L16A, PIPA_PCIE_BLOCKER,
+#  PIPA_PCIE_PROBE_MIRROR, PIPA_PCIE_SMMU_BYPASS, PIPA_PCIE_HALT. r3: no file system access at all; progress on ConOut + volatile variable PipaPcieStatus.
+#  r6: PIPA_D3F_SSDT (install SSDT PIPAPCI0 = ACPI v30 after S9 OK), PIPA_D3F_OEMID (FADT OemId -> NXPMX6), step S12.
+#  r7: PIPA_D3F_OSC0 (embed ACPI v30b = _OSC CTRL 0 instead of v30).
+#  r8: PIPA_PCIE_SMMU_BYPASS=4 (context bank first, no S2CR BYPASS probe; reserve image); modes 0..3 = r7 binary.
+#  r9: PIPA_PCIE_SMMU_BYPASS=5 (two exact SMRs in the lowest free indices, never the last one); mode 4 = r8 binary.
+#  r10: PIPA_PCIE_SMMU_BYPASS=6 (two exact SMRs routed to the display context bank, which is only read); mode 5 = r9 binary.
+#  r11: PIPA_PCIE_SMMU_BYPASS=7 (r10 + S9b read of the BDF->SID table, stricter write filter, VA64=0 refused unless HALT); mode 6 = r10 binary.
+#  r12: PIPA_PCIE_SMMU_BYPASS=8 (only with PIPA_PCIE_HALT=1: S11 = the minimal SMMU access set, each one printed before it is made); mode 7 = r11 binary.
+#  r12w: the same without HALT, only with PIPA_PCIE_SMMU8_WIN=1: third SMR/S2CR scan after both pairs, S12 only after a clean CREATED; mode 8 HALT = r12 binary.
+#  r13: r12w + PIPA_PCIE_BDF_WRITE=1: S9b writes the BDF->SID table (PARF + 0x2000..0x23FC) before S10; default 0 = r12w.
+#  Copyright (c) 2026 cag56
+#  SPDX-License-Identifier: MIT
+##
+
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = PipaPcieDxe
+  FILE_GUID      = 9b4e1c27-6a3d-4f85-b2e9-0c7d5a18f364
+  MODULE_TYPE    = DXE_DRIVER
+  VERSION_STRING = 1.0
+  ENTRY_POINT    = PipaPcieDxeEntry
+
+[Sources]
+  PipaPcieDxe.c
+  PipaPcieRegs.h
+  PipaPciePhyTbl.h
+  PipaPci0Ssdt.h
+  PipaPci0SsdtOsc0.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  PipaRtcPkg/PipaRtcPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DxeServicesTableLib
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gEfiVariableArchProtocolGuid         ## CONSUMES
+  gEfiVariableWriteArchProtocolGuid    ## CONSUMES
+  gPipaQcomRpmhProtocolGuid            ## CONSUMES
+  gPipaQcomCmdDbProtocolGuid           ## CONSUMES
+  gEfiAcpiTableProtocolGuid            ## SOMETIMES_CONSUMES (r6 D3f; located at ReadyToBoot, not in the depex)
+
+[Guids]
+  gEfiAcpi20TableGuid                  ## SOMETIMES_CONSUMES ## SystemTable (r6 D3f: RSDP -> XSDT readback)
+
+[Depex]
+  gEfiVariableArchProtocolGuid AND gEfiVariableWriteArchProtocolGuid AND gPipaQcomRpmhProtocolGuid AND gPipaQcomCmdDbProtocolGuid

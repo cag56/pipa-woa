@@ -1,0 +1,161 @@
+name: uefi-w2
+
+# Wave 2: binary-patch the randomux69 pipa UEFI image (sha256 312a1efd...).
+#   UEFI-A = base + MCFG (RAW section in AcpiTables FFS), no IORT
+#   UEFI-B = A + PipaRtcInfoDxe (RTCInfo variable from \EFI\pipa\RTCInfo.bin or baked default)
+# Only builds files. Testing is `fastboot boot` by the maintainer; never flash.
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      EDK2_TAG: edk2-stable202405
+      BASE_SHA: 312a1efd264bd5f1261afe6fad79fa431a1d7d4caf82362ddaec742a001b1d22
+      B_SHA: fe04a0c9988876eab85352f05c24765bea47c21df6005490d0ebba353cf797b0
+      C_SHA: cf9aa43ad17a1feaa0520ee976cefaa6f936f5a67b880b136b4837342ecb4367
+      # UEFI-D1 = C + GIC MSI Frame (INTID 0x320..0x37F, downstream pcie0..2 MSI SPIs, free in the live DT)
+      MSI_BASE: '0x17A10000'
+      MSI_SPI_BASE: '0x320'
+      MSI_SPI_COUNT: '0x60'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify inputs
+        run: |
+          cd base && sha256sum -c SHA256SUMS && cd ../acpi && sha256sum -c SHA256SUMS
+          xxd ../rtc/RTCInfo-default.bin
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential python3 xxd
+          which iasl aarch64-linux-gnu-gcc
+
+      - name: edk2 + BaseTools
+        run: |
+          git clone --depth 1 --branch "$EDK2_TAG" https://github.com/tianocore/edk2.git edk2
+          git -C edk2 submodule update --init --depth 1 BaseTools/Source/C/BrotliCompress/brotli MdePkg/Library/MipiSysTLib/mipisyst
+          make -C edk2/BaseTools -j"$(nproc)"
+
+      - name: Build PipaRtcInfoDxe (AARCH64 RELEASE GCC5)
+        run: |
+          export WORKSPACE="$GITHUB_WORKSPACE"
+          export PACKAGES_PATH="$GITHUB_WORKSPACE/edk2:$GITHUB_WORKSPACE"
+          export EDK_TOOLS_PATH="$GITHUB_WORKSPACE/edk2/BaseTools"
+          export GCC5_AARCH64_PREFIX=aarch64-linux-gnu-
+          source edk2/edksetup.sh BaseTools
+          build -a AARCH64 -t GCC5 -b RELEASE -p PipaRtcPkg/PipaRtcPkg.dsc -n "$(nproc)"
+          mkdir -p prod && cp Build/PipaRtcPkg/RELEASE_GCC5/AARCH64/PipaRtcInfoDxe.efi Build/PipaRtcPkg/RELEASE_GCC5/AARCH64/PipaRtcTimeDxe.efi prod/
+          find Build/PipaRtcPkg/RELEASE_GCC5/AARCH64 -path '*OUTPUT/PipaRtc*Dxe.depex' -exec cp {} prod/ \;
+          ls -la prod
+          # QEMU-only variant of PipaRtcTimeDxe with a fixed raw counter (never goes into an image)
+          build -a AARCH64 -t GCC5 -b RELEASE -p PipaRtcPkg/PipaRtcPkg.dsc -n "$(nproc)" -D PIPA_FAKE_RAW=14621873
+          mkdir -p fake && cp Build/PipaRtcPkg/RELEASE_GCC5/AARCH64/PipaRtcTimeDxe.efi fake/PipaRtcTimeDxe-fake.efi
+          # UEFI-D2: PipaVregDxe (L16A RPMh vote) and its diagnostics-only twin (D2-dry, never votes)
+          build -a AARCH64 -t GCC5 -b RELEASE -p PipaRtcPkg/PipaRtcPkg.dsc -n "$(nproc)" -m PipaRtcPkg/PipaVregDxe/PipaVregDxe.inf
+          cp Build/PipaRtcPkg/RELEASE_GCC5/AARCH64/PipaVregDxe.efi prod/
+          find Build/PipaRtcPkg/RELEASE_GCC5/AARCH64 -path '*OUTPUT/PipaVregDxe.depex' -exec cp {} prod/ \;
+          build -a AARCH64 -t GCC5 -b RELEASE -p PipaRtcPkg/PipaRtcPkg.dsc -n "$(nproc)" -m PipaRtcPkg/PipaVregDxe/PipaVregDxe.inf -D PIPA_VREG_DRY=1
+          mkdir -p dry && cp Build/PipaRtcPkg/RELEASE_GCC5/AARCH64/PipaVregDxe.efi dry/PipaVregDxe-dry.efi
+          python3 -I tools/check_vote.py dry/PipaVregDxe-dry.efi --expect absent && python3 -I tools/check_vote.py prod/PipaVregDxe.efi --expect present
+
+      - name: Patch images
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          LZ="$GITHUB_WORKSPACE/edk2/BaseTools/Source/C/bin/LzmaCompress"
+          EFI=prod/PipaRtcInfoDxe.efi; DEPEX=prod/PipaRtcInfoDxe.depex
+          GUID=$(sed -n 's/^ *FILE_GUID *= *//p' PipaRtcPkg/PipaRtcInfoDxe/PipaRtcInfoDxe.inf | tr -d '\r ')
+          TEFI=prod/PipaRtcTimeDxe.efi; TDEPEX=prod/PipaRtcTimeDxe.depex
+          TGUID=$(sed -n 's/^ *FILE_GUID *= *//p' PipaRtcPkg/PipaRtcTimeDxe/PipaRtcTimeDxe.inf | tr -d '\r ')
+          test -s "$EFI" && test -s "$DEPEX" && test -n "$GUID" && test -s "$TEFI" && test -s "$TDEPEX" && test -n "$TGUID"
+          cp "$EFI" "$DEPEX" "$TEFI" "$TDEPEX" fake/PipaRtcTimeDxe-fake.efi out/
+          python3 -I tools/w2patch.py --base base/pipa_uefi-v1.img --base-sha256 "$BASE_SHA" --lzma "$LZ" \
+            --mcfg acpi/pipa-MCFG.aml --out out/pipa_uefi-A.img --report out/A-report.txt
+          python3 -I tools/w2patch.py --base base/pipa_uefi-v1.img --base-sha256 "$BASE_SHA" --lzma "$LZ" \
+            --mcfg acpi/pipa-MCFG.aml \
+            --dxe-efi "$EFI" --dxe-depex "$DEPEX" --dxe-guid "$GUID" --dxe-name PipaRtcInfoDxe \
+            --dxe-raw rtc/RTCInfo-default.bin \
+            --out out/pipa_uefi-B.img --report out/B-report.txt
+          python3 -I tools/w2patch.py --base out/pipa_uefi-B.img --base-sha256 "$B_SHA" --lzma "$LZ" \
+            --dxe-efi "$TEFI" --dxe-depex "$TDEPEX" --dxe-guid "$TGUID" --dxe-name PipaRtcTimeDxe \
+            --out out/pipa_uefi-C.img --report out/C-report.txt
+          test "$(sha256sum out/pipa_uefi-C.img | cut -d' ' -f1)" = "$C_SHA"
+          # D1 = C + MSI Frame
+          python3 -I tools/acpicheck.py --outdir out/acpi-c out/pipa_uefi-C.img > /dev/null || true
+          python3 -I tools/madt_msi.py --in out/acpi-c/pipa_uefi-C/APIC.aml --out out/pipa-APIC-msi.aml \
+            --base "$MSI_BASE" --spi-base "$MSI_SPI_BASE" --spi-count "$MSI_SPI_COUNT"
+          cmp out/pipa-APIC-msi.aml acpi/pipa-APIC-msi.aml
+          python3 -I tools/w2patch.py --base out/pipa_uefi-C.img --base-sha256 "$C_SHA" --lzma "$LZ" \
+            --acpi-replace acpi/pipa-APIC-msi.aml --out out/pipa_uefi-D1.img --report out/D1-report.txt
+          D1_SHA=$(sha256sum out/pipa_uefi-D1.img | cut -d' ' -f1)
+          VEFI=prod/PipaVregDxe.efi; VDEPEX=prod/PipaVregDxe.depex
+          VGUID=$(sed -n 's/^ *FILE_GUID *= *//p' PipaRtcPkg/PipaVregDxe/PipaVregDxe.inf | tr -d '\r ')
+          cp "$VEFI" "$VDEPEX" dry/PipaVregDxe-dry.efi out/
+          # D2 = D1 + PipaVregDxe; D2-dry = D1 + diagnostics-only PipaVregDxe
+          python3 -I tools/w2patch.py --base out/pipa_uefi-D1.img --base-sha256 "$D1_SHA" --lzma "$LZ" \
+            --dxe-efi "$VEFI" --dxe-depex "$VDEPEX" --dxe-guid "$VGUID" --dxe-name PipaVregDxe \
+            --out out/pipa_uefi-D2.img --report out/D2-report.txt
+          python3 -I tools/w2patch.py --base out/pipa_uefi-D1.img --base-sha256 "$D1_SHA" --lzma "$LZ" \
+            --dxe-efi dry/PipaVregDxe-dry.efi --dxe-depex "$VDEPEX" --dxe-guid "$VGUID" --dxe-name PipaVregDxe \
+            --out out/pipa_uefi-D2dry.img --report out/D2dry-report.txt
+
+      - name: ACPI / structure check
+        run: |
+          set -euo pipefail
+          python3 -I tools/acpicheck.py --outdir out/acpi base/pipa_uefi-v1.img out/pipa_uefi-A.img out/pipa_uefi-B.img | tee out/acpicheck-base.md
+          python3 -I tools/acpicheck.py --outdir out/acpi-ab out/pipa_uefi-A.img out/pipa_uefi-B.img | tee out/acpicheck-A-vs-B.md
+          python3 -I tools/acpicheck.py --outdir out/acpi-bc out/pipa_uefi-B.img out/pipa_uefi-C.img | tee out/acpicheck-B-vs-C.md
+          cd out/acpi
+          for d in */; do (cd "$d" && for t in *.aml; do iasl -d "$t" >/dev/null 2>&1 || echo "iasl failed $d$t"; done); done
+          for t in pipa_uefi-v1/*.dsl; do n=$(basename "$t"); for x in pipa_uefi-A pipa_uefi-B; do
+            diff -u -I 'Disassembly of' -I 'AML/ASL+ Disassembler version' "$t" "$x/$n" > "../diff-$x-$n.txt" && echo "$x $n: no diff" || echo "$x $n: DIFF"; done; done
+          cd ../acpi-bc
+          for d in */; do (cd "$d" && for t in *.aml; do iasl -d "$t" >/dev/null 2>&1; done); done
+          for t in pipa_uefi-B/*.dsl; do n=$(basename "$t")
+            diff -u -I 'Disassembly of' -I 'AML/ASL+ Disassembler version' "$t" "pipa_uefi-C/$n" > "../diff-B-vs-C-$n.txt" && echo "C vs B $n: no diff" || { echo "C vs B $n: DIFF"; exit 1; }; done
+
+      - name: ACPI / structure check D1, D2
+        run: |
+          set -euo pipefail
+          python3 -I tools/acpicheck.py --outdir out/acpi-cd1 --expect-changed APIC out/pipa_uefi-C.img out/pipa_uefi-D1.img | tee out/acpicheck-C-vs-D1.md
+          python3 -I tools/acpicheck.py --outdir out/acpi-d1d2 out/pipa_uefi-D1.img out/pipa_uefi-D2.img out/pipa_uefi-D2dry.img | tee out/acpicheck-D1-vs-D2.md
+          iasl -d out/acpi-cd1/pipa_uefi-D1/APIC.aml >/dev/null 2>&1
+          grep -A8 'Generic MSI Frame' out/acpi-cd1/pipa_uefi-D1/APIC.dsl | tee out/D1-msi-frame.txt
+
+      - name: Host test of the unix->civil conversion
+        run: |
+          set -o pipefail
+          bash tests/timeconv-test.sh | tee out/timeconv-test.txt
+
+      - name: QEMU functional test of PipaRtcInfoDxe (AAVMF + UEFI Shell)
+        run: |
+          set -o pipefail
+          sudo apt-get install -y --no-install-recommends qemu-system-arm qemu-efi-aarch64 mtools dosfstools
+          bash tests/qemu-dxe-test.sh "$GITHUB_WORKSPACE/out/PipaRtcInfoDxe.efi" "$RUNNER_TEMP/qemu" | tee out/qemu-dxe-test.txt
+          cp "$RUNNER_TEMP"/qemu/run*.log.txt out/ || true
+          bash tests/qemu-time-test.sh "$GITHUB_WORKSPACE/out/PipaRtcInfoDxe.efi" "$GITHUB_WORKSPACE/out/PipaRtcTimeDxe-fake.efi" "$GITHUB_WORKSPACE/out/PipaRtcTimeDxe.efi" "$RUNNER_TEMP/qtime" | tee out/qemu-time-test.txt
+          cp "$RUNNER_TEMP"/qtime/run*.log.txt out/ || true
+
+      - name: Build info
+        run: |
+          {
+            echo "repo commit: $GITHUB_SHA"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "edk2: $EDK2_TAG $(git -C edk2 rev-parse HEAD)"
+            aarch64-linux-gnu-gcc --version | head -1
+            python3 --version
+            iasl -v 2>&1 | grep -i version | head -1
+            cd out && sha256sum pipa_uefi-A.img pipa_uefi-B.img pipa_uefi-C.img pipa_uefi-D1.img pipa_uefi-D2.img pipa_uefi-D2dry.img PipaVregDxe.efi PipaVregDxe-dry.efi PipaVregDxe.depex PipaRtcInfoDxe.efi PipaRtcInfoDxe.depex PipaRtcTimeDxe.efi PipaRtcTimeDxe.depex PipaRtcTimeDxe-fake.efi
+          } | tee out/BUILD-ENV.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pipa-uefi-w2
+          path: out/**
+          if-no-files-found: error
