@@ -1,0 +1,81 @@
+name: build-drivers
+
+# Builds the published Windows drivers (ARM64, Release, unsigned) and creates catalogs with Inf2Cat.
+# Nothing is signed here; test-signing is done locally by whoever installs the drivers.
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [ 'drivers/**', '.github/workflows/drivers.yml' ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        drv: [ pipabl, pipaaw, pipasmmu, pipadsp ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install WDK
+        shell: pwsh
+        run: |
+          choco install windowsdriverkit11 -y --no-progress
+          $vsix = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Vsix" -Recurse -Filter *.vsix -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($vsix) {
+            $installer = (Get-ChildItem "C:\Program Files*\Microsoft Visual Studio\2022\*\Common7\IDE\VSIXInstaller.exe" | Select-Object -First 1).FullName
+            & $installer /quiet /admin $vsix.FullName
+          }
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build
+        shell: cmd
+        run: msbuild drivers\${{ matrix.drv }}\${{ matrix.drv }}.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:SignMode=Off /m
+
+      - name: pipadsp - exactly one SMC, in its own section
+        if: matrix.drv == 'pipadsp'
+        shell: pwsh
+        run: |
+          $sys = Get-ChildItem -Recurse drivers\pipadsp -Filter pipadsp.sys | Select-Object -First 1
+          python -I drivers\pipadsp\tools\no_smc.py --selftest
+          python -I drivers\pipadsp\tools\no_smc.py --expect 1 --section DSPSMC $sys.FullName
+
+      - name: Collect and Inf2Cat
+        shell: pwsh
+        run: |
+          $d = "${{ matrix.drv }}"
+          New-Item -ItemType Directory -Force out\$d | Out-Null
+          $sys = Get-ChildItem -Recurse drivers\$d -Filter "$d.sys" | Select-Object -First 1
+          if (-not $sys) { throw "$d.sys not built" }
+          Copy-Item $sys.FullName out\$d\
+          Get-ChildItem drivers\$d -Filter *.inf | Copy-Item -Destination out\$d\
+          if (Get-ChildItem out\$d -Filter *.inf) {
+            $i2c = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter Inf2Cat.exe |
+                   Where-Object { $_.FullName -match '\\x86\\' } | Select-Object -First 1
+            & $i2c.FullName /driver:"$PWD\out\$d" /os:10_CO_ARM64 /uselocaltime
+            if ($LASTEXITCODE -ne 0) { throw "Inf2Cat exit $LASTEXITCODE" }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.drv }}-arm64-unsigned
+          path: out/**
+          if-no-files-found: error
+
+  host-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cross toolchain and QEMU user mode
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu qemu-user
+      - name: pipasmmu host tests
+        run: bash drivers/pipasmmu/tests/run.sh
+      - name: pipadsp host tests and mutants
+        run: |
+          python3 -I drivers/pipadsp/test/dspmut.py
+          DSP_TWIN_CC=aarch64-linux-gnu-gcc DSP_TWIN_RUN=qemu-aarch64 python3 -I drivers/pipadsp/test/dspmut.py --twin-only
