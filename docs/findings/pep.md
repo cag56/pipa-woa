@@ -1,6 +1,6 @@
 # pipapep: our own Platform Extension Plugin for SM8250
 
-pipapep source is not published yet; see the README. This page describes design, behaviour, versions and evidence only.
+Source: [drivers/pipapep](../../drivers/pipapep/). This page describes design, behaviour, versions and evidence only.
 
 Status (2026-12-04): 3.0.0.22 r2 is the production build and passed the D2-a boot. 3.0.0.25, .26 and .27 are built, reviewed and unit-tested on the host, **not installed**. Every new module is off by default.
 

@@ -12,7 +12,7 @@ at power-off ([qcwlan-on-pipa](findings/qcwlan-on-pipa.md)).
   present, BDF table `BDF_OK` for this boot).
 - Then: make the gate check automatic at logon, with the safe fallback (driver stays disabled if a gate fails).
 - Bluetooth: remove the cold-boot race with the PEP so that BT comes up without the workaround on three cold boots in
-  a row ([bt-cold-boot-race](findings/bt-cold-boot-race.md)); then test Wi-Fi and BT A2DP together.
+  a row ([bt-cold-boot-race](findings/bt-cold-boot-race.md)). Wi-Fi + BT A2DP together already ran 60+ minutes on boot 6.
 - Done when: Wi-Fi and BT come up on every boot of the Wi-Fi image without manual steps, and an analyser run shows
   60 minutes of both at once.
 
@@ -74,6 +74,5 @@ A UEFI menu to choose between the daily image's behaviour and the Wi-Fi path wit
 
 ## Housekeeping
 
-- Publish the `pipapep` and `pipaprobe` sources once licensing with upstream is settled (see README).
 - Translate the remaining non-English source comments.
 - Add screenshots without personal data.

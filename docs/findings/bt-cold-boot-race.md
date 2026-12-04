@@ -1,6 +1,6 @@
 # Bluetooth on a cold boot: the UART-open race with our PEP
 
-pipapep source is not published yet; see the README.
+Source: [drivers/pipapep](../../drivers/pipapep/).
 
 Status: root cause identified from logs (2026-12-01); a scheduled-task workaround is in use; the clean fix is designed but not shipped.
 

@@ -28,7 +28,7 @@ RNDIS/NCM) to device IDs that the stock image does not index. They only need `In
 
 Host tests (Linux, no hardware): `bash drivers/pipasmmu/tests/run.sh`, `python3 -I drivers/pipadsp/test/dspmut.py`.
 
-`pipapep` (PEP) and `pipaprobe` (touch/pen) are not published yet; see the README.
+`pipapep` (PEP) and `pipaprobe` (touch/pen) sources are in `drivers/pipapep` and `drivers/pipaprobe`.
 
 ## 2. UEFI modules (`uefi/`)
 

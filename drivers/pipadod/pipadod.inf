@@ -1,0 +1,75 @@
+;
+; pipadod.inf - display-only WDDM driver (KMDOD fork) for Xiaomi Pad 6 (pipa, SM8250), Windows 11 ARM64.
+; HWID ACPI\PIPA0D0D = _HID of the PDOD node (SSDT "PIPADOD0" from PipaDodSsdtDxe = ACPI v31 variant (a),
+; or DSDT v31 = acpitabl-v31-pdod.dat, variant (b); never both at once).
+; Frame buffer = UEFI GOP (0x9C000000, 1800x2880 BGRA, portrait), taken over with
+; DxgkCbAcquirePostDisplayOwnership. Config/log: HKLM\SYSTEM\CurrentControlSet\Services\pipadod\Parameters.
+; Rollback: Start=4 in the service key (pipadod.cmd rollback), then reboot -> BasicDisplay again.
+; Fork of microsoft/Windows-driver-samples video/KMDOD (MS-PL).
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Display
+ClassGuid   = {4d36e968-e325-11ce-bfc1-08002be10318}
+Provider    = %Prov%
+CatalogFile = pipadod.cat
+DriverVer   = 12/01/2026,0.1.0.1
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%,,,""
+
+[SourceDisksFiles]
+pipadod.sys = 1
+
+[Manufacturer]
+%Prov% = Std, NTARM64
+
+[Std.NTARM64]
+%DeviceDesc% = PipaDod_Inst, ACPI\PIPA0D0D
+
+[PipaDod_Inst]
+FeatureScore = F9
+CopyFiles    = PipaDod_Files
+
+[PipaDod_Files]
+pipadod.sys
+
+[PipaDod_Inst.Services]
+AddService = pipadod, 0x00000002, PipaDod_Service, PipaDod_EventLog
+
+; ErrorControl 0 = ignore: a failing StartDevice never stops the boot (BasicDisplay stays on the panel).
+[PipaDod_Service]
+DisplayName   = %SvcDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 0
+ServiceBinary = %13%\pipadod.sys
+AddReg        = PipaDod_Service.AddReg
+
+; NOCLOBBER (0x00010003): reinstall never overwrites values the owner set (pipadod.cmd stage N, offline hive).
+; Stage 1 = D1 (stock KMDOD + log). StatsSec = counters flush period, s (each flush writes the SYSTEM hive).
+[PipaDod_Service.AddReg]
+HKR,Parameters,Stage,0x00010003,1
+HKR,Parameters,ManualFb,0x00010003,0
+HKR,Parameters,PreferHz,0x00010003,60
+HKR,Parameters,VSyncTimer,0x00010003,1
+HKR,Parameters,StatsSec,0x00010003,10
+
+[PipaDod_EventLog]
+AddReg = PipaDod_EventLog.AddReg
+
+[PipaDod_EventLog.AddReg]
+HKR,,EventMessageFile,%REG_EXPAND_SZ%,"%%SystemRoot%%\System32\IoLogMsg.dll"
+HKR,,TypesSupported,%REG_DWORD%,7
+
+[Strings]
+Prov       = "pipa"
+Disk       = "pipadod disk"
+DeviceDesc = "pipa display (pipadod, display-only)"
+SvcDesc    = "pipadod display-only driver"
+REG_EXPAND_SZ = 0x00020000
+REG_DWORD     = 0x00010001

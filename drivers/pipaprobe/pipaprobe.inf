@@ -1,0 +1,100 @@
+; SPDX-License-Identifier: MIT
+;
+; pipaprobe.inf - SE4 probe + NT36532 firmware load + HID touchscreen for pipa (v16).
+; HWID ACPI\PIPA0001 = _HID of node PRB0 from probe.asl.
+; v16: Class System -> HIDClass; mshidkmdf as UpperFilter (hidclass+mshidkmdf stack).
+; v27: touch watchdog, Parameters\WdMode (AddReg in [PrbService]).
+; v28: D0Entry/D0Exit, forced firmware reload (D0 after D3, restart-device, WdForce, WDT FD/FE).
+; v29: SWRST_SIF 0x1FB43E (Parameters\SwrstAddr), 0xAA idle + chip-trim, WdForce=2 (diagnostics), FE recovery.
+; v30: timing marks (Clk_*, Ev0..Ev7), check on display-on (DispCheck), suspend/resume following the display (DispSuspend).
+; v31: DispCheck without reload on verdict 5 and with WdMode; heartbeat every HbSec (60 s) and on events; DispSuspend without double reload.
+; pen-01: NT36532 pen, Parameters\PenEnable (default 0 = exactly touch v31).
+; pen-mode: switch Parameters\PenMode: 0 = v31, 1 = HID Pen + 0x7B, 2 = Pen_* statistics only (no write).
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = HIDClass
+ClassGuid   = {745A17A0-74D3-11D0-B6FE-00A0C90F57DA}
+Provider    = %Prov%
+CatalogFile = pipaprobe.cat
+DriverVer   = 12/03/2026,1.0.0.52
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%,,,""
+
+[SourceDisksFiles]
+pipaprobe.sys = 1
+
+[Manufacturer]
+%Prov% = Std, NTARM64
+
+[Std.NTARM64]
+%DeviceDesc% = PrbDevice, ACPI\PIPA0001
+
+[PrbDevice.NT]
+CopyFiles = PrbCopy
+
+[PrbCopy]
+pipaprobe.sys
+
+; mshidkmdf as upper filter -> creates the HID child PDO above our FDO
+[PrbDevice.NT.HW]
+AddReg = PrbFilter.HW.AddReg
+
+[PrbFilter.HW.AddReg]
+HKR,,"UpperFilters",    %REG_MULTI_SZ%, mshidkmdf
+HKR,,"MultiportDevice", %REG_DWORD%,    0
+
+[PrbDevice.NT.Services]
+AddService = pipaprobe, 0x00000002, PrbService
+
+[PrbService]
+DisplayName   = %SvcDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\pipaprobe.sys
+AddReg        = PrbService.AddReg
+
+; v27: touch watchdog kill switch. 0 = like v26, 1 = log only, 2 = recover (default).
+; NOCLOBBER (0x2): reinstalling does not overwrite a value the user set offline.
+[PrbService.AddReg]
+HKR,Parameters,WdMode,0x00010003,2
+; v28: WdForce=1 -> one-shot firmware reload (the driver resets it to 0); D0Reflash/RestartReflash: 1 = yes, 0 = no.
+HKR,Parameters,WdForce,0x00010003,0
+HKR,Parameters,D0Reflash,0x00010003,1
+HKR,Parameters,RestartReflash,0x00010003,1
+; v30: DispCheck 1 = chip check on display-on (default); DispSuspend 1 = touch deep sleep on display-off (default 0).
+; v31: DispCheck default 0 (review): enable only after baseline sleep tests (verdict 5 is log only, rc 0xE0 not counted, WdMode). NOCLOBBER.
+; v31: HbSec 60 = heartbeat registry write period, s (1..600); HbNow (not in INF) != 0 = one write right away.
+HKR,Parameters,DispCheck,0x00010003,0
+HKR,Parameters,DispSuspend,0x00010003,0
+HKR,Parameters,HbSec,0x00010003,60
+; pen-mode: PenMode 1 = HID Pen + HOST_CMD 0x7B 0x01; 2 = statistics only; 0 (default) = off. Takes effect after restart-device or reboot. NOCLOBBER.
+; PenEnable (pen-01) is not read by driver 1.0.0.52.
+HKR,Parameters,PenMode,0x00010003,0
+; D2-2 (read only with PenMode 1/2): PenDock 0 Hall statistics, 1 "on magnet" filter on LOW, 2 on HIGH; PenBtn2 1 = b1 eraser;
+; PenTilt bit0/bit1 = invert X/Y tilt sign. All 0 = behaviour of 1.0.0.51. NOCLOBBER.
+HKR,Parameters,PenDock,0x00010003,0
+HKR,Parameters,PenBtn2,0x00010003,0
+HKR,Parameters,PenTilt,0x00010003,0
+; PenHall 1 = read the pen Hall sensor (TLMM WEST GPIO136/138, read only, marker Device Parameters\Hall_Pend); 0 (default) = do not map. NOCLOBBER.
+HKR,Parameters,PenHall,0x00010003,0
+
+[PrbDevice.NT.Wdf]
+KmdfService = pipaprobe, PrbWdf
+
+[PrbWdf]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+REG_MULTI_SZ = 0x00010000
+REG_DWORD    = 0x00010001
+Prov       = "pipa WoA"
+Disk       = "pipaprobe install"
+DeviceDesc = "pipa touch (NT36532)"
+SvcDesc    = "pipa touch service"

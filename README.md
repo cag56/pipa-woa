@@ -44,13 +44,13 @@ Legend: ✅ works (hardware evidence) · 🔧 works with limitations or a workar
 | ACPI | ✅ | Modified DSDT (not published, it is derived from the vendor table) + our SSDT for PCIe0 installed by `PipaPcieDxe` ([acpi/](acpi/)). |
 | **Wi-Fi** (QCA6390, PCIe0) | 🔧 | Works: boot 6 ran **60+ minutes stable** (PASS). Our UEFI brings up PCIe0, programs the SMMU under the hypervisor and writes the BDF→SID table; Windows uses Qualcomm's `qcwlan6800` driver (not included). **Not persistent:** the `win-r13` image is needed on every boot, and the driver is enabled per session. See [qcwlan-on-pipa](docs/findings/qcwlan-on-pipa.md). |
 | Bluetooth (QCA6390, UART) | 🔧 | 3 Mbaud, A2DP headphones without dropouts; range > 5 m on `D2` (maintainer observation). Cold-boot race between the UART driver and the PEP needs a workaround. See [bt-cold-boot-race](docs/findings/bt-cold-boot-race.md). |
-| Bluetooth + Wi-Fi at the same time | ⏳ | Both work separately; a combined session has **not** been tested yet. |
-| Touch (Novatek NT36532, SPI) | ✅ | Own KMDF HID driver `pipaprobe` 1.0.0.30: firmware load, multi-touch, watchdog recovery. After-sleep stability not fully proven. **Working, source pending license from upstream** ([nishant713/woa-pipa-v2](https://github.com/nishant713/woa-pipa-v2)). |
-| Pen | ⏳ | Pen mode in `pipaprobe` (builds, host tests pass), not yet run on hardware. Source pending license from upstream (see Touch). |
+| Bluetooth + Wi-Fi at the same time | ✅ | Boot 6: **60+ minutes of Wi-Fi with A2DP headphones connected** (maintainer observation, screenshot placeholder). Boot 5: YouTube over Wi-Fi with Bluetooth A2DP audio. |
+| Touch (Novatek NT36532, SPI) | ✅ | Own KMDF HID driver `pipaprobe` (tested on device as 1.0.0.30; source here is 1.0.0.52 with pen support): firmware load, multi-touch, watchdog recovery. After-sleep stability not fully proven. Source: [drivers/pipaprobe](drivers/pipaprobe/) (MIT). |
+| Pen | ⏳ | Pen mode in `pipaprobe` (builds, host tests pass), not yet run on hardware. Source: [drivers/pipaprobe](drivers/pipaprobe/) (MIT). |
 | Power and volume buttons | ✅ | ACPI button device; checked by the maintainer. |
 | Backlight / brightness | ✅ | Own driver `pipabl` for the KTZ8866 over I2C (GENI, direct FIFO); level survives reboot ([drivers/pipabl](drivers/pipabl/)). |
 | RTC | 🔧 | `PipaRtcTimeDxe` provides the real PM8150 RTC time to Windows; correct on the boots checked, no long-term test. |
-| Power management (PEP) | ✅ | Own platform extension plugin `pipapep` 3.0.0.22 in daily use (CPU performance states, thermal sampling, BT clock). Modules .25 (RPMh/cmd-db read), .26 (TSENS cap), .27 (EPSS) built and reviewed, **not installed yet**. **Working, source pending license from upstream** ([nishant713/woa-pipa-v2](https://github.com/nishant713/woa-pipa-v2)). See [pep](docs/findings/pep.md). |
+| Power management (PEP) | ✅ | Own platform extension plugin `pipapep` 3.0.0.22 in daily use (CPU performance states, thermal sampling, BT clock). Modules .25 (RPMh/cmd-db read), .26 (TSENS cap), .27 (EPSS) built and reviewed, **not installed yet**. Source: [drivers/pipapep](drivers/pipapep/) (MIT). See [pep](docs/findings/pep.md). |
 | USB (OTG host) | ✅ | Hub, keyboard, mass storage, phone tethering via INF-only packages over inbox drivers ([drivers/inf-only](drivers/inf-only/)). USB-C PD controller intentionally disabled. |
 | Charging | 🔧 | Charges in Windows, but only ~1–2.2 W: the Qualcomm battery manager applies the "USB3 900 mA" input limit because no Type-C layer runs. Register-level analysis done, nothing written to the PMIC. See [charging-900ma](docs/findings/charging-900ma.md). |
 | Battery level | 🔧 | Percentage shown; capacity not calibrated. A WMI battery query crashes Windows (0x1000007E) and is avoided. |
@@ -82,7 +82,7 @@ Each point below is backed by a log or report from this project; where something
   [pep](docs/findings/pep.md)
 - **Modern Standby** enters and resumes on the daily image. Not yet proven: deep platform idle (DRIPS), real sleep
   power, sleep with Wi-Fi.
-- **Bluetooth A2DP** at 3 Mbaud on the shared QCA6390. Not yet proven: Wi-Fi and Bluetooth in the same session.
+- **Bluetooth A2DP** at 3 Mbaud on the shared QCA6390, **together with Wi-Fi**: boot 6 ran 60+ minutes of Wi-Fi with A2DP headphones connected (maintainer observation, screenshot); boot 5 played YouTube over Wi-Fi with Bluetooth A2DP audio.
 - **A safety process built for a device without a recovery console.** One risky change per boot; every Windows
   payload is staged with a dry run, a review and checksums; every test boot has written PASS criteria and an analyser
   that turns the collected logs into PASS / FAIL / INCOMPLETE ([tools/analysers](tools/analysers/),
@@ -121,18 +121,19 @@ flowchart TD
 | Path | Contents | License |
 |---|---|---|
 | [docs/](docs/) | status log, findings, roadmap, safety rules, building notes, boot reports | CC BY 4.0 |
-| [drivers/](drivers/) | our Windows drivers: `pipabl`, `pipasmmu`, `pipaaw`, `pipadsp`, INF-only USB packages | MIT |
+| [drivers/](drivers/) | our Windows drivers: `pipapep`, `pipaprobe`, `pipabl`, `pipasmmu`, `pipaaw`, `pipadsp`, INF-only USB packages | MIT |
+| [drivers/pipadod](drivers/pipadod/) | display-only WDDM driver, fork of the Microsoft KMDOD sample | MS-PL |
 | [uefi/](uefi/) | our DXE modules (`PipaRtcPkg`), image patch tools, tests | MIT |
 | [acpi/](acpi/) | our SSDT sources (PCIe0) | MIT |
 | [tools/](tools/) | Windows-side helpers (battery via IOCTL, BT HCI test, CPU temperature) and Linux-side analysers | MIT |
+| [tools/gpuprobe](tools/gpuprobe/) | GPU (Adreno 650) bring-up probe with vendored UniXNU sources | BSD-2-Clause-Patent |
 
 Not in this repository (by design): any Qualcomm, Xiaomi or Microsoft binary (firmware, BSP drivers, UEFI images,
 `.sys`/`.cat`/`.mbn`/`.elf`/`.img`), our own signed builds, the modified vendor DSDT, and code we did not write.
 How to build and where to get each third-party piece: [docs/BUILDING.md](docs/BUILDING.md).
 
-Source code of `pipapep` and `pipaprobe` is **not published yet**: we have asked the
-[woa-pipa-v2](https://github.com/nishant713/woa-pipa-v2) author about licensing, and will publish once that is
-settled. Their documentation (design, versions, evidence) is in [docs/findings/](docs/findings/).
+`pipapep` (PEP) and `pipaprobe` (touch and pen) are published under MIT in [drivers/pipapep](drivers/pipapep/) and
+[drivers/pipaprobe](drivers/pipaprobe/); their design, versions and evidence are in [docs/findings/](docs/findings/).
 
 ---
 
@@ -179,10 +180,15 @@ None of the code in this repository is copied from the projects above; they are 
 
 ## License
 
-- **Code** (drivers/, uefi/, acpi/, tools/): MIT, Copyright (c) 2026 cag56. See [LICENSE](LICENSE).
-- **Documentation** (docs/): Creative Commons Attribution 4.0 (CC BY 4.0). See [docs/LICENSE](docs/LICENSE).
-- Third-party code that we only link to, and all Qualcomm, Xiaomi and Microsoft binaries (firmware, BSP drivers,
-  UEFI images) are **not** covered by these licenses and are not distributed here. Files you generate from GPL
-  sources (for example `uefi/tools/genphy.py` output) keep the license of their source.
+| Part | License |
+|---|---|
+| Code (drivers/, uefi/, acpi/, tools/), except the rows below | MIT, Copyright (c) 2026 cag56. See [LICENSE](LICENSE) |
+| Documentation (docs/) | CC BY 4.0. See [docs/LICENSE](docs/LICENSE) |
+| [drivers/pipadod](drivers/pipadod/) | MS-PL (derived from the Microsoft KMDOD sample). See [drivers/pipadod/LICENSE](drivers/pipadod/LICENSE) and `NOTICE` |
+| [tools/gpuprobe](tools/gpuprobe/) | BSD-2-Clause-Patent, plus vendored third-party sources in `vendor/unixnu/` that keep their own `LICENSE` and authorship (UniXNU contributors). See [tools/gpuprobe/LICENSE](tools/gpuprobe/LICENSE) and `NOTICE` |
+| Qualcomm, Xiaomi and Microsoft binaries (firmware, BSP drivers, UEFI images) | **Not included** and not covered by these licenses |
+
+- Third-party code that we only link to is not covered by these licenses and is not distributed here. Files you generate
+  from GPL sources (for example `uefi/tools/genphy.py` output) keep the license of their source.
 - "Xiaomi", "Snapdragon", "Qualcomm" and "Windows" are trademarks of their owners; this project is not affiliated
   with any of them.

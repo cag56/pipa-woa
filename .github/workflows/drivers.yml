@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        drv: [ pipabl, pipaaw, pipasmmu, pipadsp ]
+        drv: [ pipabl, pipaaw, pipasmmu, pipadsp, pipapep, pipaprobe ]
     steps:
       - uses: actions/checkout@v4
 
@@ -79,3 +79,9 @@ jobs:
         run: |
           python3 -I drivers/pipadsp/test/dspmut.py
           DSP_TWIN_CC=aarch64-linux-gnu-gcc DSP_TWIN_RUN=qemu-aarch64 python3 -I drivers/pipadsp/test/dspmut.py --twin-only
+      - name: pipapep host tests and mutants
+        run: bash drivers/pipapep/test/run.sh
+      - name: pipaprobe host tests
+        run: bash drivers/pipaprobe/tests/run.sh "$RUNNER_TEMP"
+      - name: pipaprobe mutation check (every mutant must be killed)
+        run: bash drivers/pipaprobe/tests/mutate.sh

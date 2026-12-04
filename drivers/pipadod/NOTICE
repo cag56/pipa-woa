@@ -1,0 +1,7 @@
+pipadod
+=======
+This driver is derived from the Microsoft Windows-driver-samples KMDOD sample
+(https://github.com/microsoft/Windows-driver-samples, video/KMDOD, commit d49bb7d),
+licensed under the Microsoft Public License (MS-PL). The full text is in the LICENSE file
+in this directory. Original copyright: (c) Microsoft. Modifications for the Xiaomi Pad 6
+(pipa) are distributed under the same license (MS-PL).

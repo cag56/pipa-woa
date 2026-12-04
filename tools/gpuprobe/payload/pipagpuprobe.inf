@@ -1,0 +1,65 @@
+;
+; pipagpuprobe.inf -- pipa GPU probe 1a (Adreno 650 clocks/power, SM8250), Windows 11 ARM64.
+; Root-enumerated: hardware id ROOT\PIPAGPUPROBE (devcon install / devgen, see README-g1a.txt). Class System, demand-start.
+; No ACPI resources: the driver maps its windows itself (MmMapIoSpaceEx, uncached) only during a run.
+; Parameters\RunMask (REG_DWORD) = 0: nothing happens. Not 0: one run on the next device start/restart, the driver
+; sets RunMask back to 0 (and flushes) before it touches hardware. NOCLOBBER: reinstall keeps an owner-set value.
+; Bits: 0 GCC read, 1 GPUCC read, 2 cfg_ahb write, 3 CX/ahb/SMMU vote write, 4 cmd-db read, 5 SMMU GR0 read,
+;       6 GMU clocks write, 7 GMU/RSCC read (needs 6), 8 KeepOn. Modes: ro 0x03, ro-cmddb 0x13, ro2 0x23, cx 0x2F, gmu 0xEF.
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %Prov%
+CatalogFile = pipagpuprobe.cat
+DriverVer   = 12/02/2026,1.0.0.3
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%,,,""
+
+[SourceDisksFiles]
+pipagpuprobe.sys = 1
+
+[Manufacturer]
+%Prov% = Std, NTARM64
+
+[Std.NTARM64]
+%DeviceDesc% = GpDevice, ROOT\PIPAGPUPROBE
+
+[GpDevice.NT]
+CopyFiles = GpCopy
+
+[GpCopy]
+pipagpuprobe.sys
+
+[GpDevice.NT.Services]
+AddService = pipagpuprobe, 0x00000002, GpService
+
+[GpService]
+DisplayName   = %SvcDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\pipagpuprobe.sys
+AddReg        = GpService.AddReg
+
+; 0x00010003 = REG_DWORD | NOCLOBBER
+[GpService.AddReg]
+HKR,Parameters,RunMask,0x00010003,0
+
+[GpDevice.NT.Wdf]
+KmdfService = pipagpuprobe, GpWdf
+
+[GpWdf]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+Prov       = "pipa WoA"
+Disk       = "pipagpuprobe install"
+DeviceDesc = "pipa GPU probe 1a (Adreno 650)"
+SvcDesc    = "pipa GPU probe service"

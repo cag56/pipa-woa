@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|ARM64">
+      <Configuration>Release</Configuration>
+      <Platform>ARM64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{8E2D0D0D-5A1C-4C3B-9F0E-7D11C0DE0D0D}</ProjectGuid>
+    <TargetVersion>Windows10</TargetVersion>
+    <RootNamespace>pipadod</RootNamespace>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <!-- As the stock SampleDisplay.vcxproj (stock-inf/): WDM display-only miniport, displib.lib + ntoskrnl.lib. -->
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'" Label="Configuration">
+    <TargetName>pipadod</TargetName>
+    <ConfigurationType>Driver</ConfigurationType>
+    <DriverType>WDM</DriverType>
+    <DriverTargetPlatform>Universal</DriverTargetPlatform>
+    <PlatformToolset>WindowsKernelModeDriver10.0</PlatformToolset>
+    <UseDebugLibraries>false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(IntDir)</OutDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|ARM64'">
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+      <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);$(SDK_INC_PATH);$(KIT_SHARED_INC_PATH_WDK)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>_KERNEL_MODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ResourceCompile>
+      <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);$(SDK_INC_PATH)</AdditionalIncludeDirectories>
+    </ResourceCompile>
+    <Link>
+      <AdditionalDependencies>%(AdditionalDependencies);$(DDK_LIB_PATH)\displib.lib;$(DDK_LIB_PATH)\ntoskrnl.lib</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="bdd.cxx" />
+    <ClCompile Include="bdd_ddi.cxx" />
+    <ClCompile Include="bdd_dmm.cxx" />
+    <ClCompile Include="bdd_util.cxx" />
+    <ClCompile Include="bltfuncs.cxx" />
+    <ClCompile Include="blthw.cxx" />
+    <ClCompile Include="memory.cxx" />
+    <ClCompile Include="pipa_reg.cxx" />
+    <ClCompile Include="pipa_scale.cxx" />
+    <ClCompile Include="pipa_vsync.cxx" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="bdd.hxx" />
+    <ClInclude Include="bdd_errorlog.hxx" />
+    <ClInclude Include="pipadod.hxx" />
+    <ClInclude Include="pipa_edid.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="pipadod.rc" />
+  </ItemGroup>
+  <!-- INF is not in the project (as probe/): CI runs Inf2Cat on out\pipadod separately. -->
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

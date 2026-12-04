@@ -1,0 +1,5 @@
+gpuprobe (pipagpuprobe 1a): own code in gpuprobe/ and payload/ is BSD-2-Clause-Patent (see LICENSE).
+vendor/unixnu/ contains third-party sources kept under their original license and authorship:
+  vendor/unixnu/pipa/          from xVanTuring/UniXNU-pipa (commit cdb3d62), "UniXNU contributors", BSD-2-Clause-Patent
+  vendor/unixnu/AdrenoFirmware from UniXNU/AdrenoFirmware (commit 20ad3d7), "ArmVirtPlatform contributors", BSD-2-Clause-Patent
+Each directory has its upstream LICENSE; see vendor/unixnu/README-pipa.txt for the list of local modifications.
