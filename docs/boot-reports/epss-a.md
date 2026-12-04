@@ -53,4 +53,37 @@ Missing evidence: none.
 
 ## Frequency analysis
 
-To be published after the analysis.
+Log-only analysis of the CPU frequencies seen in this boot (EPSS mode 1, `pipapep` 3.0.0.27, frequency set by the driver's own performance path: Windows requests a state, the PEP writes the LUT index). Details and the list of what to collect next time: [cpu-frequencies-epss](../findings/cpu-frequencies-epss.md).
+
+### EPSS LUT per cluster
+
+All rows are visible to Windows as P-states. The LUT was identical in every snapshot of the boot.
+
+| Cluster | Cores | Rows | Frequency range | Notes |
+|---|---|---|---|---|
+| silver | 4x A55 | 17 | 300 - 1804.8 MHz | |
+| gold | 3x A77 | 18 | 710.4 - 2419.2 MHz | |
+| prime | 1x A77 | 21 | 844.8 - 3187.2 MHz | row 20 is the boost row (1080 mV) |
+
+### Real frequencies
+
+Measured by sampling the post-limiter frequency once per second (772 samples in total). The distribution has two levels per cluster: a "low" level and the maximum. Middle rows never occurred.
+
+| Cluster | "Low" level | Maximum |
+|---|---|---|
+| silver | 1516.8 MHz (about 57 % of the time), 403.2 MHz (12-20 %) | 1804.8 MHz |
+| gold | 1171.2 MHz (67-72 %) | 2419.2 MHz |
+| prime | 1516.8 MHz (66-78 %) | 3187.2 MHz |
+
+Every cluster reaches its maximum (shares of time at the maximum, first 308 s / next 464 s window "k5 to k6": silver 21 % / 12 %, gold 28 % / 24 %, prime 16 % / 4 %). The load in that window was light and interactive (browser, local video, scrolling), not an all-core stress test, and there was no clean idle period.
+
+### What limits the frequency
+
+- **Windows policy.** The low level is a Windows request, not a hardware limit (the limit-management counter for gold is 0). Which exact power-scheme setting causes it is not visible in the logs [guess: a "jump straight to maximum" ramp-up policy plus a minimum state of about 48 % for the performance class].
+- **PEP.** It carries out the requests as they are: no ceiling (all caps open), fail-safe not active.
+- **LMh (hardware limiter).** It only trimmed the prime boost, 3187.2 down to 2841.6 MHz, for 108 s in total. This is not temperature: 44 of those 108 s were below 60 C, and the lowest temperature under LMh was 45.9 C [guess: a current/power limit or a condition of the boost row, which is the only one with a reduced core count].
+- **Thermal.** The thermal limiter never intervened: maximum 78.3 C, 0 activations.
+
+### Conclusion
+
+EPSS modes B2 and C will not make the device faster: their target rows (1516.8 / 1670.4 / 1747.2 MHz) are below the peaks the current path already reaches, and with the current path active they do not write at all. The next step is read-only: read the Windows power scheme and add a log of the desired states to the driver. Expected gain in peak speed: about 0. The potential is in energy at idle [guess].
