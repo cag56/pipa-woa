@@ -23,15 +23,6 @@ reports are published with identifiers removed:
 | **Boot 6: Wi-Fi stability** | `win-r13` | **PASS, 11/11 criteria.** Wi-Fi driver running for **1:02:17** of timed run; HTTP probes **127/127** OK (100 %); heartbeat **1933** lines, largest gap **2.27 s**; **WHEA 0**, no new crash dumps; clean shutdown with the Wi-Fi service back at Start=4 | [docs/boot-reports/boot6.md](docs/boot-reports/boot6.md) |
 | **D2-a: PEP baseline + charger snapshot** | `D2` | **PASS**, all main criteria: PEP 3.0.0.22 values as expected, read-only charger snapshot in 3 cable states, no WHEA / 41 / 1001 / 6008, no new dumps, clean shutdown | [docs/boot-reports/d2a.md](docs/boot-reports/d2a.md) |
 
-Screenshots and photos: **placeholder.** No project screenshots are published yet (the existing ones show private
-data). Wanted, all without network names or personal data:
-
-1. Desktop with Device Manager showing the Wi-Fi adapter (QCA6390) and Bluetooth radio without warnings.
-2. Wi-Fi connected (taskbar flyout with the network name blurred) and a browser page loaded.
-3. Touch input demo (on-screen keyboard, multi-touch) and the brightness slider.
-4. UEFI screen of the `win-r13` image showing the PCIe / SMMU / BDF steps (S0–S12).
-5. `smmu-run.cmd readmin` and `bdfread` output in Windows.
-
 ---
 
 ## Component status
@@ -44,7 +35,7 @@ Legend: ✅ works (hardware evidence) · 🔧 works with limitations or a workar
 | ACPI | ✅ | Modified DSDT (not published, it is derived from the vendor table) + our SSDT for PCIe0 installed by `PipaPcieDxe` ([acpi/](acpi/)). |
 | **Wi-Fi** (QCA6390, PCIe0) | 🔧 | Works: boot 6 ran **60+ minutes stable** (PASS). Our UEFI brings up PCIe0, programs the SMMU under the hypervisor and writes the BDF→SID table; Windows uses Qualcomm's `qcwlan6800` driver (not included). **Not persistent:** the `win-r13` image is needed on every boot, and the driver is enabled per session. See [qcwlan-on-pipa](docs/findings/qcwlan-on-pipa.md). |
 | Bluetooth (QCA6390, UART) | 🔧 | 3 Mbaud, A2DP headphones without dropouts; range > 5 m on `D2` (maintainer observation). Cold-boot race between the UART driver and the PEP needs a workaround. See [bt-cold-boot-race](docs/findings/bt-cold-boot-race.md). |
-| Bluetooth + Wi-Fi at the same time | ✅ | Boot 6: **60+ minutes of Wi-Fi with A2DP headphones connected** (maintainer observation, screenshot placeholder). Boot 5: YouTube over Wi-Fi with Bluetooth A2DP audio. |
+| Bluetooth + Wi-Fi at the same time | ✅ | Boot 6: **60+ minutes of Wi-Fi with A2DP headphones connected** (maintainer observation). Boot 5: YouTube over Wi-Fi with Bluetooth A2DP audio. |
 | Touch (Novatek NT36532, SPI) | ✅ | Own KMDF HID driver `pipaprobe` (tested on device as 1.0.0.30; source here is 1.0.0.52 with pen support): firmware load, multi-touch, watchdog recovery. After-sleep stability not fully proven. Source: [drivers/pipaprobe](drivers/pipaprobe/) (MIT). |
 | Pen | ⏳ | Pen mode in `pipaprobe` (builds, host tests pass), not yet run on hardware. Source: [drivers/pipaprobe](drivers/pipaprobe/) (MIT). |
 | Power and volume buttons | ✅ | ACPI button device; checked by the maintainer. |
@@ -82,7 +73,7 @@ Each point below is backed by a log or report from this project; where something
   [pep](docs/findings/pep.md)
 - **Modern Standby** enters and resumes on the daily image. Not yet proven: deep platform idle (DRIPS), real sleep
   power, sleep with Wi-Fi.
-- **Bluetooth A2DP** at 3 Mbaud on the shared QCA6390, **together with Wi-Fi**: boot 6 ran 60+ minutes of Wi-Fi with A2DP headphones connected (maintainer observation, screenshot); boot 5 played YouTube over Wi-Fi with Bluetooth A2DP audio.
+- **Bluetooth A2DP** at 3 Mbaud on the shared QCA6390, **together with Wi-Fi**: boot 6 ran 60+ minutes of Wi-Fi with A2DP headphones connected (maintainer observation); boot 5 played YouTube over Wi-Fi with Bluetooth A2DP audio.
 - **A safety process built for a device without a recovery console.** One risky change per boot; every Windows
   payload is staged with a dry run, a review and checksums; every test boot has written PASS criteria and an analyser
   that turns the collected logs into PASS / FAIL / INCOMPLETE ([tools/analysers](tools/analysers/),
