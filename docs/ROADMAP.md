@@ -77,5 +77,7 @@ A UEFI menu to choose between the daily image's behaviour and the Wi-Fi path wit
 
 ## Housekeeping
 
+- **RTC offset.** The PM8150 RTC counter runs continuously but restarts from zero when the battery is fully drained, and the offset built into `PipaRtcInfoDxe` is out of date, so Windows starts with the time of its previous shutdown and fixes it from the network. Plan: refresh the offset from Linux after a network time sync and detect a counter restart in the DXE module.
+
 - Translate the remaining non-English source comments.
 - Add screenshots without personal data.
