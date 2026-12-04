@@ -1,0 +1,68 @@
+;
+; pipanet.inf -- USB tethering (Android RNDIS / NCM) via inbox drivers, no binaries.
+; Same reason as pipausb/pipahid: no USB\* ids in the image's DriverDatabase index.
+; RNDIS section mirrors inbox rndiscmp.inf (Include netrndis.inf, Needs usbrndis6.ndi).
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Net
+ClassGUID   = {4d36e972-e325-11ce-bfc1-08002be10318}
+Provider    = %Prov%
+CatalogFile = pipanet.cat
+DriverVer   = 11/10/2026,1.0.0.1
+PnpLockdown = 1
+
+[ControlFlags]
+ExcludeFromSelect = *
+
+[Manufacturer]
+%Prov% = Std, NTARM64
+
+[Std.NTARM64]
+%Rndis.Desc% = PipaRndis, USB\MS_COMP_RNDIS&MS_SUBCOMP_5162001
+%Rndis.Desc% = PipaRndis, USB\MS_COMP_RNDIS
+%Rndis.Desc% = PipaRndis, USB\Class_E0&SubClass_01&Prot_03
+%Rndis.Desc% = PipaRndis, USB\Class_EF&SubClass_04&Prot_01
+%Ncm.Desc%   = PipaNcm,   USB\Class_02&SubClass_0d&Prot_00
+
+[PipaRndis.NT]
+Characteristics    = 0x84
+BusType            = 15
+Include            = netrndis.inf
+Needs              = usbrndis6.ndi
+*IfType            = 6
+*MediaType         = 0
+*PhysicalMediaType = 14
+
+[PipaRndis.NT.Services]
+Include = netrndis.inf
+Needs   = usbrndis6.ndi.Services
+
+[PipaNcm.NT]
+Characteristics     = 0x84
+BusType             = 15
+Include             = usbncm.inf
+Needs               = UsbNcm_Device.NT
+*IfType             = 6
+*MediaType          = 0
+*PhysicalMediaType  = 0
+*IfConnectorPresent = 1
+*ConnectionType     = 1
+*DirectionType      = 0
+*AccessType         = 2
+*HardwareLoopback   = 0
+
+[PipaNcm.NT.Services]
+Include = usbncm.inf
+Needs   = UsbNcm_Device.NT.Services
+
+[PipaNcm.NT.Wdf]
+KmdfService = UsbNcm, PipaNcm_wdfsect
+
+[PipaNcm_wdfsect]
+KmdfLibraryVersion = 1.15
+
+[Strings]
+Prov       = "pipa WoA"
+Rndis.Desc = "pipa USB RNDIS (inbox usbrndis6)"
+Ncm.Desc   = "pipa USB NCM (inbox UsbNcm)"

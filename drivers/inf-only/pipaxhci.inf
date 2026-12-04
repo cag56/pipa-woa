@@ -1,0 +1,43 @@
+;
+; pipaxhci.inf -- OTG step A: inbox usbxhci on the URS0 host child, WITHOUT QcXhciFilter.
+; Same install sections as kona QcXhciFilter8250.inf, minus LowerFilters and the .sys.
+; No binaries: Include/Needs pull the install and service sections from the inbox usbxhci.inf.
+; HWID URS\QCOM0497&HOST = host child of URS0 (_HID QCOM0497) in ACPI table v22.
+; Offline kill switch if it hangs: SYSTEM\ControlSet001\Services\USBXHCI Start=4.
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = USB
+ClassGUID   = {36FC9E60-C465-11CF-8056-444553540000}
+Provider    = %Prov%
+CatalogFile = pipaxhci.cat
+DriverVer   = 11/10/2026,1.0.0.1
+PnpLockdown = 1
+
+[ControlFlags]
+ExcludeFromSelect = *
+
+[Manufacturer]
+%Prov% = Std, NTARM64.10.0...16299
+
+[Std.NTARM64.10.0...16299]
+%DeviceDesc% = PipaXhci.NT, URS\QCOM0497&HOST
+
+[PipaXhci.NT]
+Include      = usbxhci.inf
+Needs        = Generic_NoDebug.Install.NT
+FeatureScore = 80
+
+[PipaXhci.NT.Services]
+Include = usbxhci.inf
+Needs   = Generic_NoDebug.Install.NT.Services
+
+[PipaXhci.NT.HW]
+AddReg = PipaXhci_SDDL
+
+[PipaXhci_SDDL]
+HKR,, Security,, "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGWGX;;;WD)(A;;GRGX;;;RC)"
+
+[Strings]
+Prov       = "pipa WoA"
+DeviceDesc = "pipa USB host (inbox usbxhci, no filter)"

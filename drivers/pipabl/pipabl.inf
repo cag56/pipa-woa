@@ -1,0 +1,75 @@
+;
+; pipabl.inf -- pipa backlight (KTZ8866 over own GENI I2C on QUP1 SE3), KMDF 1.33, ARM64.
+; HWID ACPI\PIPA0005 = _HID of \_SB.PBL0 (acpi/pbl0.asl).
+; Class System (like qci2c8250.inf).  Demand start: PnP loads it when PBL0 is enumerated.
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %Prov%
+CatalogFile = pipabl.cat
+DriverVer   = 11/30/2026,1.0.0.2
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%,,,""
+
+[SourceDisksFiles]
+pipabl.sys = 1
+
+[Manufacturer]
+%Prov% = Std, NTARM64
+
+[Std.NTARM64]
+%DeviceDesc% = BlDevice, ACPI\PIPA0005
+
+[BlDevice.NT]
+CopyFiles = BlCopy
+
+[BlCopy]
+pipabl.sys
+
+; HKR here = Enum\ACPI\PIPA0005\0\Device Parameters (what WdfDeviceOpenRegistryKey(PLUGPLAY_REGKEY_DEVICE) opens)
+; 0x00010001 = REG_DWORD (overwrite on reinstall), 0x00010003 = REG_DWORD + NOCLOBBER (keep user's value)
+[BlDevice.NT.HW]
+AddReg = BlParams, BlSecurity
+
+[BlParams]
+HKR,,"BlMode",     0x00010001, 1
+HKR,,"BusKHz",     0x00010001, 100
+HKR,,"MinLevel",   0x00010003, 200
+HKR,,"MaxLevel",   0x00010003, 1228
+HKR,,"BootLevel",  0x00010003, 0xFFFFFFFF
+HKR,,"BlinkTest",  0x00010001, 0
+HKR,,"DispOffCtl", 0x00010003, 0
+HKR,,"PinMux",     0x00010001, 1
+
+; Device object ACL: SYSTEM all, Administrators RWX, Everyone RW -> brightness.ps1 works without elevation
+[BlSecurity]
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GRGWGX;;;BA)(A;;GRGW;;;WD)"
+
+[BlDevice.NT.Services]
+AddService = pipabl, 0x00000002, BlService
+
+[BlService]
+DisplayName   = %SvcDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\pipabl.sys
+
+[BlDevice.NT.Wdf]
+KmdfService = pipabl, BlWdf
+
+[BlWdf]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+Prov       = "pipa WoA"
+Disk       = "pipabl install"
+DeviceDesc = "pipa backlight (KTZ8866)"
+SvcDesc    = "pipa backlight service"

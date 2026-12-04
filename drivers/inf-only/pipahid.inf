@@ -1,0 +1,38 @@
+;
+; pipahid.inf -- OTG step A2: inbox HidUsb for USB HID interfaces (keyboard, mouse), no binaries.
+; Same reason as pipausb.inf: no USB\* ids in the image's DriverDatabase index.
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = HIDClass
+ClassGUID   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider    = %Prov%
+CatalogFile = pipahid.cat
+DriverVer   = 11/10/2026,1.0.0.1
+PnpLockdown = 1
+
+[ControlFlags]
+ExcludeFromSelect = *
+
+[Manufacturer]
+%Prov% = Std, NTARM64
+
+[Std.NTARM64]
+%Hid.Desc% = PipaHid, USB\Class_03&SubClass_01
+%Hid.Desc% = PipaHid, USB\Class_03
+
+[PipaHid.NT]
+Include = input.inf
+Needs   = HID_Inst.NT
+
+[PipaHid.NT.HW]
+Include = input.inf
+Needs   = HID_Inst.NT.HW
+
+[PipaHid.NT.Services]
+Include = input.inf
+Needs   = HID_Inst.NT.Services
+
+[Strings]
+Prov     = "pipa WoA"
+Hid.Desc = "pipa USB Input Device (inbox HidUsb)"

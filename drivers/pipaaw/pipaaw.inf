@@ -1,0 +1,70 @@
+;
+; pipaaw.inf -- pipa AW88261 amplifier PROBE (4x Awinic AW88261 over own GENI I2C on QUP0 SE1/SE3), KMDF 1.33, ARM64.
+; HWID ACPI\PIPA0007 = _HID of \_SB.AMPS (acpi/amps.asl, SSDT-PIPAAUD0-01).
+; Reads only: chip ID + status registers of the amps, GCC/TLMM snapshot.  Never writes an amplifier register.
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %Prov%
+CatalogFile = pipaaw.cat
+DriverVer   = 12/03/2026,0.1.0.1
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%,,,""
+
+[SourceDisksFiles]
+pipaaw.sys = 1
+
+[Manufacturer]
+%Prov% = Std, NTARM64
+
+[Std.NTARM64]
+%DeviceDesc% = AwDevice, ACPI\PIPA0007
+
+[AwDevice.NT]
+CopyFiles = AwCopy
+
+[AwCopy]
+pipaaw.sys
+
+; HKR = Enum\ACPI\PIPA0007\0\Device Parameters.  0x00010001 = REG_DWORD (overwrite on reinstall).
+; Stages:  B1 = AwMode 0 (snapshot only: GCC/TLMM, no I2C, no clock vote)
+;                           B2 = AwMode 1 (+ OR clock vote, SE init, pin mux after SE FW check, I2C reads only)
+;                           B3 = AwMode 1 + ResetCtl 1 (reset pulse only for an amp that NACKed AND whose pin is physically low)
+[AwDevice.NT.HW]
+AddReg = AwParams
+
+[AwParams]
+HKR,,"AwMode",   0x00010001, 0
+HKR,,"BusKHz",   0x00010001, 400
+HKR,,"PinMux",   0x00010001, 1
+HKR,,"ResetCtl", 0x00010001, 0
+HKR,,"BusMask",  0x00010001, 3
+
+[AwDevice.NT.Services]
+AddService = pipaaw, 0x00000002, AwService
+
+[AwService]
+DisplayName   = %SvcDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\pipaaw.sys
+
+[AwDevice.NT.Wdf]
+KmdfService = pipaaw, AwWdf
+
+[AwWdf]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+Prov       = "pipa WoA"
+Disk       = "pipaaw install"
+DeviceDesc = "pipa AW88261 amplifier probe"
+SvcDesc    = "pipa AW88261 probe service"

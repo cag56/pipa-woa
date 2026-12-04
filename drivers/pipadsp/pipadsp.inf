@@ -1,0 +1,76 @@
+;
+; pipadsp.inf -- pipa DSP core (ADSP/SLPI PIL, SMEM, SMP2P, GLINK, IPCC, SCM PAS), KMDF 1.33, ARM64.  Build 0.1.0.2 = SKELETON + SCM probe.
+; HWID ACPI\PIPA0008 = _HID of \_SB.DSPC (acpi/dspc.asl, SSDT-PIPADSP0-01).
+; This build NEVER writes hardware. DspMode 2 = SCM probe (maintainer decision): only if DspSmcProbe = 1 too; 8 SMC queries
+; from the whitelist in dspcore.h (INFO_IS_CALL_AVAIL, PAS_IS_SUPPORTED(1/12)), value arguments only, no memory, no state change;
+; the driver sets DspSmcProbe = 0 before the first SMC (one probe per arm). DspMode 3/4 (PIL) are compiled out and act as 1.
+; Firmware headers are read from %SystemRoot%\System32\drivers\pipadsp\adsp.mbn, slpi.mbn (put there by the payload, not by this INF:
+; Qualcomm/Xiaomi binaries are not redistributed and are not in git).
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %Prov%
+CatalogFile = pipadsp.cat
+DriverVer   = 12/04/2026,0.1.0.2
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%,,,""
+
+[SourceDisksFiles]
+pipadsp.sys = 1
+
+[Manufacturer]
+%Prov% = Std, NTARM64
+
+[Std.NTARM64]
+%DeviceDesc% = DspDevice, ACPI\PIPA0008
+
+[DspDevice.NT]
+CopyFiles = DspCopy
+
+[DspCopy]
+pipadsp.sys
+
+; HKR = Enum\ACPI\PIPA0008\0\Device Parameters.  0x00010001 = REG_DWORD, overwritten on reinstall (reinstall = back to safe defaults).
+; Stages:
+;   D0 = DspMode 0                 (node + registry only)
+;   D1 = DspMode 1, DspRd 1        (firmware headers from disk + carveout/SMEM vs Windows RAM; no MMIO)
+;   D2 = DspMode 1, DspRd 2        (SMEM read: header page, TOC, APPS and global partitions)
+;   D3 = DspMode 1, DspRd 4        (TCSR mutex 3 word)      D4 = DspMode 1, DspRd 8 (apps SMMU ID0 + SMR)
+;   D5 = DspMode 2, DspSmcProbe 1  (SCM probe; MMIO bits ignored; set offline, the driver resets DspSmcProbe to 0)
+; One MMIO bit per boot. Dsp_AutoKill / Dsp_Pend / *StartPending are NOT set here: the driver writes them, a human clears them.
+[DspDevice.NT.HW]
+AddReg = DspParams
+
+[DspParams]
+HKR,,"DspMode", 0x00010001, 0
+HKR,,"DspRd",   0x00010001, 1
+HKR,,"DspSmcProbe", 0x00010001, 0
+
+[DspDevice.NT.Services]
+AddService = pipadsp, 0x00000002, DspService
+
+[DspService]
+DisplayName   = %SvcDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\pipadsp.sys
+
+[DspDevice.NT.Wdf]
+KmdfService = pipadsp, DspWdf
+
+[DspWdf]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+Prov       = "pipa WoA"
+Disk       = "pipadsp install"
+DeviceDesc = "pipa DSP core (skeleton, read-only + SCM probe)"
+SvcDesc    = "pipa DSP core service"
