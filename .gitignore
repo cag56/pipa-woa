@@ -1,0 +1,32 @@
+# Build outputs
+Build/
+out/
+x64/
+ARM64/
+*.obj
+*.pdb
+*.sys
+*.cat
+*.efi
+*.depex
+*.aml
+*.img
+*.bin
+*.elf
+*.mbn
+*.cab
+*.zip
+__pycache__/
+*.pyc
+# Generated from GPL-2.0 Linux sources at build time (uefi/tools/genphy.py); never commit
+uefi/PipaRtcPkg/PipaPcieDxe/PipaPciePhyTbl.h
+# Device-specific data and firmware; never commit
+*.fw
+bdwlan*
+RTCInfo*.bin
+# Secrets
+*.pfx
+*.pem
+*.key
+*.cer
+*.crt

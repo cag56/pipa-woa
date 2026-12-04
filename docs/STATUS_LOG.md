@@ -1,0 +1,95 @@
+# Status log
+
+Dated chronology of the Windows 11 ARM64 port to the Xiaomi Pad 6 (`pipa`, SM8250-AC), oldest first, up to 2026-12-04.
+
+Markers used below:
+
+- **[hw]** observed on the tablet: a log, a register dump, or a screen reading.
+- **[maintainer]** reported by the maintainer from the device; no machine log behind it.
+- **[build]** code written and built (usually CI green); not run on hardware unless stated.
+- **[analysis]** reading, disassembly or log analysis; no new hardware event.
+
+Where an older claim was later withdrawn by the independent review of 2026-12-02, the withdrawn form is not repeated here.
+
+---
+
+## 2026-11-07
+
+- **[build]** First KMDF skeleton of the NT36532 touch driver and a GitHub Actions workflow with the WDK (SPB headers, Inf2Cat for `10_CO_ARM64`). Every driver since then is built in CI; nothing is built on the tablet.
+
+## 2026-11-08
+
+- **[hw]** Touch bring-up, `pipaprobe` v3 to v17: QUP wrap0 / SE4 clock votes, SPI4 pins GPIO 8 to 11 muxed to QUP4, GENI SPI in FIFO mode, NT36532 chip ID read back, memory map of the controller (trim at 0x1FB104, firmware info, PID) read only.
+- **[hw]** Firmware load into the controller SRAM streamed through the GENI TX FIFO, made idempotent; touch polling.
+- **[hw]** Input path moved from VHF to a proper HID miniport (hidclass + mshidkmdf).
+
+## 2026-11-09
+
+- **[hw]** `pipaprobe` v18 to v26: always reflash at start (the chip may be left in deep sleep by Linux); v21 drops power policy ownership, which removed the bugchecks 0x10D and 0xD; v22 adds a chip health watchdog; v24 reads the full 80-byte report on the interrupt edge as Linux does; v25 latches the rising edge in the TLMM status register so no frame is missed; v26 reports lifted contacts with tip=0, which fixed tap and double tap. Multi-touch works.
+
+## 2026-11-10 to 2026-11-12
+
+- **[hw]** `pipapep` v2: a minimal platform extension plug-in (PEP) for the Type-C node.
+- **[hw]** USB host: `pipaxhci` (OTG), `pipausb` / `pipahid` (inbox USB stack IDs), `pipanet` (inbox RNDIS/NCM IDs). OTG hub, USB keyboard and phone USB tethering work.
+- **[analysis]** Charging diagnosis: the stock stack programs a wrong float-voltage code.
+
+## 2026-11-13 to 2026-11-28
+
+- The Windows partitions were removed (the exact date, 13 or 16 November, is not settled by the sources) and the project was paused.
+- 2026-11-28: work resumed with a new recovery kit.
+
+## 2026-11-29
+
+- **[hw]** Float voltage set through the registry is confirmed in the charger: register 0x1070 = 0x48, that is 4320 mV.
+- **[hw]** Internet over phone USB tethering (RNDIS via `pipanet`).
+- **[hw]** `pipaprobe` v27 adds a touch watchdog (`WdMode`); two boots without a bugcheck.
+- **[hw]** `pipapep` v3 (3.0.0.2 to 3.0.0.13): staged bring-up controlled by mode bits, fail-safe and BSOD-loop guard, persistent diagnostics. EPSS lookup tables match for all three CPU clusters; TSENS reads 39 to 43 °C.
+
+## 2026-11-30
+
+- **[hw]** `pipapep` 3.0.0.14 to 3.0.0.18: boot-start driver with the full processor power management (PPM) performance chain. From 3.0.0.16 CPU frequency scaling works: `PerfImpl=4`, silver 1804, gold 2419, prime 3187 MHz (from project logs; the 2026-12-02 review did not reopen them). Thermal test: Tmax 86.8 °C, no hard trip.
+- **[hw]** BSOD 0x1000007E ("trap 8"): a WMI query to the battery (`BatteryFullChargedCapacity`) ends in an access violation in `WMILIB!WmiCompleteRequest` called from a `BATTC` worker. Mitigation: deny QUERY on the battery WMI GUIDs and disable automatic maintenance. No WMI/CIM battery queries are allowed in any payload since then.
+- **[hw]** `pipabl` 1.0.0.1 and 1.0.0.2, KTZ8866 backlight over I2C: chip ID 0x21 answers, 0 errors, the level survives a reboot.
+- **[hw]** UEFI images A (adds MCFG) and B (adds `PipaRtcInfoDxe`) as binary patches of the community base image; image C = B + `PipaRtcTimeDxe` (`GetTime` from the PM8150 RTC over SPMI, plus RTCInfo, UTC). [maintainer] The clock matched after boot on one or two boots; there is no long test.
+- **[analysis]** The stock `qcpep8250` package turned out to be an SC8180X build; reusing the vendor PEP was closed and the decision was to write our own PEP.
+- **[hw]** `pipapep` 3.0.0.19 to 3.0.0.21: a UART service for QUP0 SE6 (Bluetooth UART), off by default.
+- **[hw]** DSDT v26 (UartSerialBus `RevisionId` 1, required by `qcuart`) gives BSOD 0x124: `qcgpio` touches a non-existent TLMM tile at 0x0FD00000 for a `GpioIo` on pin 21. DSDT v27 removes it and boots cleanly.
+
+## 2026-12-01
+
+- **[hw]** Bluetooth works (~00:25): `SWInBandSleepEnabled=1` plus a device restart makes `qcbtfmuart` create the radio child device. At 115200 baud audio stutters; at 3 Mbaud (~01:20) A2DP headphones play without dropouts.
+- **[hw]** `chkdsk /spotfix` repaired cross-linked clusters caused by an offline NTFS write after the BSOD; `chkdsk /scan` then reported no problems.
+- **[hw]** `pipapep` 3.0.0.22 r2 becomes the working PEP (`Pep_Build` 0x30016).
+- **[hw]** UEFI D1 (MADT with a GIC MSI frame) and D2 (`PipaVregDxe`: RPMh vote for rail L16A). [maintainer] Bluetooth range grows from about 1 m (image C, L16A off) to more than 5 m on D2. L16A survives ExitBootServices.
+- **[hw]** PCIe0 bring-up ladder in UEFI (`PipaPcieDxe`, halt images): D3a GDSC, rails and clocks OK; D3b PARF and PHY OK, PHY ready in 801 µs; D3c link Gen2 x1 in L0, root port `17cb:010b`.
+- **[hw]** DSDT v28 becomes the active table.
+- **[hw]** Session 4: touch had died during sleep; `pipaprobe` v29 revived it from its watchdog while the device was still asleep, with zero dead time after wake. Root cause (strong hypothesis, not proven): the bootloader reset 0x69 was sent to 0x3F0FE (older chips) instead of 0x1FB43E (the Xiaomi NT36532 address).
+- **[hw]** Session 5: `pipaprobe` 1.0.0.30 installed; it is the touch build in use.
+- **[hw]** Modern Standby enters and resumes. Hardware DRIPS is not reached.
+- **[analysis]** Cold-boot Bluetooth race: the UART driver starts before the PEP has the SE6 clocks ready; a restart workaround (`bt-coldfix`) is used. Three cold successes in a row have not been recorded yet.
+- **[build]** `pipadod` (display-only driver, KMDOD sample fork), `B19p1` (one-instruction patch of the battery miniclass) and the first pen code: none run.
+
+## 2026-12-02
+
+- **[hw]** Boot U1, image D3f-halt r7: link L0 in 13 ms, Wi-Fi card `17cb:1101` (QCA6390) visible, 32 MSI vectors. **S11 rejected:** writing `0x80011C00` to SMR[86] left it 0, and S2CR[86] went from 0x000200FF (bypass) to 0x00020000 (fault). Everything was rolled back. That attempt changed the index, the mask and the write order at once, so the cause was not isolated.
+- **[analysis]** Independent review of the whole project: 40 findings (1 critical, closed; 18 important; 21 minor). Unproven sleep metrics were withdrawn.
+- **[build]** UEFI r8 and r9 built, not booted after U1. `pipasmmu` 1.0.0.1 (reads the apps SMMU from Windows). `gpuprobe` 1a and the PEP RPMh draft written; none run.
+
+## 2026-12-03
+
+- **[maintainer]** Wi-Fi boot 1, r11-halt: S0 to S10 OK, hung at S11 on a diagnostic read before any write. Lesson: one change per boot.
+- **[maintainer]** Boot 2, r12-halt: **S11 CREATED.** SMR[10] = 0x80001C00 and SMR[11] = 0x80001C01 (exact stream IDs, mask 0), S2CR → translation context bank 4, CB4 SCTLR 0xE0 (M=0). The PCIe BDF→SID table was not initialised by firmware.
+- **[maintainer]** Boot 3, win-r12: Windows starts without a bugcheck; the SMMU mapping survives ExitBootServices (read back from Windows).
+- **[maintainer]** Boot 4, win-r13: the UEFI writes the BDF→SID table at step S9b (257 writes, two read-backs, 0 mismatches); the table survives Windows start (`bdfread` three times: BDF_OK).
+- **[hw]** Boot 5, win-r13 plus the WHQL `qcwlan6800` 1.0.2160 driver: **Wi-Fi works in Windows.** The driver ran 7 min 20 s, connected for 4 min 27 s, Windows gave the card 16 MSI (not INTx), WHEA 0, no bugcheck, no new dumps. Not persistent: r13 must be booted every time.
+- **[maintainer]** Power and volume buttons work in Windows.
+- **[build]** `pipapep` 3.0.0.25 (command DB and RPMh, read only), 3.0.0.26 (+ TSENS cap) and 3.0.0.27 (direct EPSS): CI green, not installed. `pipaaw` 0.1.0.1 (read-only probe of the four AW88261 amplifiers) and `pipaprobe` pen mode 1.0.0.51 built.
+- **[maintainer]** A Xiaomi Smart Pen 2 is available for testing; no keyboard cover.
+
+## 2026-12-04
+
+- **[hw]** **Boot 6, win-r13: 60-minute Wi-Fi stability test PASS (11 of 11 criteria).** Heartbeat 1933 lines with a largest gap of 2.27 s; 127 of 127 HTTP probes succeeded over 1 h 03 min; WHEA 0; no new dumps; driver RUNNING in all checks; clean shutdown with the `qcwlan` service back at Start=4. See [boot-reports/boot6.md](boot-reports/boot6.md).
+- **[hw]** **Boot D2-a, image D2: PASS.** PEP 3.0.0.22 values verified, read-only charger snapshot (A0) taken in three cable states, no WHEA or crash events, clean shutdown. See [boot-reports/d2a.md](boot-reports/d2a.md).
+- **[analysis]** A0 result: the 900 mA charge ceiling in Windows is the USB3 input current override programmed by `qcbattmngr` (0x1342 = 01, 0x1366 = 06); the adapter is detected as a DCP, HVDCP is off, float 4320 mV, FCC 1600 mA.
+- **[analysis]** A PowerShell 5.1 bug in the session helpers: `[Environment]::TickCount64` does not exist in .NET Framework; replaced with `[long][Environment]::TickCount -band 0xFFFFFFFF`.
+- **[build]** `pipadsp` 0.1.0.1 and 0.1.0.2 (ADSP/SLPI skeleton; mode 2 is a read-only SCM availability probe) and `pipaprobe` pen mode 1.0.0.52 built; not run.

@@ -1,0 +1,188 @@
+# pipa-woa: Windows 11 ARM64 on the Xiaomi Pad 6 (pipa, SM8250)
+
+An experimental port of Windows 11 Pro ARM64 to the Xiaomi Pad 6 (`pipa`, Snapdragon 870 / SM8250-AC, 8 GB RAM).
+Windows starts from a [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) UEFI image that is loaded into
+RAM with `fastboot boot`; on top of it this project adds its own UEFI DXE modules, ACPI tables and Windows drivers.
+
+Repository: https://github.com/cag56/pipa-woa · Maintainer: cag56
+
+> **Disclaimer.** This is experimental, unsupported work on a single tablet. It can make your device unbootable,
+> corrupt partitions or lose data. Everything here is started with `fastboot boot` only: **nothing is flashed**,
+> no partition, slot or boot image is ever written by this project. If you try anything from this repository you do
+> so entirely at your own risk. Read [docs/SAFETY.md](docs/SAFETY.md) first.
+
+---
+
+## What works (with evidence)
+
+The two most recent hardware runs, both on 2026-12-04, were checked by scripted PASS/FAIL analysers. The analyser
+reports are published with identifiers removed:
+
+| Run | Image | Result | Evidence |
+|---|---|---|---|
+| **Boot 6: Wi-Fi stability** | `win-r13` | **PASS, 11/11 criteria.** Wi-Fi driver running for **1:02:17** of timed run; HTTP probes **127/127** OK (100 %); heartbeat **1933** lines, largest gap **2.27 s**; **WHEA 0**, no new crash dumps; clean shutdown with the Wi-Fi service back at Start=4 | [docs/boot-reports/boot6.md](docs/boot-reports/boot6.md) |
+| **D2-a: PEP baseline + charger snapshot** | `D2` | **PASS**, all main criteria: PEP 3.0.0.22 values as expected, read-only charger snapshot in 3 cable states, no WHEA / 41 / 1001 / 6008, no new dumps, clean shutdown | [docs/boot-reports/d2a.md](docs/boot-reports/d2a.md) |
+
+Screenshots and photos: **placeholder.** No project screenshots are published yet (the existing ones show private
+data). Wanted, all without network names or personal data:
+
+1. Desktop with Device Manager showing the Wi-Fi adapter (QCA6390) and Bluetooth radio without warnings.
+2. Wi-Fi connected (taskbar flyout with the network name blurred) and a browser page loaded.
+3. Touch input demo (on-screen keyboard, multi-touch) and the brightness slider.
+4. UEFI screen of the `win-r13` image showing the PCIe / SMMU / BDF steps (S0–S12).
+5. `smmu-run.cmd readmin` and `bdfread` output in Windows.
+
+---
+
+## Component status
+
+Legend: ✅ works (hardware evidence) · 🔧 works with limitations or a workaround · ⏳ in progress / built but not run · ❌ not working.
+
+| Component | Status | How |
+|---|---|---|
+| UEFI | ✅ | Mu-Silicium build for pipa, binary-patched with our DXE modules ([uefi/](uefi/)). Daily image `D2`; Wi-Fi image `win-r13`. Loaded with `fastboot boot` every time. |
+| ACPI | ✅ | Modified DSDT (not published, it is derived from the vendor table) + our SSDT for PCIe0 installed by `PipaPcieDxe` ([acpi/](acpi/)). |
+| **Wi-Fi** (QCA6390, PCIe0) | 🔧 | Works: boot 6 ran **60+ minutes stable** (PASS). Our UEFI brings up PCIe0, programs the SMMU under the hypervisor and writes the BDF→SID table; Windows uses Qualcomm's `qcwlan6800` driver (not included). **Not persistent:** the `win-r13` image is needed on every boot, and the driver is enabled per session. See [qcwlan-on-pipa](docs/findings/qcwlan-on-pipa.md). |
+| Bluetooth (QCA6390, UART) | 🔧 | 3 Mbaud, A2DP headphones without dropouts; range > 5 m on `D2` (maintainer observation). Cold-boot race between the UART driver and the PEP needs a workaround. See [bt-cold-boot-race](docs/findings/bt-cold-boot-race.md). |
+| Bluetooth + Wi-Fi at the same time | ⏳ | Both work separately; a combined session has **not** been tested yet. |
+| Touch (Novatek NT36532, SPI) | ✅ | Own KMDF HID driver `pipaprobe` 1.0.0.30: firmware load, multi-touch, watchdog recovery. After-sleep stability not fully proven. **Working, source pending license from upstream** ([nishant713/woa-pipa-v2](https://github.com/nishant713/woa-pipa-v2)). |
+| Pen | ⏳ | Pen mode in `pipaprobe` (builds, host tests pass), not yet run on hardware. Source pending license from upstream (see Touch). |
+| Power and volume buttons | ✅ | ACPI button device; checked by the maintainer. |
+| Backlight / brightness | ✅ | Own driver `pipabl` for the KTZ8866 over I2C (GENI, direct FIFO); level survives reboot ([drivers/pipabl](drivers/pipabl/)). |
+| RTC | 🔧 | `PipaRtcTimeDxe` provides the real PM8150 RTC time to Windows; correct on the boots checked, no long-term test. |
+| Power management (PEP) | ✅ | Own platform extension plugin `pipapep` 3.0.0.22 in daily use (CPU performance states, thermal sampling, BT clock). Modules .25 (RPMh/cmd-db read), .26 (TSENS cap), .27 (EPSS) built and reviewed, **not installed yet**. **Working, source pending license from upstream** ([nishant713/woa-pipa-v2](https://github.com/nishant713/woa-pipa-v2)). See [pep](docs/findings/pep.md). |
+| USB (OTG host) | ✅ | Hub, keyboard, mass storage, phone tethering via INF-only packages over inbox drivers ([drivers/inf-only](drivers/inf-only/)). USB-C PD controller intentionally disabled. |
+| Charging | 🔧 | Charges in Windows, but only ~1–2.2 W: the Qualcomm battery manager applies the "USB3 900 mA" input limit because no Type-C layer runs. Register-level analysis done, nothing written to the PMIC. See [charging-900ma](docs/findings/charging-900ma.md). |
+| Battery level | 🔧 | Percentage shown; capacity not calibrated. A WMI battery query crashes Windows (0x1000007E) and is avoided. |
+| Sleep (Modern Standby) | 🔧 | Enters and resumes. Hardware DRIPS not reached; sleep power not measured reliably; **sleep with Wi-Fi active has not been tested**. |
+| Audio (4× AW88261 via ADSP) | ⏳ | Read-only amplifier probe `pipaaw` and ADSP/SLPI loader skeleton `pipadsp` built, not run. ADSP does not start in Windows yet. |
+| Sensors (SLPI) | ⏳ | Research and offline checks only. Auto-rotation not available. |
+| GPU (Adreno 650) | ❌ | Microsoft Basic Display only: no acceleration, no 144 Hz, no rotation. |
+| Cameras, keyboard cover | ❌ | Not started. |
+
+The full dated history is in [docs/STATUS_LOG.md](docs/STATUS_LOG.md).
+
+---
+
+## What makes this port different
+
+Each point below is backed by a log or report from this project; where something is not proven yet, it says so.
+
+- **Wi-Fi brought up from UEFI, under the Qualcomm hypervisor.** On SM8250 the apps SMMU is owned by the hypervisor
+  (QHEE), and Windows has no driver that routes the PCIe stream IDs. Our `PipaPcieDxe` does it before Windows starts:
+  exact stream IDs 0x1C00/0x1C01 with mask 0 in the lowest free SMR entries, S2CR pointing to the existing display
+  context bank with translation off. A plain bypass entry is rejected by the hypervisor (measured: the write is rolled
+  back and the entry turns into FAULT). It also writes the PCIe wrapper's BDF→SID table, which holds random data after
+  every cold boot, and adds a GIC MSI frame to the MADT so that Windows gives the card 16 MSI vectors. Result: boot 6,
+  60+ minutes of Wi-Fi with zero WHEA errors.
+  [smmu-under-qhee](docs/findings/smmu-under-qhee.md) · [bdf-sid-table](docs/findings/bdf-sid-table.md) ·
+  [msi-gic-frame](docs/findings/msi-gic-frame.md)
+- **Own PEP with switchable modules.** Instead of the Qualcomm PEP (not usable on this device), a small PEP of our own;
+  every new module (RPMh read, TSENS cap, EPSS) ships disabled and is turned on one switch per boot.
+  [pep](docs/findings/pep.md)
+- **Modern Standby** enters and resumes on the daily image. Not yet proven: deep platform idle (DRIPS), real sleep
+  power, sleep with Wi-Fi.
+- **Bluetooth A2DP** at 3 Mbaud on the shared QCA6390. Not yet proven: Wi-Fi and Bluetooth in the same session.
+- **A safety process built for a device without a recovery console.** One risky change per boot; every Windows
+  payload is staged with a dry run, a review and checksums; every test boot has written PASS criteria and an analyser
+  that turns the collected logs into PASS / FAIL / INCOMPLETE ([tools/analysers](tools/analysers/),
+  [docs/SAFETY.md](docs/SAFETY.md)).
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    FB["fastboot boot (image in RAM, nothing flashed)"] --> UEFI
+    subgraph UEFI["UEFI: Mu-Silicium base + our DXE modules"]
+        RTC["PipaRtcInfoDxe / PipaRtcTimeDxe<br/>RTC time"]
+        VREG["PipaVregDxe<br/>RPMh vote for the Wi-Fi/BT rail"]
+        PCIE["PipaPcieDxe (r13)<br/>PCIe0 link, SMMU routing,<br/>BDF→SID table, SSDT PIPAPCI0"]
+        MADT["MADT: GIC MSI frame"]
+    end
+    UEFI --> ACPI["ACPI: DSDT + SSDT PIPAPCI0 + MCFG"]
+    ACPI --> PEP["pipapep (PEP)<br/>CPU perf, thermal, BT UART clock"]
+    ACPI --> TOUCH["pipaprobe<br/>touch / pen (NT36532)"]
+    ACPI --> BL["pipabl<br/>backlight KTZ8866"]
+    ACPI --> USB["INF-only USB packages<br/>hub, HID, storage, tethering"]
+    PCIE --> WLAN["qcwlan6800 (Qualcomm, not included)<br/>Wi-Fi QCA6390"]
+    PEP --> BT["Qualcomm BT UART stack (not included)<br/>Bluetooth QCA6390"]
+    PEP -.modules, off by default.-> MOD[".25 RPMh read · .26 TSENS cap · .27 EPSS"]
+    ACPI -.not run yet.-> AW["pipaaw<br/>AW88261 amplifiers (read-only probe)"]
+    ACPI -.not run yet.-> DSP["pipadsp<br/>ADSP/SLPI loader skeleton"]
+    WINTOOLS["pipasmmu (Windows)<br/>SMMU / BDF read-back gate"] -.checks.-> PCIE
+```
+
+---
+
+## Repository layout
+
+| Path | Contents | License |
+|---|---|---|
+| [docs/](docs/) | status log, findings, roadmap, safety rules, building notes, boot reports | CC BY 4.0 |
+| [drivers/](drivers/) | our Windows drivers: `pipabl`, `pipasmmu`, `pipaaw`, `pipadsp`, INF-only USB packages | MIT |
+| [uefi/](uefi/) | our DXE modules (`PipaRtcPkg`), image patch tools, tests | MIT |
+| [acpi/](acpi/) | our SSDT sources (PCIe0) | MIT |
+| [tools/](tools/) | Windows-side helpers (battery via IOCTL, BT HCI test, CPU temperature) and Linux-side analysers | MIT |
+
+Not in this repository (by design): any Qualcomm, Xiaomi or Microsoft binary (firmware, BSP drivers, UEFI images,
+`.sys`/`.cat`/`.mbn`/`.elf`/`.img`), our own signed builds, the modified vendor DSDT, and code we did not write.
+How to build and where to get each third-party piece: [docs/BUILDING.md](docs/BUILDING.md).
+
+Source code of `pipapep` and `pipaprobe` is **not published yet**: we have asked the
+[woa-pipa-v2](https://github.com/nishant713/woa-pipa-v2) author about licensing, and will publish once that is
+settled. Their documentation (design, versions, evidence) is in [docs/findings/](docs/findings/).
+
+---
+
+## Ecosystem / related work
+
+Status of other pipa and SM8250/SM8150 Windows projects, as far as we could check. **[claim]** = stated in the
+project's own README or notes, not verified by us. **[code]** = source available, hardware result not shown.
+**[shown]** = backed by logs or releases.
+
+| Project | What it is | State (as we understand it) |
+|---|---|---|
+| [nishant713/woa-pipa-v2](https://github.com/nishant713/woa-pipa-v2) | Windows on pipa: drivers (touch, backlight, battery, BT/Wi-Fi power), PEP based on QualcommPEP, UEFI PCIe init, GPU bring-up notes | [claim] PEP, touch and backlight working; GPU adapter started with a patched Qualcomm KMD, blocked on the zap-shader secure-mode exit. Detailed, valuable engineering notes. No license file yet. |
+| [Project Silicium / Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) | UEFI for Snapdragon phones and tablets, including pipa | [shown] the base of our images (a community pipa build). |
+| [WOA-Project](https://github.com/WOA-Project) | Windows on ARM for Lumia and Surface Duo; Qualcomm platform packages (e.g. `windows_silicon_qcom_kona` for SM8250) and guides | [shown] general reference for Windows-on-Snapdragon bring-up. |
+| [Project Aloha](https://github.com/Project-Aloha/windows_xiaomi_platforms) (nabu, Xiaomi Pad 5, SM8150) | the most complete Windows port for a Xiaomi tablet | [claim] stereo speakers, sensors and pen working; our reference for INF/ACPI layout. |
+| [DevEslam1/woa-pipa](https://github.com/DevEslam1/woa-pipa) | continuation of woa-pipa-v2 with extra drivers (amplifiers, fuel gauge, Type-C, GPU helper) | [claim]/[code] new drivers without published hardware logs at the time we checked (2026-12-03). |
+| [SILENT-KERNEL404/windows_oem_xiaomi_pipa](https://github.com/SILENT-KERNEL404/windows_oem_xiaomi_pipa) | packaging of the woa-pipa-v2 drivers | [code] same drivers as woa-pipa-v2. |
+| [JopangJovan/windows_oem_xiaomi_umi](https://github.com/JopangJovan/windows_oem_xiaomi_umi) (Xiaomi Mi 10, SM8250) | Windows on SM8250 with ADSP/SLPI bring-up | [claim]/[code] main reference for our audio/sensor design (BSD-2-Clause-Patent). |
+| [inciAli/UsbNabu](https://github.com/inciAli/UsbNabu) | Type-C / PD driver for PM8150B on nabu | [shown] releases; template for our charging plan (GPL-2.0, not copied). |
+| [pipa-mainline/linux](https://github.com/pipa-mainline/linux), [sm8250-mainline](https://gitlab.com/sm8250-mainline/linux) | mainline Linux for pipa and SM8250 | [shown] our main hardware reference (device tree, rails, pins). |
+
+Thank you to everyone above: much of what is known about this hardware comes from their published work.
+
+---
+
+## How to follow
+
+- Watch or star this repository; progress lands in [docs/STATUS_LOG.md](docs/STATUS_LOG.md) and
+  [docs/ROADMAP.md](docs/ROADMAP.md).
+- Each test boot gets a report in [docs/boot-reports/](docs/boot-reports/).
+- Issues are welcome for hardware facts, corrections and reproducible results. Please never post logs that contain
+  network names, MAC addresses, serial numbers or other personal data.
+
+## Credits
+
+- [Project Silicium / Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) (BSD-2-Clause-Patent and others) and the community pipa UEFI build our images are patched from.
+- [Project Mu](https://microsoft.github.io/mu/) and [EDK II](https://github.com/tianocore/edk2) (BSD-2-Clause-Patent): build system for the DXE modules.
+- [pipa-mainline/linux](https://github.com/pipa-mainline/linux), [sm8250-mainline](https://gitlab.com/sm8250-mainline/linux) and the Linux kernel (GPL-2.0): hardware reference; the PCIe PHY table is generated from Linux at build time and not shipped.
+- [nishant713/woa-pipa-v2](https://github.com/nishant713/woa-pipa-v2): the first public Windows work on pipa and its notes.
+- [DevEslam1/woa-pipa](https://github.com/DevEslam1/woa-pipa), [JopangJovan/windows_oem_xiaomi_umi](https://github.com/JopangJovan/windows_oem_xiaomi_umi) (BSD-2-Clause-Patent), [inciAli/UsbNabu](https://github.com/inciAli/UsbNabu) (GPL-2.0), [Project Aloha](https://github.com/Project-Aloha/windows_xiaomi_platforms), [WOA-Project](https://github.com/WOA-Project).
+- [NikkaGames/QualcommPEP](https://github.com/NikkaGames/QualcommPEP) (MIT): studied as a reference for PEP interfaces; no code from it is in this repository.
+
+None of the code in this repository is copied from the projects above; they are linked, not included.
+
+## License
+
+- **Code** (drivers/, uefi/, acpi/, tools/): MIT, Copyright (c) 2026 cag56. See [LICENSE](LICENSE).
+- **Documentation** (docs/): Creative Commons Attribution 4.0 (CC BY 4.0). See [docs/LICENSE](docs/LICENSE).
+- Third-party code that we only link to, and all Qualcomm, Xiaomi and Microsoft binaries (firmware, BSP drivers,
+  UEFI images) are **not** covered by these licenses and are not distributed here. Files you generate from GPL
+  sources (for example `uefi/tools/genphy.py` output) keep the license of their source.
+- "Xiaomi", "Snapdragon", "Qualcomm" and "Windows" are trademarks of their owners; this project is not affiliated
+  with any of them.
