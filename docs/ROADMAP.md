@@ -8,8 +8,8 @@ the team's judgement, not measurements. The rule from [SAFETY.md](SAFETY.md) app
 Today Wi-Fi needs the `win-r13` image and a manual per-session enable; the SMMU route and the BDF→SID table are lost
 at power-off ([qcwlan-on-pipa](findings/qcwlan-on-pipa.md)).
 
-- Next: boot 7, a 30-minute session where a single script enables Wi-Fi after verifying both gates (SMMU route
-  present, BDF table `BDF_OK` for this boot).
+- Done in boot 7: a single script (`wifi-on`) enables Wi-Fi after verifying both gates (SMMU route present, BDF
+  table `BDF_OK` for this boot); PASS by maintainer decision, see [boot7](boot-reports/boot7.md).
 - Then: make the gate check automatic at logon, with the safe fallback (driver stays disabled if a gate fails).
 - Bluetooth: remove the cold-boot race with the PEP so that BT comes up without the workaround on three cold boots in
   a row ([bt-cold-boot-race](findings/bt-cold-boot-race.md)). Wi-Fi + BT A2DP together already ran 60+ minutes on boot 6.
@@ -31,6 +31,9 @@ Windows charges at ~1–2.2 W because the battery manager applies a 900 mA USB l
 - Next: first Modern Standby cycles with Wi-Fi active (1, 5, 15 minutes), PCIe link kept up by the PCIe0 SSDT
   rules (no D3cold).
 - Then: a 30–60 minute sleep without the charger to get a real power number.
+- Risk: PCIe power collapse may lose the BDF→SID table, which would mean DMA without a route and a possible hang.
+  Options: keep Wi-Fi in D0 during sleep, or restore the BDF table on resume (`pipasmmu`/`bdf_core` or the autostart
+  service).
 - Done when: Wi-Fi survives repeated sleep/resume and sleep power is measured, not estimated.
 
 ## 4. PEP modules

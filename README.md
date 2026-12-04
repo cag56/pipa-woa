@@ -15,11 +15,12 @@ Repository: https://github.com/cag56/pipa-woa · Maintainer: cag56
 
 ## What works (with evidence)
 
-The two most recent hardware runs, both on 2026-12-04, were checked by scripted PASS/FAIL analysers. The analyser
+The most recent hardware runs, all on 2026-12-04, were checked by scripted PASS/FAIL analysers. The analyser
 reports are published with identifiers removed:
 
 | Run | Image | Result | Evidence |
 |---|---|---|---|
+| **Boot 7: Wi-Fi in one step (`wifi-on`)** | `win-r13` | **PASS by maintainer decision.** Both gates OK, one attempt, 11 steps in order, `qcwlan` back at Start=4; heartbeat largest gap **2.22 s**; probes **39/40** (97.5 %) over 19 min; **WHEA 0**, no new dumps, clean shutdown. The analyser said FAIL on duration only (21 min < 30 min): the run was shortened on purpose, 60 min were already proven in boot 6 | [docs/boot-reports/boot7.md](docs/boot-reports/boot7.md) |
 | **Boot 6: Wi-Fi stability** | `win-r13` | **PASS, 11/11 criteria.** Wi-Fi driver running for **1:02:17** of timed run; HTTP probes **127/127** OK (100 %); heartbeat **1933** lines, largest gap **2.27 s**; **WHEA 0**, no new crash dumps; clean shutdown with the Wi-Fi service back at Start=4 | [docs/boot-reports/boot6.md](docs/boot-reports/boot6.md) |
 | **D2-a: PEP baseline + charger snapshot** | `D2` | **PASS**, all main criteria: PEP 3.0.0.22 values as expected, read-only charger snapshot in 3 cable states, no WHEA / 41 / 1001 / 6008, no new dumps, clean shutdown | [docs/boot-reports/d2a.md](docs/boot-reports/d2a.md) |
 
@@ -33,7 +34,7 @@ Legend: ✅ works (hardware evidence) · 🔧 works with limitations or a workar
 |---|---|---|
 | UEFI | ✅ | Mu-Silicium build for pipa, binary-patched with our DXE modules ([uefi/](uefi/)). Daily image `D2`; Wi-Fi image `win-r13`. Loaded with `fastboot boot` every time. |
 | ACPI | ✅ | Modified DSDT (not published, it is derived from the vendor table) + our SSDT for PCIe0 installed by `PipaPcieDxe` ([acpi/](acpi/)). |
-| **Wi-Fi** (QCA6390, PCIe0) | 🔧 | Works: boot 6 ran **60+ minutes stable** (PASS). Our UEFI brings up PCIe0, programs the SMMU under the hypervisor and writes the BDF→SID table; Windows uses Qualcomm's `qcwlan6800` driver (not included). **Not persistent:** the `win-r13` image is needed on every boot, and the driver is enabled per session. See [qcwlan-on-pipa](docs/findings/qcwlan-on-pipa.md). |
+| **Wi-Fi** (QCA6390, PCIe0) | 🔧 | Works: enabled in one step (`wifi-on`), boot 7 PASS; boot 6 ran **60+ minutes stable** (PASS). Our UEFI brings up PCIe0, programs the SMMU under the hypervisor and writes the BDF→SID table; Windows uses Qualcomm's `qcwlan6800` driver (not included). **Not persistent:** the `win-r13` image is needed on every boot, and the driver is enabled per session with `wifi-on`. See [qcwlan-on-pipa](docs/findings/qcwlan-on-pipa.md). |
 | Bluetooth (QCA6390, UART) | 🔧 | 3 Mbaud, A2DP headphones without dropouts; range > 5 m on `D2` (maintainer observation). Cold-boot race between the UART driver and the PEP needs a workaround. See [bt-cold-boot-race](docs/findings/bt-cold-boot-race.md). |
 | Bluetooth + Wi-Fi at the same time | ✅ | Boot 6: **60+ minutes of Wi-Fi with A2DP headphones connected** (maintainer observation). Boot 5: YouTube over Wi-Fi with Bluetooth A2DP audio. |
 | Touch (Novatek NT36532, SPI) | ✅ | Own KMDF HID driver `pipaprobe` (tested on device as 1.0.0.30; source here is 1.0.0.52 with pen support): firmware load, multi-touch, watchdog recovery. After-sleep stability not fully proven. Source: [drivers/pipaprobe](drivers/pipaprobe/) (MIT). |
