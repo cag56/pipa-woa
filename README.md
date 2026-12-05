@@ -57,7 +57,7 @@ identifiers removed), otherwise by logs and maintainer observation. Newest first
 
 ## Component status
 
-Legend: ✅ works (hardware evidence) · 🔧 works with limitations or a workaround · ⏳ in progress / built but not run · ❌ not working.
+Legend: ✅ works (hardware evidence) · 🔧 works with limitations or a workaround, or partly proven (some stages passed, the function itself is not there yet) · ⏳ in progress / built but not run · ❌ not working.
 
 | Component | Status | How |
 |---|---|---|
@@ -71,12 +71,12 @@ Legend: ✅ works (hardware evidence) · 🔧 works with limitations or a workar
 | Power and volume buttons | ✅ | ACPI button device; checked by the maintainer. |
 | Backlight / brightness | ✅ | Own driver `pipabl` for the KTZ8866 over I2C (GENI, direct FIFO); level survives reboot ([drivers/pipabl](drivers/pipabl/)). |
 | RTC | 🔧 | Correct offline on boot (verified: NTP correction +0 s); the offset file is written from Linux and must be refreshed after a full battery drain — automation pending. `PipaRtcTimeDxe` reads the PM8150 RTC counter read-only; the offset file is `RTCInfo.bin` (GPS-epoch offset) on the ESP. See [uefi/README.md](uefi/README.md). |
-| Power management (PEP) | ✅ | Own platform extension plugin `pipapep` (CPU performance states, thermal sampling, BT clock): 3.0.0.22 was the daily build; 3.0.0.27 running since .27 A (EPSS and TSENS-cap modules present, off); next: EPSS read mode; all CPU clusters reach their maximum, the boost on the prime core is capped by LMh at 2841.6 MHz part of the time, see [findings](docs/findings/cpu-frequencies-epss.md). Source: [drivers/pipapep](drivers/pipapep/) (MIT). See [pep](docs/findings/pep.md). |
+| Power management (PEP) | ✅ | Own platform extension plugin `pipapep` (CPU performance states, thermal sampling, BT clock): 3.0.0.22 was the daily build; 3.0.0.28 dry run PASS (read-only); 3.0.0.29 adds ADSP QMP and voltage votes, off by default (code of .28/.29 is not published); EPSS and TSENS-cap modules stay off; all CPU clusters reach their maximum, the boost on the prime core is capped by LMh at 2841.6 MHz part of the time, see [findings](docs/findings/cpu-frequencies-epss.md). Source: [drivers/pipapep](drivers/pipapep/) (MIT). See [pep](docs/findings/pep.md). |
 | USB (OTG host) | ✅ | Hub, keyboard, mass storage, phone tethering via INF-only packages over inbox drivers ([drivers/inf-only](drivers/inf-only/)). USB-C PD controller intentionally disabled. |
 | Charging | ✅ | 5 V, input current limit up to 2.8 A (~14 W from the charger), measured ~9.8 W into the battery (10-minute test at 31 °C). Android-like temperature steps (≤40 °C 3 A, 40–43 °C 2 A, 43–45 °C stock, >45 °C emergency). 9 V fast charging (PD/QC) is not supported. A long soak test from low charge is still pending. See [boot-reports/a3](docs/boot-reports/a3.md) and [charging-900ma](docs/findings/charging-900ma.md). |
 | Battery | ✅ | Level, voltage, current, temperature. A WMI battery query crashes Windows (0x1000007E) and is avoided; the Battery class IOCTL is used. |
 | Sleep (Modern Standby) | 🔧 | Enters and resumes. Hardware DRIPS not reached; sleep power not measured reliably; **sleep with Wi-Fi active has not been tested**. |
-| Audio (4× AW88261 via ADSP) | ⏳ | Read-only amplifier probe `pipaaw` and ADSP/SLPI loader skeleton `pipadsp` built, not run. ADSP does not start in Windows yet. |
+| Audio (4× AW88261 via ADSP) | 🔧 | Read-only stages of the ADSP/SLPI loader `pipadsp` have run on the tablet (2026-12-05), all PASS: S1-A (node PIPA0008, firmware read); A2 (SMEM readable from Windows, SocId 356); B (TrustZone answers SCM calls); C (AOP QMP `load_state adsp` on/off, ack 2 ms; LCX/LMX voltage votes raised and reset to 0). **The ADSP has NOT been started yet, there is no sound.** The amplifier probe `pipaaw` is built, not run. |
 | Sensors (SLPI) | ⏳ | Research and offline checks only. Auto-rotation not available. |
 | GPU (Adreno 650) | ❌ | Microsoft Basic Display only: no acceleration, no 144 Hz, no rotation. |
 | Cameras, keyboard cover | ❌ | Not started. |
@@ -195,7 +195,7 @@ flowchart TD
     PEP --> BT["Qualcomm BT UART stack (not included)<br/>Bluetooth QCA6390"]
     PEP -.modules, off by default.-> MOD[".25 RPMh read · .26 TSENS cap · .27 EPSS"]
     ACPI -.not run yet.-> AW["pipaaw<br/>AW88261 amplifiers (read-only probe)"]
-    ACPI -.not run yet.-> DSP["pipadsp<br/>ADSP/SLPI loader skeleton"]
+    ACPI -.read-only stages run.-> DSP["pipadsp<br/>ADSP/SLPI loader, read-only stages run, ADSP not started"]
     RAUTO["radio-auto (scheduled task)<br/>gates, then BT, then Wi-Fi"] -.starts.-> BT
     RAUTO -.starts, behind gates.-> WLAN
     WINTOOLS["pipasmmu (Windows)<br/>SMMU / BDF read-back gate"] -.checks.-> PCIE

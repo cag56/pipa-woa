@@ -9,6 +9,8 @@ history is in [docs/STATUS_LOG.md](docs/STATUS_LOG.md).
 
 ### Added
 
+- Audio (partial, no sound yet): `pipadsp` read-only stages S1-A, A2 and B and `pipapep` 3.0.0.29 stage C (ADSP QMP on/off, LCX/LMX votes reset to 0) passed on the tablet on 2026-12-05; the ADSP is not started. Code not published yet.
+- `pipapep` 3.0.0.28 dry run passed; 3.0.0.29 (ADSP QMP and voltage votes, off by default) installed after a fixed installer check.
 - RTC (partial): Correct offline on boot (verified: NTP correction +0 s); the offset file is written from Linux and must be refreshed after a full battery drain — automation pending.
 - Wi-Fi and Bluetooth autostart on the `win-r13` image: 3 of 3 cold starts passed (Wi-Fi: 2 of 2 armed) (`tools/windows/autostart`).
 - `pipachg` 1.0.0.6: charging about 14 W from the charger (about 9.8 W into the battery), with temperature steps.
@@ -27,6 +29,8 @@ history is in [docs/STATUS_LOG.md](docs/STATUS_LOG.md).
 
 Short summary of [docs/STATUS_LOG.md](docs/STATUS_LOG.md); versions are driver or image names, not release tags.
 
+- **2026-12-05**: `pipadsp` read-only stages S1-A, A2, B PASS; `pipapep` 3.0.0.28 dry PASS; 3.0.0.29 install (first attempt BAD
+  by an installer-check bug, rollback to .28, fixed, OK); stage C (ADSP QMP, LCX/LMX votes) PASS; ADSP not started.
 - **2026-12-04**: Wi-Fi stable for 60+ minutes (boot 6) and enabled in one step (boot 7); `pipapep` 3.0.0.25 to
   3.0.0.27 with read-only RPMh/EPSS/TSENS modules; charging 900 mA ceiling explained; `pipachg` 1.0.0.3 to 1.0.0.5
   (about 6 W into the battery); `pipadsp` and pen mode in `pipaprobe` built.
