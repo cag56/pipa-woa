@@ -44,7 +44,7 @@
     <ClInclude Include="pipadsp_run.h" />
     <MARMASM Include="dspsmc.asm" />
   </ItemGroup>
-  <!-- The INF is deliberately not part of the project (same as pipapep): the .cat is made by a separate CI step with Inf2Cat. -->
+  <!-- The INF is deliberately not in the project (as in pipapep): the .cat is made by a separate CI step via Inf2Cat. -->
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
     <Import Project="$(VCTargetsPath)\BuildCustomizations\marmasm.targets" />

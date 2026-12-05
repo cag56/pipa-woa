@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""pipadsp host tests and mutants.
+"""Host tests of pipadsp and mutants.
 
 python3 -I pipadsp/test/dspmut.py [adsp.mbn slpi.mbn]
 python3 -I pipadsp/test/dspmut.py --twin-only      # only the dspsmc.asm twin and its mutants (CI: qemu-aarch64)
 Exit 0: the base tests passed (dspcore: P0, P1, P1+ALLOWED; dspdrv: P0, P1 -- P = DSP_SMC_PROBE) and EVERY mutant was caught.
-Firmware files (optional) -- only to check the real headers; they are not in git.
-Also static checks of the driver: exactly one smc, in dspsmc.asm (section DSPSMC), no asm/intrinsics in C, no register
-writes, no RW mappings, DspSmcRaw is called from one place; tools/no_smc.py --selftest and its mutants; #error for a
-kernel build with DSP_SMC_ALLOWED. The dspsmc.asm twin (test/asm2gas.py + test/dspsmc_twin.c) and its mutants -- on aarch64
-(or with DSP_TWIN_CC/DSP_TWIN_RUN, e.g. aarch64-linux-gnu-gcc and qemu-aarch64); otherwise "twin: skip" (CI x86 -- skip).
+Firmware files (optional) are only for checking the real headers; they are not in git.
+Also static checks of the driver: only one smc, in dspsmc.asm (section DSPSMC), no asm/intrinsics in C, no writes to
+registers, no RW mappings, DspSmcRaw is called from one place; tools/no_smc.py --selftest and its mutants; #error for a
+kernel build with DSP_SMC_ALLOWED. The dspsmc.asm twin (test/asm2gas.py + test/dspsmc_twin.c) and its mutants run on aarch64
+(or with DSP_TWIN_CC/DSP_TWIN_RUN, e.g. aarch64-linux-gnu-gcc and qemu-aarch64); otherwise "twin: skip" (CI on x86 -- skip).
 """
 import os, platform, re, shlex, shutil, subprocess, sys, tempfile
 
@@ -28,14 +28,46 @@ MUT = [
     ('dspcore.h', '== fileSize) ? m->EhdrSize : ph[m->HashIdx].Off', '== fileSize) ? ph[m->HashIdx].Off : ph[m->HashIdx].Off'),
     ('dspcore.h', 'if (ph[0].Off != 0 || m->EhdrSize < tab', 'if (m->EhdrSize < tab'),
     ('dspcore.h', 'return h0 == DSP_SMEM_HOST_APPS || h1 == DSP_SMEM_HOST_APPS;', 'return 1;'),
-    ('dspcore.h', '(dsp_u64)off + size > DSP_SMEM_TOC_OFF) return DSP_SE_ENTRY;', '(dsp_u64)off + size > DSP_SMEM_SIZE) return DSP_SE_ENTRY;'),
-    ('dspcore.h', 'if (off < DSP_PAGE || (off & 3u)', 'if ((off & 3u)'),
+    ('dspcore.h', 'if (end > DSP_SMEM_TOC_OFF) w |= 0x10u;', 'if (end > DSP_SMEM_SIZE) w |= 0x10u;'),
+    ('dspcore.h', 'if (off < DSP_PAGE) w |= 0x1u;', ''),
+    # ---- 0.1.0.4: TOC diagnostics and skipping of out-of-bounds entries ----
+    ('dspcore.h', 'if (end > DSP_SMEM_SIZE) w |= 0x20u;', ''),
+    ('dspcore.h', 'if (size < 32u) w |= 0x8u;', ''),
+    ('dspcore.h', 'if (off & 3u) w |= 0x2u;', ''),
+    ('dspcore.h', 'if (size & 3u) w |= 0x4u;', ''),
+    ('dspcore.h', '            continue;                                                  /* not in t->P', '            /* not in t->P'),
+    ('dspcore.h', 'return t->Bad ? DSP_SE_ENTRY : DSP_SE_OK;', 'return DSP_SE_OK;'),
+    ('dspcore.h', 'if (t->Bad++ == 0) {', 'if (++t->Bad) {'),
+    ('dspcore.h', 'for (k = 0; k < 4; k++) t->Hdr[k] = DspLe32(h + 4u * k);   /* before the magic check', '/* before the magic check'),
+    ('dspcore.h', 't->E[i][2] = DspLe32(e + 12);', 't->E[i][2] = DspLe32(e + 8);'),
+    ('dspcore.h', '    t->Num = n;\n', ''),
+    ('dspcore.h', '(dsp_u64)t->RawOff[k] < (dsp_u64)off + size) w |= 0x40u;', '(dsp_u64)t->RawOff[k] < (dsp_u64)off + size) w |= 0;'),
+    ('dspcore.h', 'if (k != i && t->RawOff[k] != 0 && t->RawSize[k] != 0 &&', 'if (k != i && t->RawOff[k] != 0 && t->RawSize[k] != 0 && k < i &&'),
+    # ---- 0.1.0.5: host filter BEFORE the bounds (S1-A2: entry 0 = the TOC page, 0xFFFF/0xFFFF) ----
+    ('dspcore.h', '        if (!DspSmemPartAllowed(t->RawH[i] & 0xFFFFu, t->RawH[i] >> 16)) { t->Skip++; continue; }', ''),
+    ('dspcore.h', '{ t->Skip++; continue; }', '{ continue; }'),
+    ('dspcore.h', 'if (!DspSmemPartAllowed(t->RawH[i] & 0xFFFFu, t->RawH[i] >> 16))', 'if (!DspSmemPartAllowed(t->RawH[i] & 0xFFFFu, t->RawH[i] & 0xFFFFu))'),
+    ('dspcore.h', 'if (!DspSmemPartAllowed(t->RawH[i] & 0xFFFFu, t->RawH[i] >> 16))', 'if (0)'),
+    ('dspcore.h', 't->RawH[i] = DspLe32(e + 12);', 't->RawH[i] = DspLe32(e + 8);'),
+    ('dspcore.h', 'if (h0 == DSP_SMEM_GLOBAL && h1 == DSP_SMEM_GLOBAL) return 1;', 'if (h0 == DSP_SMEM_GLOBAL || h1 == DSP_SMEM_GLOBAL) return 1;'),
+    ('dspcore.h', 'if (k != i && t->RawOff[k] != 0 && t->RawSize[k] != 0 &&',
+     'if (k != i && t->RawOff[k] != 0 && t->RawSize[k] != 0 && DspSmemPartAllowed(t->RawH[k] & 0xFFFFu, t->RawH[k] >> 16) &&'),
+    ('dspcore.h', 't->N = 0; t->Num = 0; t->Bad = 0; t->Skip = 0;', 't->N = 0; t->Num = 0; t->Bad = 0;'),
+    ('pipadsp_run.h', '    DspHalPut(L"Dsp_TocSkipHost", t->Skip);\n', ''),
+    ('pipadsp_run.h', 'if (te != DSP_SE_OK && te != DSP_SE_ENTRY) return te;', 'if (te != DSP_SE_OK) return te;'),
+    ('pipadsp_run.h', 'return te;                                                      /* 0.1.0.4', 'return DSP_SE_OK;                                               /* 0.1.0.4'),
+    ('pipadsp_run.h', 'n[k++] = L"0123456789ABCDEF"[i & 15u];', "n[k++] = L'0';"),
+    ('pipadsp_run.h', 'for (i = 0; i < 12; i++) DspPutIdx(L"Dsp_TocBadW", i, 0, t->BadRaw[i]);', 'for (i = 0; i < 12; i++) DspPutIdx(L"Dsp_TocBadW", i, 0, t->BadRaw[0]);'),
+    ('pipadsp_run.h', '    if (t->Bad != 0)\n        for', '    for'),
+    ('pipadsp_run.h', 'for (i = 0; i < t->Num && i < DSP_TOC_DG_N; i++) {', 'for (i = 0; i < DSP_TOC_DG_N; i++) {'),
     ('dspcore.h', 'if (DspLe16(e) != DSP_SMEM_CANARY) return DSP_SE_CANARY;\n        esz = DspLe32(e + 4); pd = DspLe16(e + 8); ph',
      'esz = DspLe32(e + 4); pd = DspLe16(e + 8); ph'),
     ('dspcore.h', 'next < at || next > fu ||', 'next < at ||'),
     ('dspcore.h', 'if (size != p->Size) return DSP_SE_PRTSIZE;', ''),
     ('dspcore.h', 'pa + len <= gDspPaRd[i].Pa + gDspPaRd[i].Len', 'pa <= gDspPaRd[i].Pa + gDspPaRd[i].Len'),
-    ('dspcore.h', 'return m & (0u - m);', 'return m;'),
+    ('dspcore.h', 'if ((m & DSP_RD_SMR) && (m & DSP_RD_COMBO))', 'if (0)'),
+    ('dspcore.h', '*rej |= DSP_REJ_MULTI; m &= ~DSP_RD_SMR;', '*rej |= DSP_REJ_MULTI;'),
+    ('dspcore.h', '#define DSP_RD_COMBO   (DSP_RD_SMEM | DSP_RD_TCSR)', '#define DSP_RD_COMBO   (DSP_RD_SMEM)'),
     ('dspcore.h', '    if (pendPrev) return DSP_W_PENDPREV;\n    if (other) return DSP_W_ONE;\n    if (!pendOk) return DSP_W_PEND;\n    if (ramHit)',
      '    if (pendPrev) return DSP_W_PENDPREV;\n    if (!pendOk) return DSP_W_PEND;\n    if (ramHit)'),
     ('dspcore.h', '    if (ramHit) return DSP_W_RAM;\n    return DSP_W_ON;', '    return DSP_W_ON;'),
@@ -51,15 +83,24 @@ MUT = [
     ('dspcore.h', '    if (sPend) return DSP_W_SPEND;\n    if (other) return DSP_W_ONE;\n    if (tried)', '    if (other) return DSP_W_ONE;\n    if (tried)'),
     ('dspcore.h', '    if (tried) return DSP_W_ONCE;\n', ''),
     ('dspcore.h', '    if (!pepIf) return DSP_W_PEPIF;\n    if (!lockFree)', '    if (!lockFree)'),
-    ('pipadsp_run.h', 'else if (DspHalPutDurable(L"Dsp_Pend", 1) != 0) why = DSP_W_PEND;', 'else (void)0;'),
+    ('pipadsp_run.h', 'if (why == DSP_W_ON && DspHalPutDurable(L"Dsp_Pend", 1) != 0) why = DSP_W_PEND;\n    if (why == DSP_W_ON) {\n        dsp_u32 tried',
+     'if (why == DSP_W_ON) {\n        dsp_u32 tried'),
+    ('pipadsp_run.h', 'if (DspHalPutDurable(L"Dsp_RdStep", bit) != 0) { why = DSP_W_PEND; break; }', '(void)DspHalPutDurable(L"Dsp_RdStep", bit);'),
+    ('pipadsp_run.h', 'if (DspHalPutDurable(L"Dsp_RdStep", bit) != 0) { why = DSP_W_PEND; break; }', ''),
+    ('pipadsp_run.h', '                why = 0x20u;                            /* SEH: exception while reading; nothing is read after it */\n                break;',
+     '                why = 0x20u;'),
+    ('pipadsp_run.h', 'for (bit = DSP_RD_SMEM; why == DSP_W_ON && bit <= DSP_RD_SMR; bit <<= 1)', 'for (bit = DSP_RD_SMEM; why == DSP_W_ON && bit <= DSP_RD_SMEM; bit <<= 1)'),
+    ('pipadsp_run.h', 'else if (e1 == 0) { e1 = e; eb = bit; }', 'else { e1 = e; eb = bit; }'),
+    ('pipadsp_run.h', '        (void)DspHalPutDurable(L"Dsp_RdStep", 0);\n', ''),
     ('pipadsp_run.h', 'if (DspHalPutDurable(L"Dsp_AutoKill", 1) == 0) {', 'if (0) {'),
     ('pipadsp_run.h', 'if (r.Seh || e == 0x200u) {', 'if (e == 0x200u) {'),
-    ('pipadsp_run.h', 'if (!DspSmemPartAllowed(p->H0, p->H1)) continue;', ''),
+    # 0.1.0.5: the mutant "remove DspSmemPartAllowed in DspRdSmem" is now equivalent (there are no foreign entries in t.P) -- it was replaced by
+    # the host-filter mutants in DspSmemToc below; DSP_SE_FOREIGN in DspSmemItems is checked separately by dspcore_test.
     ('pipadsp_run.h', '    if (mode == DSP_M_OFF) {', '    if (0) {'),
-    ('pipadsp_run.h', 'if (ram != 0) why = DSP_W_RAM;', 'if (ram > 0) why = DSP_W_RAM;'),
+    ('pipadsp_run.h', 'DspHalRamHit(DspRdPa(bit), DspRdLen(bit)) != 0) why = DSP_W_RAM;', 'DspHalRamHit(DspRdPa(bit), DspRdLen(bit)) > 0) why = DSP_W_RAM;'),
     ('pipadsp_run.h', '        (void)DspHalPutDurable(L"Dsp_Pend", 0);\n    }\n    DspHalPut(L"Dsp_Why"', '    }\n    DspHalPut(L"Dsp_Why"'),
     ('pipadsp_run.h', 'n == 0 || n > DSP_SMMU_MAXSMR || id0 == 0xFFFFFFFFu', 'n == 0'),
-    ('pipadsp_run.h', 'why = DspGateRead(mode, bit, killPrev, pendPrev,', 'why = DspGateRead(mode, bit, killPrev, 0,'),
+    ('pipadsp_run.h', 'why = DspGateRead(mode, set, killPrev, pendPrev,', 'why = DspGateRead(mode, set, killPrev, 0,'),
     ('pipadsp_run.h', '        DspWinClose(r);\n        if (e != DSP_SE_OK) return 0x1000u', '        if (e != DSP_SE_OK) return 0x1000u'),
     # ---- mode 2 (SCM probe) ----
     ('dspcore.h', '{ DSP_SCM_PAS_ISSUP,  1u, 12u },', '{ DSP_SCM_PAS_SHUTDOWN, 1u, 12u },'),
@@ -71,13 +112,15 @@ MUT = [
     ('dspcore.h', '    if (other) return DSP_W_ONE;\n    if (!pendOk) return DSP_W_PEND;\n    return DSP_W_ON;\n#endif\n}',
      '    if (!pendOk) return DSP_W_PEND;\n    return DSP_W_ON;\n#endif\n}'),
     ('dspcore.h', 'return (v >= -0x10000LL && v <= 0x10000LL) ? (int)v : -0x10001;', 'return (int)v;'),
-    ('pipadsp_run.h', 'if (why == DSP_W_ON && DspHalPutDurable(L"Dsp_Pend", 1) != 0) why = DSP_W_PEND;', ''),
+    ('pipadsp_run.h', 'if (why == DSP_W_ON && DspHalPutDurable(L"Dsp_Pend", 1) != 0) why = DSP_W_PEND;\n        if (why == DSP_W_ON) {\n            why = DspScmProbe',
+     'if (why == DSP_W_ON) {\n            why = DspScmProbe'),
     ('pipadsp_run.h', 'keyOk = DspHalPutDurable(L"DspSmcProbe", 0) == 0;', 'keyOk = 1;'),
     ('pipadsp_run.h', 'if (why == DSP_W_ON && !keyOk) why = DSP_W_KEYW;', ''),
     ('pipadsp_run.h', '            in.X[6] = out.X6;\n', ''),
     ('pipadsp_run.h', '            in.X[0] = DSP_SCM_INTERRUPTED; ', '            in.X[0] = DSP_SCM_INTERRUPTED; in.X[2] = 0; '),
     ('pipadsp_run.h', '        DspHalScmUnlock();\n        *x0 = out.X0; *x1 = out.X1;', '        *x0 = out.X0; *x1 = out.X1;'),
-    ('pipadsp_run.h', 'if (DspScmRc(out.X0) == DSP_SCM_INTERRUPTED) st->Abandon = 1;', ''),
+    ('pipadsp_run.h', 'if (DspScmRc(out.X0) == DSP_SCM_INTERRUPTED || DspScmRc(out.X0) == DSP_SCM_WAITQ_SLEEP) st->Abandon = 1;', ''),
+    ('pipadsp_run.h', ' || DspScmRc(out.X0) == DSP_SCM_WAITQ_SLEEP) st->Abandon = 1;', ') st->Abandon = 1;'),
     ('pipadsp_run.h', 'if ((q == DSP_SCM_Q_SUP1 || q == DSP_SCM_Q_SUP12) && !(avail & (1u << DSP_SCM_Q_AVSUP))) continue;', ''),
     ('pipadsp_run.h', 'if (q == DSP_SCM_Q_SELF && !(x0 == 0 && x1 == 1)) why = DSP_W_SCMSELF;', ''),
     ('pipadsp_run.h', 'if (DspHalMs() - st->T0 > DSP_SCM_TIMEOUT_MS)', 'if (0)'),
@@ -90,14 +133,14 @@ MUT = [
     ('pipadsp_run.h', '            (void)DspHalPutDurable(L"Dsp_Pend", 0);\n        }\n        for (ss = 0;', '        }\n        for (ss = 0;'),
 ]
 
-# dspsmc.asm mutants -- caught by the twin (only if it can run)
+# dspsmc.asm mutants -- caught by the twin (only if it can be run)
 ASM_MUT = [
     ('        cmp     x0, #1\n        bne     DspSmcNo\n', '        cmp     x0, #1\n'),        # any x0
-    ('        cmp     x1, #1\n        bne     DspSmcNo\n', ''),                             # arginfo not checked
+    ('        cmp     x1, #1\n        bne     DspSmcNo\n', ''),                             # arginfo is not checked
     ('movz    x9, #0x0207', 'movz    x9, #0x0201'),                                         # PAS_INIT instead of IS_SUPPORTED
-    ('        str     x6, [x9, #32]', '        str     x5, [x9, #32]'),                       # session lost
+    ('        str     x6, [x9, #32]', '        str     x5, [x9, #32]'),                       # the session is lost
     ('        ldp     x6, x7, [x16, #48]', '        ldp     x7, x6, [x16, #48]'),           # x6 not from in.X[6]
-    ('        ldr     x9, =gDspSmcOut\n        ldr     x9, [x9]\n', '        mov     x9, x16\n'),   # relies on x16 after smc
+    ('        ldr     x9, =gDspSmcOut\n        ldr     x9, [x9]\n', '        mov     x9, x16\n'),   # relies on x16 after the smc
 ]
 
 
@@ -156,7 +199,7 @@ def static_checks():
         bad.append('dspsmc.asm: forbidden instruction')
     if not ('#0x0601' in rd('dspsmc.asm') and '#0x0207' in rd('dspsmc.asm') and '#0x4200, lsl #16' in rd('dspsmc.asm')):
         bad.append('dspsmc.asm: second barrier constants missing')
-    # C: DspSmcRaw -- only in pipadsp.c (declaration + one call in DspHalSmc under DSP_SMC_PROBE); DspHalSmc -- one call
+    # C: DspSmcRaw -- only in pipadsp.c (the declaration + one call in DspHalSmc under DSP_SMC_PROBE); DspHalSmc -- one call
     c = strip_c(rd('pipadsp.c'))
     if c.count('DspSmcRaw') != 2 or 'return DspSmcRaw(in, out) == 0 ? 0 : -1;' not in c:
         bad.append('pipadsp.c: DspSmcRaw used %d times' % c.count('DspSmcRaw'))
@@ -187,7 +230,7 @@ def static_checks():
 
 
 NOSMC_MUT = [
-    ('SMC_MASK, SMC_VAL = 0xFFE0001F, 0xD4000003', 'SMC_MASK, SMC_VAL = 0xFFFFFFFF, 0xD4000003'),   # smc #0 only
+    ('SMC_MASK, SMC_VAL = 0xFFE0001F, 0xD4000003', 'SMC_MASK, SMC_VAL = 0xFFFFFFFF, 0xD4000003'),   # only smc #0
     ('if ch & 0x20000020:', 'if ch & 0x20:'),
     ('for k in range(0, n - 3, 4):', 'for k in range(0, n - 4, 4):'),
     ('if (w & SMC_MASK) == SMC_VAL:', 'if w == SMC_VAL:'),
@@ -220,7 +263,7 @@ def nosmc_checks(d):
 
 
 def kernel_guard(d):
-    """a kernel build (_KERNEL_MODE) with DSP_SMC_ALLOWED=1 must fail to compile (#error), with 0 it must compile"""
+    """a kernel build (_KERNEL_MODE) with DSP_SMC_ALLOWED=1 must not compile (#error), with 0 -- must compile"""
     f = os.path.join(d, 'kg.c')
     with open(f, 'w') as fh:
         fh.write('#include "%s"\nint main(void) { return 0; }\n' % os.path.join(SRC, 'dspcore.h'))
@@ -245,7 +288,7 @@ def twin_tools():
 
 
 def twin_one(d, asm_src, tag):
-    """None = build failed, True = test passed, False = test failed"""
+    """None = the build failed, True = the test passed, False = it failed"""
     cc, run = twin_tools()
     sys.dont_write_bytecode = True
     sys.path.insert(0, HERE)

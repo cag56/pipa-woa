@@ -1,8 +1,8 @@
 /*
- * dspsmc_twin.c -- host twin of dspsmc.asm (aarch64 Linux or qemu-aarch64 only): the asm is translated VERBATIM by test/asm2gas.py,
- * smc #0 at EL0 raises SIGILL, and the handler plays TZ: it records x0..x7, returns x0..x3 and x6, CLOBBERS x4, x5, x7..x17 (allowed by SMCCC)
- * and moves pc to the next instruction. Checks the second line of defence (x0 in {0x42000601, 0x42000207, 1}, x1 == 1), the
- * DSP_SMC_IN/OUT offsets and that the answer reaches out even after x16/x17 were clobbered.
+ * dspsmc_twin.c -- host twin of dspsmc.asm (aarch64 Linux or qemu-aarch64 only): the asm is translated by test/asm2gas.py VERBATIM,
+ * smc #0 at EL0 raises SIGILL, the handler plays TZ: records x0..x7, returns x0..x3 and x6, CLOBBERS x4, x5, x7..x17 (SMCCC allows it)
+ * and moves pc to the next instruction. Checks the second line of defence (x0 in {0x42000601, 0x42000207, 1}, x1 == 1), the offsets of
+ * DSP_SMC_IN/OUT and that the answer reaches out even after x16/x17 are clobbered.
  *   python3 -I test/asm2gas.py dspsmc.asm /tmp/x.S && cc -O1 -no-pie -o /tmp/twin test/dspsmc_twin.c /tmp/x.S && /tmp/twin
  */
 #define _GNU_SOURCE
@@ -68,7 +68,7 @@ int main(void)
     CHECK(offsetof(DSP_SMC_IN, X[7]) == 56 && offsetof(DSP_SMC_OUT, X1) == 8 && offsetof(DSP_SMC_OUT, X3) == 24 &&
           offsetof(DSP_SMC_OUT, X6) == 32 && sizeof(DSP_SMC_OUT) == 40, "struct offsets used by asm");
 
-    /* allowed: IS_CALL_AVAIL, PAS_IS_SUPPORTED, resume x0 = 1 */
+    /* allowed: IS_CALL_AVAIL, PAS_IS_SUPPORTED, resume with x0 = 1 */
     n = gSmc; r = Call(0x42000601ULL, 1, 0x02000207ULL, 0, &o);
     CHECK(r == 0 && gSmc == n + 1, "avail: r %d smc %d", r, gSmc - n);
     CHECK(gSeen[0] == 0x42000601ULL && gSeen[1] == 1 && gSeen[2] == 0x02000207ULL && gSeen[3] == 0x7003 && gSeen[4] == 0x7004 &&

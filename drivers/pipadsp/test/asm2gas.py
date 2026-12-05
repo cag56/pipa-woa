@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""asm2gas.py -- translates pipadsp/dspsmc.asm (armasm64) into GNU as for the aarch64 host twin (test/dspsmc_twin.c).
+"""asm2gas.py -- translation of pipadsp/dspsmc.asm (armasm64) to GNU as for the host twin on aarch64 (test/dspsmc_twin.c).
 
   python3 -I asm2gas.py <dspsmc.asm> <out.S>
 
-Only the narrow subset used by dspsmc.asm is translated (AREA, EXPORT, PROC/ENDP, labels in column 1, DCQ, LTORG,
+Only the narrow subset that dspsmc.asm uses is translated (AREA, EXPORT, PROC/ENDP, labels in column 1, DCQ, LTORG,
 END, ';' comments); instructions are carried over VERBATIM -- the twin executes the same sequence as the driver. Any
-unknown directive is an error (exit 2), so the translation never silently swallows a new construct.
+unknown directive is an error (exit 2), so that the translation does not silently swallow a new construct.
 """
 import re, sys
 

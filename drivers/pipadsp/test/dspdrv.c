@@ -1,10 +1,10 @@
 /*
- * dspdrv.c -- host test of the pipadsp boot sequence (../pipadsp_run.h -- THE SAME file as in the driver) with a HAL model:
+ * dspdrv.c -- host test of the pipadsp boot sequence (../pipadsp_run.h -- the SAME file as in the driver) with a HAL model:
  * a registry that survives a "boot", firmware files, a RAM map, MMIO with a log of every mapping/read, faults
- * (flush, map, SEH, RAM). Checks the gates, Pend/auto-kill, "one MMIO bit per boot", the address allow-list and that
- * SMEM partitions of other hosts are never mapped. Mode 2 (-DDSP_SMC_PROBE=1): a TZ model behind the DspHalSmc HAL (EBUSY, INTERRUPTED with
+ * (flush, map, SEH, RAM). Checks the gates, Pend/auto-kill, "one MMIO bit per boot", the address allow-list and that the
+ * SMEM partitions of other hosts are not mapped. Mode 2 (-DDSP_SMC_PROBE=1): a TZ model behind the DspHalSmc HAL (EBUSY, INTERRUPTED with
  * session x6, unavailable calls, a slow TZ, a "crash" in the middle of an SMC via longjmp), an independent copy of the allow-list, a check of
- * Pend/DspSmcProbe on disk BEFORE every SMC, the lock (not nested, released for sleeps), PASSIVE/pinning.
+ * Pend/DspSmcProbe on disk BEFORE every SMC, the lock (not nested, released for the sleep), PASSIVE/pinning.
  *   cc -std=gnu99 -O1 -g -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined -o /tmp/dspdrv pipadsp/test/dspdrv.c
  */
 #include <stdio.h>
@@ -18,13 +18,14 @@
 static int gFail, gChecks;
 #define CHECK(c, ...) do { gChecks++; if (!(c)) { gFail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
-/* ---- the world ---- */
-static struct { wchar_t n[40]; unsigned v; int durable; } gReg[96];
+/* ---- world ---- */
+static struct { wchar_t n[40]; unsigned v; int durable; } gReg[256];
 static unsigned gRegN;
-static int gFlushFail, gMapFail, gRamHit, gRamNone, gSehAt, gFileMissing, gOtherWho;
+static int gFlushFail, gMapFail, gRamHit, gRamNone, gSehAt, gFileMissing, gOtherWho, gRdCrashAt, gFlushFailAt, gFlushN;
 static int gMaps, gUnmaps, gRd, gRamQ, gFiles, gPendAtMap, gBadMap, gForeignMap, gLive;
 static unsigned long long gMapPa[64]; static unsigned gMapLen[64];
 static unsigned char *gSmem;                       /* model of 0x80900000 */
+static jmp_buf gCrash;
 static unsigned gTcsr = 0, gId0 = 87, gSmr[128];
 
 static unsigned *RegF(const wchar_t *n, int add)
@@ -36,7 +37,7 @@ static unsigned *RegF(const wchar_t *n, int add)
     return &gReg[gRegN++].v;
 }
 static unsigned RegG(const wchar_t *n) { unsigned *p = RegF(n, 0); return p ? *p : 0xDEADu; }
-static void Boot(void)                              /* reboot: only durable values and INF parameters survive */
+static void Boot(void)                              /* reboot: only the durable values and the INF parameters remain */
 {
     unsigned i, j = 0;
     for (i = 0; i < gRegN; i++) if (gReg[i].durable) gReg[j++] = gReg[i];
@@ -50,7 +51,8 @@ static void DspHalPut(const wchar_t *n, unsigned v) { unsigned *p = RegF(n, 1); 
 static int DspHalPutDurable(const wchar_t *n, unsigned v)
 {
     unsigned i;
-    if (gFlushFail) return -1;
+    gFlushN++;
+    if (gFlushFail || (gFlushFailAt && gFlushN == gFlushFailAt)) return -1;
     *RegF(n, 1) = v;
     for (i = 0; i < gRegN; i++) if (!wcscmp(gReg[i].n, n)) gReg[i].durable = 1;
     return 0;
@@ -80,10 +82,10 @@ static void *DspHalMap(unsigned long long pa, unsigned len)
     if (gMaps <= 64) { gMapPa[gMaps - 1] = pa; gMapLen[gMaps - 1] = len; }
     if (RegG(L"Dsp_Pend") != 1) gPendAtMap++;                   /* Pend must be on disk BEFORE the mapping */
     if (!DspPaAllowed(pa, len)) gBadMap++;
-    if (pa >= smem0 + 0x50000 && pa < smem0 + 0x60000) gForeignMap++;   /* foreign partition (1,2) of the model */
+    if (pa >= smem0 + 0x50000 && pa < smem0 + 0x60000) gForeignMap++;   /* a foreign partition (1,2) of the model */
     if (gMapFail) return NULL;
     gLive++;
-    return (void *)(unsigned long)pa;               /* "VA" = PA: the HAL decodes it itself */
+    return (void *)(unsigned long)pa;               /* "VA" = PA: the HAL parses it itself */
 }
 static void DspHalUnmap(void *va, unsigned len) { (void)va; (void)len; gUnmaps++; gLive--; }
 static int DspHalRd32(const void *va, unsigned off, unsigned *v)
@@ -91,6 +93,7 @@ static int DspHalRd32(const void *va, unsigned off, unsigned *v)
     unsigned long long pa = (unsigned long)va + off;
     gRd++;
     if (gSehAt && gRd == gSehAt) return -1;
+    if (gRdCrashAt && gRd == gRdCrashAt) longjmp(gCrash, 1);   /* a "reset" in the middle of an MMIO read */
     if (pa >= DSP_PA_SMEM && pa + 4 <= DSP_PA_SMEM + DSP_SMEM_SIZE) { memcpy(v, gSmem + (pa - DSP_PA_SMEM), 4); return 0; }
     if (pa == DSP_PA_TCSR_LOCK3) { *v = gTcsr; return 0; }
     if (pa == DSP_PA_SMMU_GR0 + DSP_SMMU_ID0) { *v = gId0; return 0; }
@@ -106,7 +109,6 @@ static unsigned gAvailMask = 0x3F;                 /* bit q = IS_CALL_AVAIL answ
 static unsigned gNow, gSleeps;
 static unsigned long long gLastIn[8], gSess;
 static int gInChain;
-static jmp_buf gCrash;
 static unsigned long long gSeenFn[64][3];
 static const unsigned long long kWl[8][3] = {     /* an INDEPENDENT copy of the allow-list (not from dspcore.h) */
     { 0x42000601ULL, 1, 0x02000601ULL }, { 0x42000601ULL, 1, 0x02000207ULL }, { 0x42000601ULL, 1, 0x02000201ULL },
@@ -135,7 +137,7 @@ static int DspHalSmc(const DSP_SMC_IN *in, DSP_SMC_OUT *out)
     if (gSmcN <= 64) for (i = 0; i < 3; i++) gSeenFn[gSmcN - 1][i] = in->X[i];
     if (!pend || *pend != 1) gSmcBad += 1000;                       /* Pend must be on disk BEFORE the SMC */
     { unsigned j; int dur = 0; for (j = 0; j < gRegN; j++) if (!wcscmp(gReg[j].n, L"Dsp_Pend")) dur = gReg[j].durable; if (!dur) gSmcBad += 1000; }
-    if (!key || *key != 0) gSmcBad += 10000;                        /* DspSmcProbe reset before the SMC */
+    if (!key || *key != 0) gSmcBad += 10000;                        /* DspSmcProbe was reset before the SMC */
     if (gLock != 1 || !gPinned) gSmcBad += 100000;
     if (in->X[0] == 1) {                                            /* resume: the same x1..x5, x6 = session */
         if (!gInChain || in->X[6] != gSess) gSmcBad += 1;
@@ -145,7 +147,7 @@ static int DspHalSmc(const DSP_SMC_IN *in, DSP_SMC_OUT *out)
         if (q == 99 || in->X[3] | in->X[4] | in->X[5] | in->X[6] | in->X[7]) gSmcBad += 1;
         for (i = 0; i < 8; i++) gLastIn[i] = in->X[i];
     }
-    if (gCrashAt && gSmcN == gCrashAt) longjmp(gCrash, 1);         /* "reset" in the middle of an SMC */
+    if (gCrashAt && gSmcN == gCrashAt) longjmp(gCrash, 1);         /* a "reset" in the middle of an SMC */
     gNow += (unsigned)gTzMsPer;
     out->X0 = 0; out->X1 = 0; out->X2 = 0x2222; out->X3 = 0x3333; out->X6 = 0;
     if (gTzIntAll || gSmcN <= gTzIntN) { out->X0 = 1; out->X6 = gSess = 0x5E550000ULL + (unsigned)gSmcN; gInChain = 1; return 0; }
@@ -200,7 +202,7 @@ static void MkSmem(void)
 }
 static void Fresh(void)
 {
-    gRegN = 0; gFlushFail = gMapFail = gRamHit = gRamNone = gSehAt = gFileMissing = gOtherWho = 0;
+    gRegN = 0; gFlushFail = gMapFail = gRamHit = gRamNone = gSehAt = gFileMissing = gOtherWho = gRdCrashAt = gFlushFailAt = gFlushN = 0;
     Boot();
     MkFw(gFw[0], 0x89500000u, 0x2500000u);
     MkFw(gFw[1], 0x88000000u, 0x2F00000u);
@@ -221,7 +223,7 @@ static void TestScm(void)
 {
     unsigned w, i;
 
-    /* S1. normal TZ: 8 allow-listed SMCs in table order; MMIO bits ignored; Pend 0, key 0 afterwards */
+    /* S1. normal TZ: 8 SMCs by the allow-list, in table order; MMIO bits ignored; Pend 0, key 0 afterwards */
     Arm(0xF);
     w = Run();
     CHECK(w == DSP_W_ON && gSmcN == 8 && ScmClean() && gMaps == 0 && gFiles == 2, "probe ok (why %u smc %d bad %d)", w, gSmcN, gSmcBad);
@@ -233,7 +235,7 @@ static void TestScm(void)
     CHECK(RegG(L"Dsp_Pend") == 0 && RegG(L"DspSmcProbe") == 0 && RegG(L"Dsp_AutoKill") == 0xDEADu, "pend 0, key consumed, no kill");
     CHECK((RegG(L"Dsp_A_PilWhy") & 0xFF) == DSP_W_PEPIF && (RegG(L"Dsp_S_PilWhy") & 0xFF) == DSP_W_PEPIF &&
           (RegG(L"Dsp_A_PilWhy") >> 8) == DSP_W_BUILD, "shadow PIL: next blocker = pep interface, PIL compiled out");
-    /* next boot: key consumed => mode 1, no SMC */
+    /* next boot: the key is consumed => mode 1, no SMC */
     Boot(); ScmFresh(); w = Run();
     CHECK(gSmcN == 0 && RegG(L"Dsp_Mode") == 1 && (RegG(L"Dsp_Rej") & DSP_REJ_KEY), "one probe per human arm");
 
@@ -269,7 +271,7 @@ static void TestScm(void)
     Arm(1); gTzSelfX1 = 0;
     w = Run(); CHECK(w == DSP_W_SCMSELF && gSmcN == 1 && ScmClean() && RegG(L"Dsp_Scm_Self") == 0 && RegG(L"Dsp_Scm_AvSup") == 0xFFFFFFFFu, "self");
 
-    /* S6. PAS_IS_SUPPORTED unavailable => it is not called (6 SMCs) */
+    /* S6. PAS_IS_SUPPORTED unavailable => we do not call it (6 SMCs) */
     Arm(1); gTzNoAvSup = 1;
     w = Run(); CHECK(w == DSP_W_ON && gSmcN == 6 && ScmClean() && RegG(L"Dsp_Scm_Sup1") == 0xFFFFFFFFu && RegG(L"Dsp_Scm_Avail") == 0x3D,
                      "no is_supported (smc %d avail %x)", gSmcN, RegG(L"Dsp_Scm_Avail"));
@@ -277,10 +279,10 @@ static void TestScm(void)
     Arm(1); gTzSupX1 = 0;
     w = Run(); CHECK(w == DSP_W_ON && gSmcN == 8 && RegG(L"Dsp_Scm_Avail") == 0x3F && (RegG(L"Dsp_S_PilWhy") & 0xFF) == DSP_W_SCM, "pas 0");
 
-    /* S7. EBUSY 3 times, then ok: lock released for the sleep, 3 x 30 ms */
+    /* S7. EBUSY 3 times, then ok: the lock is released for the sleep, 3 x 30 ms */
     Arm(1); gTzBusyN = 3;
     w = Run(); CHECK(w == DSP_W_ON && gSmcN == 11 && gSleeps == 3 && ScmClean() && RegG(L"Dsp_Scm_Busy") == 3, "ebusy x3");
-    /* S8. EBUSY forever: 21 attempts, 20 sleeps, FAIL; kill is NOT set (no session) */
+    /* S8. EBUSY forever: 21 attempts, 20 sleeps, FAIL; kill is NOT set (there is no session) */
     Arm(1); gTzBusyAll = 1;
     w = Run(); CHECK(w == DSP_W_SCMFAIL && gSmcN == 21 && gSleeps == 20 && ScmClean() && RegG(L"Dsp_AutoKill") == 0xDEADu &&
                      RegG(L"Dsp_Pend") == 0 && RegG(L"Dsp_Scm_Self") == 0xFFF40000u, "ebusy forever (smc %d)", gSmcN);
@@ -288,16 +290,19 @@ static void TestScm(void)
     /* S9. INTERRUPTED 5 times: x0 = 1, the same x1..x5, x6 = session; the lock is not released */
     Arm(1); gTzIntN = 5;
     w = Run(); CHECK(w == DSP_W_ON && gSmcN == 13 && ScmClean() && RegG(L"Dsp_Scm_Resume") == 5 && gSleeps == 0, "interrupted x5");
-    /* S10. INTERRUPTED forever: 2001 SMCs, session abandoned => AutoKill */
+    /* S10. INTERRUPTED forever: 2001 SMCs, the session is abandoned => AutoKill */
     Arm(1); gTzIntAll = 1;
     w = Run(); CHECK(w == DSP_W_SCMABAND && gSmcN == 2001 && ScmClean() && RegG(L"Dsp_AutoKill") == 1 && RegG(L"Dsp_Pend") == 0 &&
                      RegG(L"Dsp_Fails") == 1, "interrupted forever -> kill (smc %d)", gSmcN);
     Boot(); ScmFresh(); Param(L"DspSmcProbe", 1); w = Run();
     CHECK(w == DSP_W_KILL && gSmcN == 0, "after abandon: next boot no smc even with key");
 
-    /* S11. WAITQ_SLEEP and error -4 => FAIL at once */
+    /* S11. 0.1.0.3: WAITQ_SLEEP => the session is abandoned => AutoKill (as INTERRUPTED beyond the limit); error -4 => an answer */
     Arm(1); gTzWaitq = 1;
-    w = Run(); CHECK(w == DSP_W_SCMFAIL && gSmcN == 1 && ScmClean(), "waitq");
+    w = Run(); CHECK(w == DSP_W_SCMABAND && gSmcN == 1 && ScmClean() && RegG(L"Dsp_AutoKill") == 1 && RegG(L"Dsp_Pend") == 0 &&
+                     RegG(L"Dsp_Fails") == 1, "waitq -> abandon, kill");
+    Boot(); ScmFresh(); Param(L"DspSmcProbe", 1); w = Run();
+    CHECK(w == DSP_W_KILL && gSmcN == 0, "after waitq: next boot no smc even with key");
     Arm(1); gTzErrAt = 3;
     w = Run(); CHECK(w == DSP_W_ON && gSmcN == 8 && RegG(L"Dsp_Scm_AvInit") == 0xFFFC0000u && !(RegG(L"Dsp_Scm_Avail") & 4) &&
                      (RegG(L"Dsp_Scm_Done") & 4), "error code is an answer, not a stop");
@@ -310,7 +315,7 @@ static void TestScm(void)
     Arm(1); gTzBusyAll = 1; gTzMsPer = 200;
     w = Run(); CHECK(w == DSP_W_SCMTIME && gSmcN < 21 && ScmClean(), "busy + slow -> timeout (smc %d)", gSmcN);
 
-    /* S13. "reset" in the middle of the 3rd SMC: Pend stayed 1 => next boot AutoKill, no SMC, key already 0 */
+    /* S13. a "reset" in the middle of the 3rd SMC: Pend stayed 1 => the next boot AutoKill, no SMC, the key is already 0 */
     Arm(1); gCrashAt = 3;
     if (setjmp(gCrash) == 0) { Run(); CHECK(0, "crash model did not fire"); }
     CHECK(RegG(L"Dsp_Pend") == 1 && RegG(L"DspSmcProbe") == 0, "crash leaves pend 1, key 0");
@@ -319,7 +324,7 @@ static void TestScm(void)
     Boot(); ScmFresh(); Param(L"DspSmcProbe", 1); w = Run();
     CHECK(w == DSP_W_KILL && gSmcN == 0, "kill persists");
 
-    /* S14. random TZ answers: always allow-list only, lock balanced, Pend 0 or kill, SMCs <= limit */
+    /* S14. random TZ answers: always only the allow-list, the lock is balanced, Pend 0 or kill, SMC <= the limit */
     for (i = 0; i < 3000; i++) {
         unsigned r = (i * 2654435761u) ^ (i >> 3);
         Arm(1 | ((r >> 20) & 0xE));
@@ -343,7 +348,7 @@ int main(void)
     CHECK(w == DSP_W_OFF && gFiles == 0 && gRamQ == 0 && gMaps == 0 && RegG(L"Dsp_Err") == 0 && RegG(L"Dsp_Ver") == DSP_VER,
           "mode 0: nothing (files %d ram %d maps %d)", gFiles, gRamQ, gMaps);
 
-    /* 2. mode 1, FW only: files + RAM query, no MMIO */
+    /* 2. mode 1, FW only: files + a RAM query, no MMIO */
     Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 1);
     w = Run();
     CHECK(w == DSP_W_OFF && gMaps == 0 && gFiles == 2 && gRamQ == 3, "fw only: no mmio (maps %d ram %d)", gMaps, gRamQ);
@@ -352,7 +357,7 @@ int main(void)
     CHECK((RegG(L"Dsp_A_PilWhy") >> 8) == DSP_W_BUILD && (RegG(L"Dsp_A_PilWhy") & 0xFF) == DSP_W_SCM, "shadow pil: build / scm");
     CHECK(RegG(L"Dsp_Pend") == 0xDEADu, "fw only never writes Pend");
 
-    /* 3. FW: span larger than the carveout, and RAM overlap */
+    /* 3. FW: span larger than the carveout, and a RAM overlap */
     Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 1); MkFw(gFw[0], 0x89500000u, 0x2600000u); gRamHit = 1;
     Run();
     CHECK(RegG(L"Dsp_A_Err") == DSP_E_SPAN && RegG(L"Dsp_A_Ram") == 1 && RegG(L"Dsp_SmemRam") == 1 && RegG(L"Dsp_S_Ram") == 1, "span/ram");
@@ -361,23 +366,70 @@ int main(void)
     Run();
     CHECK(RegG(L"Dsp_A_Err") == DSP_E_FILE && gMaps == 0, "no file");
 
-    /* 4. SMEM: windows, foreign partition, results, Pend */
+    /* 4. SMEM: windows, a foreign partition, results, Pend */
     Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 2);
     w = Run();
     CHECK(w == DSP_W_ON && RegG(L"Dsp_RdErr") == 0, "smem on (why %u err %x)", w, RegG(L"Dsp_RdErr"));
     CHECK(gBadMap == 0 && gForeignMap == 0 && gPendAtMap == 0 && gLive == 0 && gMaps == gUnmaps, "smem windows ok (bad %d foreign %d pend %d live %d)",
           gBadMap, gForeignMap, gPendAtMap, gLive);
     CHECK(gMaps == 5 && gMapPa[0] == DSP_PA_SMEM && gMapLen[0] == 0x1000 && gMapPa[1] == DSP_PA_SMEM + DSP_SMEM_TOC_OFF, "map order");
-    CHECK(RegG(L"Dsp_SmemVer") == 0x000C0000u && RegG(L"Dsp_SmemParts") == 4 && RegG(L"Dsp_SmemApps") == 3 && RegG(L"Dsp_SocId") == 356,
-          "smem results");
+    CHECK(RegG(L"Dsp_SmemVer") == 0x000C0000u && RegG(L"Dsp_SmemParts") == 3 && RegG(L"Dsp_SmemApps") == 3 && RegG(L"Dsp_SocId") == 356 &&
+          RegG(L"Dsp_TocSkipHost") == 1, "smem results (0.1.0.5: parts = APPS/global only, foreign (1,2) skipped)");
+    CHECK(RegG(L"Dsp_TocPa") == 0x80AFF000u && RegG(L"Dsp_SmemSize") == 0x200000u && RegG(L"Dsp_TocM0") == 0x434F5424u &&
+          RegG(L"Dsp_TocM1") == 1 && RegG(L"Dsp_TocM2") == 4 && RegG(L"Dsp_TocNum") == 4 && RegG(L"Dsp_TocBad") == 0 &&
+          RegG(L"Dsp_TocBadIdx") == 0xFFFFFFFFu && RegG(L"Dsp_TocBadW0") == 0xDEADu && RegG(L"Dsp_TocN1O") == 0x30000 &&
+          RegG(L"Dsp_TocN1S") == 0x10000 && RegG(L"Dsp_TocN1H") == (2u << 16) && RegG(L"Dsp_TocN3H") == (2u << 16 | 1u) &&
+          RegG(L"Dsp_TocN4O") == 0xDEADu, "toc diag (0.1.0.4)");
     CHECK(RegG(L"Dsp_A_Items") == (1u | 4u) && RegG(L"Dsp_S_Items") == 0, "items a=%x s=%x", RegG(L"Dsp_A_Items"), RegG(L"Dsp_S_Items"));
     CHECK(RegG(L"Dsp_Pend") == 0 && RegG(L"Dsp_AutoKill") == 0xDEADu, "pend cleared");
 
-    /* 5. one MMIO bit per boot */
+    /* 5. 0.1.0.3: SMR not together with others (0xF => SMEM + TCSR, SMR rejected) */
     Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 0xF);
     Run();
-    CHECK(RegG(L"Dsp_Bit") == DSP_RD_SMEM && (RegG(L"Dsp_Rej") & DSP_REJ_MULTI), "multi -> smem only");
-    for (i = 0; i < (unsigned)gMaps && i < 64; i++) CHECK(gMapPa[i] >= DSP_PA_SMEM && gMapPa[i] < DSP_PA_SMEM + DSP_SMEM_SIZE, "only smem mapped");
+    CHECK(RegG(L"Dsp_Bit") == (DSP_RD_SMEM | DSP_RD_TCSR) && (RegG(L"Dsp_Rej") & DSP_REJ_MULTI), "0xF -> smem + tcsr, smr dropped");
+    for (i = 0; i < (unsigned)gMaps && i < 64; i++)
+        CHECK((gMapPa[i] >= DSP_PA_SMEM && gMapPa[i] < DSP_PA_SMEM + DSP_SMEM_SIZE) || gMapPa[i] == DSP_PA_TCSR_LOCK3, "no smr mapped");
+
+    /* 5a. boot S1-A: DspRd 7 = FW + SMEM + TCSR in one boot, in turn, one Pend, RdStep on disk before each region */
+    Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 7); gTcsr = 0;
+    w = Run();
+    CHECK(w == DSP_W_ON && RegG(L"Dsp_Bit") == 6 && RegG(L"Dsp_Rej") == 0 && RegG(L"Dsp_RdDone") == 6 && RegG(L"Dsp_RdTried") == 6 &&
+          RegG(L"Dsp_RdErr") == 0 && RegG(L"Dsp_RdErrBit") == 0, "S1-A all read (why %u done %x err %x)", w, RegG(L"Dsp_RdDone"), RegG(L"Dsp_RdErr"));
+    CHECK(gMaps == 6 && gMapPa[0] == DSP_PA_SMEM && gMapPa[5] == DSP_PA_TCSR_LOCK3 && gBadMap == 0 && gForeignMap == 0 && gPendAtMap == 0 &&
+          gLive == 0 && gMaps == gUnmaps, "S1-A maps (maps %d bad %d)", gMaps, gBadMap);
+    CHECK(gFiles == 2 && gRamQ == 3 + 2 && RegG(L"Dsp_A_Err") == 0 && RegG(L"Dsp_SocId") == 356 && RegG(L"Dsp_Lock3") == 0 &&
+          RegG(L"Dsp_A_Items") == (1u | 4u), "S1-A results (ram %d)", gRamQ);
+    CHECK(RegG(L"Dsp_Pend") == 0 && RegG(L"Dsp_RdStep") == 0 && RegG(L"Dsp_AutoKill") == 0xDEADu, "S1-A pend/step cleared");
+    /* 5b. a "reset" in the middle of TCSR: Pend 1 and RdStep 4 on disk; the next boot -- auto-kill, no MMIO, RdStep stays */
+    Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 7); gRdCrashAt = 0;
+    Run(); i = (unsigned)gRd;                                    /* how many reads in the full set (the last one -- TCSR) */
+    Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 7); gRdCrashAt = (int)i;
+    if (setjmp(gCrash) == 0) { Run(); CHECK(0, "rd crash model did not fire"); }
+    CHECK(RegG(L"Dsp_Pend") == 1 && RegG(L"Dsp_RdStep") == DSP_RD_TCSR, "crash in tcsr: pend 1, step 4 (step %x)", RegG(L"Dsp_RdStep"));
+    gRdCrashAt = 0; Boot(); w = Run();
+    CHECK(w == DSP_W_PENDPREV && gMaps == 0 && RegG(L"Dsp_AutoKill") == 1 && RegG(L"Dsp_RdStep") == DSP_RD_TCSR, "after crash: kill, step kept");
+    /* 5c. a "reset" in the middle of SMEM: RdStep 2 */
+    Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 7); gRdCrashAt = 5;
+    if (setjmp(gCrash) == 0) { Run(); CHECK(0, "rd crash model did not fire"); }
+    CHECK(RegG(L"Dsp_Pend") == 1 && RegG(L"Dsp_RdStep") == DSP_RD_SMEM, "crash in smem: step 2");
+    /* 5d. SEH in SMEM: auto-kill, TCSR is no longer read */
+    Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 7); gSehAt = 30;
+    w = Run();
+    CHECK(w == 0x20u && RegG(L"Dsp_AutoKill") == 1 && RegG(L"Dsp_RdTried") == DSP_RD_SMEM && RegG(L"Dsp_RdErrBit") == DSP_RD_SMEM &&
+          RegG(L"Dsp_Lock3") == 0xDEADu && gLive == 0 && RegG(L"Dsp_Pend") == 0, "seh in smem stops the set");
+    /* 5e. a RAM overlap of SMEM => no region at all (TCSR too) */
+    Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 6); gRamHit = 1;
+    w = Run();
+    CHECK(w == DSP_W_RAM && gMaps == 0 && RegG(L"Dsp_Pend") == 0xDEADu, "ram hit on one region -> nothing mapped");
+    /* 5f. the SMEM map failed: an error, not SEH -- TCSR is read all the same, the first error = SMEM */
+    Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 6); gMapFail = 1;
+    w = Run();
+    CHECK(w == DSP_W_ON && RegG(L"Dsp_RdTried") == 6 && RegG(L"Dsp_RdDone") == 0 && RegG(L"Dsp_RdErrBit") == DSP_RD_SMEM &&
+          RegG(L"Dsp_RdErr") == (0x100u | DSP_W_MAP) && gMaps == 2 && RegG(L"Dsp_Pend") == 0, "map fail continues (maps %d)", gMaps);
+    /* 5g. the RdStep marker was not written before TCSR => TCSR is not read (flush: Pend=1 #1, Step=2 #2, Step=4 #3) */
+    Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 6); gFlushFailAt = 3;
+    w = Run();
+    CHECK(w == DSP_W_PEND && RegG(L"Dsp_RdTried") == DSP_RD_SMEM && gMaps == 5, "step flush fail -> stop (maps %d)", gMaps);
 
     /* 6. TCSR and SMR */
     Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 4); gTcsr = 0;
@@ -391,7 +443,7 @@ int main(void)
     Run();
     CHECK(RegG(L"Dsp_RdErr") == 0x300u && gRd == 1, "bad ID0 -> stop after ID0");
 
-    /* 7. Pend of the previous boot -> auto-kill, no MMIO in this boot; nor in the next one (kill) */
+    /* 7. Pend of the previous boot -> auto-kill, no MMIO in this boot; the next boot too (kill) */
     Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 2); Param(L"Dsp_Pend", 1);
     w = Run();
     CHECK(w == DSP_W_PENDPREV && gMaps == 0 && RegG(L"Dsp_AutoKill") == 1 && RegG(L"Dsp_Fails") == 1 && RegG(L"Dsp_Pend") == 0, "pendprev");
@@ -403,7 +455,7 @@ int main(void)
     /* 8. "crash in the middle of MMIO": Pend stayed 1 after the boot */
     Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 2);
     gSehAt = 0;
-    { unsigned *p; Run(); p = RegF(L"Dsp_Pend", 0); CHECK(p && *p == 0, "pend 0 after run"); *p = 1; }   /* simulated: crashed before Pend=0 */
+    { unsigned *p; Run(); p = RegF(L"Dsp_Pend", 0); CHECK(p && *p == 0, "pend 0 after run"); *p = 1; }   /* simulation: crashed before Pend=0 */
     Boot(); w = Run();
     CHECK(w == DSP_W_PENDPREV && gMaps == 0, "crash mid-read -> next boot no mmio");
 
@@ -420,7 +472,7 @@ int main(void)
     w = Run();
     CHECK(w == DSP_W_RAM && gMaps == 0, "no ram map -> refuse");
 
-    /* 11. SEH -> auto-kill at once, Pend 0, everything mapped is unmapped */
+    /* 11. SEH -> auto-kill at once, Pend 0, everything mapped is released */
     Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 2); gSehAt = 30;
     w = Run();
     CHECK(w == 0x20u && RegG(L"Dsp_AutoKill") == 1 && RegG(L"Dsp_Pend") == 0 && gLive == 0, "seh smem (live %d)", gLive);
@@ -428,7 +480,7 @@ int main(void)
     w = Run();
     CHECK(w == 0x20u && RegG(L"Dsp_AutoKill") == 1 && gLive == 0, "seh smr");
 
-    /* 12. another risky module -> no MMIO, FW yes */
+    /* 12. another risky module -> no MMIO, FW is there */
     Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 3); gOtherWho = 1;
     w = Run();
     CHECK(w == DSP_W_ONE && gMaps == 0 && gFiles == 2 && RegG(L"Dsp_Other") == 1, "other risky");
@@ -460,10 +512,73 @@ int main(void)
     Run();
     CHECK((RegG(L"Dsp_S_PilWhy") & 0xFF) == DSP_W_SPEND && (RegG(L"Dsp_A_PilWhy") & 0xFF) == DSP_W_SCM, "start pending shadow");
 
-    /* 16. corrupted TOC: stop without reading outside the windows */
+    /* 16. a corrupted TOC: stop without reading outside the windows */
     Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 2); w32(gSmem + DSP_SMEM_TOC_OFF + 32 + 48, 0x1FF000);
     w = Run();
-    CHECK(RegG(L"Dsp_RdErr") == DSP_SE_ENTRY && gBadMap == 0 && gMaps == 2 && RegG(L"Dsp_Pend") == 0, "bad toc");
+    /* 0.1.0.4: entry 1 (APPS-ADSP) skipped, the global and APPS-SLPI ones read; the raw entry is in Dsp_TocBadW* */
+    CHECK(w == DSP_W_ON && RegG(L"Dsp_RdErr") == DSP_SE_ENTRY && RegG(L"Dsp_RdDone") == 0 && gBadMap == 0 && gForeignMap == 0 &&
+          gMaps == 4 && gLive == 0 && RegG(L"Dsp_Pend") == 0, "bad toc: skip one (maps %d bad %d)", gMaps, gBadMap);
+    CHECK(RegG(L"Dsp_TocBad") == 1 && RegG(L"Dsp_TocBadIdx") == 1 && RegG(L"Dsp_TocBadWhy") == 0x30u && RegG(L"Dsp_SmemParts") == 2 &&
+          RegG(L"Dsp_TocSkipHost") == 1 &&
+          RegG(L"Dsp_TocBadW0") == 0x1FF000u && RegG(L"Dsp_TocBadW1") == 0x10000u && RegG(L"Dsp_TocBadW3") == (2u << 16) &&
+          RegG(L"Dsp_TocBadW4") == 0x40 && RegG(L"Dsp_TocN1O") == 0x1FF000u && RegG(L"Dsp_SocId") == 356 &&
+          RegG(L"Dsp_A_Items") == 0xFFu && RegG(L"Dsp_S_Items") == 0, "bad toc diag (why %x soc %x)", RegG(L"Dsp_TocBadWhy"), RegG(L"Dsp_SocId"));
+    /* 16a. reproduction of S1-A (hypothesis H1): entry 0 (global) ends at the end of SMEM -> skipped; the APPS partitions are read */
+    Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 2); w32(gSmem + DSP_SMEM_TOC_OFF + 32, 0x1F0000); w32(gSmem + DSP_SMEM_TOC_OFF + 32 + 4, 0x10000);
+    w = Run();
+    CHECK(w == DSP_W_ON && RegG(L"Dsp_RdErr") == DSP_SE_ENTRY && RegG(L"Dsp_TocBadIdx") == 0 && RegG(L"Dsp_TocBadWhy") == 0x10u &&
+          RegG(L"Dsp_SocId") == 0xFFFFFFFFu && RegG(L"Dsp_A_Items") == (1u | 4u) && RegG(L"Dsp_SmemGlob") == 0 &&
+          gMaps == 4 && gBadMap == 0 && gForeignMap == 0 && gLive == 0, "S1-A replay (maps %d)", gMaps);
+    /* 16c. 0.1.0.5: exact reproduction of S1-A2: 11 TOC entries from the registry; entry 0 = the TOC page itself
+     * (0x1FF000/0x1000, hosts 0xFFFF/0xFFFF, flags 1) -- skipped by host BEFORE the bounds, as Linux does. We expect TocBad 0, SkipHost 4
+     * (0, 4, 6, 8; entry 10 with off 0 is empty), SmemParts 6, SocId 0x164, A_Items 0 (the APPS-ADSP partition is empty until PAS),
+     * Dsp_RdErr 0; only the header page, the TOC page and the 6 allowed partitions are mapped. */
+    { static const unsigned a2[11][4] = {
+          { 0x1FF000, 0x1000, 0xFFFF, 0xFFFF }, { 0x1CF000, 0x30000, 0, 2 }, { 0x1AF000, 0x20000, 0, 5 },
+          { 0x17F000, 0x30000, 0, 3 }, { 0x173000, 0xC000, 2, 3 }, { 0x16B000, 0x8000, 0, 8 }, { 0x167000, 0x4000, 7, 0xB },
+          { 0x157000, 0x10000, 0, 0xA }, { 0x147000, 0x10000, 0xA, 5 }, { 0x1000, 0x146000, 0xFFFE, 0xFFFE },
+          { 0, 0x1000, 0xFFFF, 0xFFFF } };
+      unsigned char *t = gSmem + DSP_SMEM_TOC_OFF;
+      unsigned j, k, okMap = 1;
+      Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 2);
+      memset(gSmem, 0, DSP_SMEM_SIZE);
+      w32(gSmem + 92, 0x000C0000u); w32(gSmem + 192, 1);
+      memcpy(t, "$TOC", 4); w32(t + 4, 1); w32(t + 8, 11);
+      for (j = 0; j < 11; j++) {
+          unsigned char *e = t + 32 + 48 * j;
+          w32(e, a2[j][0]); w32(e + 4, a2[j][1]); w16(e + 12, a2[j][2]); w16(e + 14, a2[j][3]); w32(e + 16, j == 0 ? 0 : 0x40);
+          if (j == 0) w32(e + 8, 1);
+          if (DspSmemPartAllowed(a2[j][2], a2[j][3]) && a2[j][0] != 0) {
+              unsigned char *h = gSmem + a2[j][0];
+              memcpy(h, "$PRT", 4); w16(h + 4, a2[j][2]); w16(h + 6, a2[j][3]); w32(h + 8, a2[j][1]); w32(h + 12, 32); w32(h + 16, a2[j][1]);
+          } else if (a2[j][0] != 0 && a2[j][0] != DSP_SMEM_TOC_OFF) {
+              memset(gSmem + a2[j][0], 0xEE, 64);              /* a foreign partition: garbage, must not be read */
+          }
+      }
+      { unsigned char *h = gSmem + 0x1000; w16(h + 32, 0xA5A5); w16(h + 34, 137); w32(h + 36, 0x40); w32(h + 48 + 4, 0x164);
+        w32(h + 12, 32 + 16 + 0x40); }
+      w = Run();
+      for (k = 0; k < (unsigned)gMaps && k < 64; k++) {
+          unsigned long long o = gMapPa[k] - DSP_PA_SMEM; int hit = (o == 0 || o == DSP_SMEM_TOC_OFF) && gMapLen[k] == DSP_PAGE;
+          for (j = 0; j < 11; j++)
+              if (DspSmemPartAllowed(a2[j][2], a2[j][3]) && a2[j][0] != 0 && o == a2[j][0] && gMapLen[k] == a2[j][1]) hit = 1;
+          if (!hit) okMap = 0;
+      }
+      CHECK(w == DSP_W_ON && RegG(L"Dsp_RdErr") == 0 && RegG(L"Dsp_RdDone") == DSP_RD_SMEM && RegG(L"Dsp_TocNum") == 11 &&
+            RegG(L"Dsp_TocBad") == 0 && RegG(L"Dsp_TocBadIdx") == 0xFFFFFFFFu && RegG(L"Dsp_TocBadWhy") == 0 &&
+            RegG(L"Dsp_TocBadW0") == 0xDEADu && RegG(L"Dsp_TocSkipHost") == 4 && RegG(L"Dsp_SmemParts") == 6 &&
+            RegG(L"Dsp_SmemApps") == 6 && RegG(L"Dsp_SocId") == 0x164 && RegG(L"Dsp_A_Items") == 0 && RegG(L"Dsp_S_Items") == 0 &&
+            RegG(L"Dsp_TocN0O") == 0x1FF000u && RegG(L"Dsp_TocN0H") == 0xFFFFFFFFu && RegG(L"Dsp_TocNAO") == 0,
+            "S1-A2 replay (why %u err %x bad %x skip %x parts %x soc %x a %x)", w, RegG(L"Dsp_RdErr"), RegG(L"Dsp_TocBad"),
+            RegG(L"Dsp_TocSkipHost"), RegG(L"Dsp_SmemParts"), RegG(L"Dsp_SocId"), RegG(L"Dsp_A_Items"));
+      CHECK(gMaps == 8 && okMap && gBadMap == 0 && gLive == 0 && gMaps == gUnmaps && RegG(L"Dsp_Pend") == 0,
+            "S1-A2 maps: hdr + toc + 6 allowed only (maps %d ok %d bad %d)", gMaps, okMap, gBadMap);
+    }
+    /* 16b. wrong magic: the first 16 bytes of the TOC page are in the registry all the same; no partitions are mapped */
+    Fresh(); Param(L"DspMode", 1); Param(L"DspRd", 2); memcpy(gSmem + DSP_SMEM_TOC_OFF, "$TOX", 4);
+    w = Run();
+    CHECK(RegG(L"Dsp_RdErr") == DSP_SE_TOCMAGIC && RegG(L"Dsp_TocM0") == 0x584F5424u && RegG(L"Dsp_TocM1") == 1 &&
+          RegG(L"Dsp_TocNum") == 0 && gMaps == 2 && gBadMap == 0, "bad magic: raw hdr");
 
 #if DSP_SMC_PROBE
     TestScm();

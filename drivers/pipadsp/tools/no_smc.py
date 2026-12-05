@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""no_smc.py -- scan for AArch64 SMC instructions (any imm16) in the executable sections of a PE (.sys).
+"""no_smc.py -- check for AArch64 SMC instructions (any imm16) in the executable sections of a PE (.sys).
 
-  python3 -I no_smc.py <pipadsp.sys>    exit 0 = no SMC, 1 = SMC found, 2 = bad PE / no executable sections
+  python3 -I no_smc.py <pipadsp.sys>    exit 0 = no SMC, 1 = an SMC found, 2 = bad PE / no executable sections
   python3 -I no_smc.py --expect N --section NAME <pipadsp.sys>
                                         mode 2 (pipadsp 0.1.0.2, dspsmc.asm): exit 0 only if there are exactly N SMCs, each is smc #0,
-                                        all in section NAME (the DspSmcRaw wrapper), section NAME is executable, there is one such section and it
-                                        is not larger than 0x100 B (one small function + literals). Otherwise 1.
+                                        all in the section NAME (the DspSmcRaw wrapper), the section NAME is executable, there is one such section and it is no
+                                        larger than 0x100 bytes (one small function + literals). Otherwise 1.
   python3 -I no_smc.py --selftest       synthetic PEs: smc #0, smc #0x1234, smc #0xFFFF are caught; hvc/svc/nop are not;
-                                        an SMC in a non-executable section (.rdata) is not counted; --expect/--section: an SMC outside
-                                        the wrapper, two SMCs, smc #1, zero SMCs, an oversized section, two NAME sections -- failure
+                                        an SMC in a non-executable section (.rdata) is not counted; --expect/--section: an SMC outside the
+                                        wrapper, two SMCs, smc #1, zero SMCs, an oversized section, two NAME sections -- fail
 
 SMC = 1101 0100 000 imm16 000 11  =>  (w & 0xFFE0001F) == 0xD4000003 (Arm ARM C6.2 SMC). All sections with
-IMAGE_SCN_MEM_EXECUTE (0x20000000) or IMAGE_SCN_CNT_CODE (0x20) are scanned, 4-byte words from the section start (instructions are aligned).
+IMAGE_SCN_MEM_EXECUTE (0x20000000) or IMAGE_SCN_CNT_CODE (0x20) are scanned, in 4-byte words from the start of the section (instructions are aligned).
 """
 import struct, sys
 
@@ -90,7 +90,7 @@ def scan_secs(d, secs):
 
 
 def mkpe2(sections):
-    """minimal PE32+ from sections [(name, words, characteristics)]"""
+    """minimal PE32+ from the sections [(name, words, characteristics)]"""
     pe, optsz = 0x40, 0xF0
     st = pe + 24 + optsz
     off = 0x400

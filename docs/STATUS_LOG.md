@@ -110,7 +110,8 @@ Where an older claim was later withdrawn by the independent review of 2026-12-02
 - **[hw]** **S1-A (`pipadsp`, read-only): PASS.** Device node PIPA0008 appears and the firmware is read; nothing is written to hardware.
 - **[hw]** **A2 (`pipadsp`, read-only): PASS.** SMEM is readable from Windows; SocId 356.
 - **[hw]** **B (`pipadsp`, read-only): PASS.** TrustZone answers SCM calls.
+- **[hw]** **D (`pipadsp` 0.1.0.5, read-only SMEM stage): PASS.** The SMEM TOC is read with the new host filter (entries of other hosts, including the TOC page itself, are skipped before the bounds check): `Dsp_TocBad` 0, `Dsp_TocSkipHost` 4, `Dsp_SmemParts` 6, `Dsp_SocId` 0x164, `Dsp_RdErr` 0. The SMEM item 429 (ADSP) is not there yet: the next stage creates it, and the code for that stage has not been verified on hardware yet. The ADSP was not started; there is no sound.
 - **[hw]** **`pipapep` 3.0.0.28 dry run: PASS.** Read-only build; no hardware writes, no crash.
 - **[hw]** **Install of `pipapep` 3.0.0.29: first attempt BAD, then OK.** The driver installed, but the check in the installer script tested the wrong predicate, so the BAD verdict came from the script itself. The maintainer rolled back to 3.0.0.28 (rollback-28); the predicate was fixed, tested on synthetic data, and the second attempt passed.
 - **[hw]** **C (`pipapep` 3.0.0.29, AOP QMP): PASS.** `load_state adsp` on and off with ack in 2 ms; the LCX/LMX voltage votes were raised and reset to 0; no errors. The ADSP itself was not started and there is no sound. The ADSP QMP and voltage-vote part is off by default in the build.
-- **[analysis]** The code of `pipapep` 3.0.0.28/3.0.0.29 and the `pipadsp` stages is not published yet.
+- **[analysis]** The code of `pipapep` 3.0.0.28/3.0.0.29 is not published yet. The `pipadsp` 0.1.0.5 source (read-only stages and the SCM probe) is in [drivers/pipadsp](../drivers/pipadsp/).

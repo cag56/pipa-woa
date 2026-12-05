@@ -1,29 +1,36 @@
 /*
- * pipadsp.c -- KMDF skeleton of pipadsp 0.1.0.2 (pipa, SM8250, Windows 11 ARM64): the future ADSP/SLPI core (PIL + SMEM + SMP2P +
+ * pipadsp.c -- KMDF skeleton of pipadsp 0.1.0.5 (pipa, SM8250, Windows 11 ARM64): the future ADSP/SLPI core (PIL + SMEM + SMP2P +
  * GLINK + IPCC 261 + SCM PAS), shared by audio (ADSP) and sensors (SLPI). Design notes and address table:
- * see drivers/pipadsp/README.md.
+ * kept outside this repository.
  *
- * THIS BUILD DOES NOT WRITE HARDWARE; the only non-read step is the mode 2 SMC queries (no memory, no state change):
+ * IN THIS BUILD THERE ARE NO HARDWARE WRITES; the only non-read step is the mode 2 SMC queries (no memory, no state change):
  *   DspMode 0 (default, INF) -- only the ACPI node and the registry (Dsp_Ver, Dsp_Mode, Dsp_Why).
- *   DspMode 1 -- read only, by DspRd bits (default 0x1):
- *       0x1 FW   -- headers of adsp.mbn/slpi.mbn from \SystemRoot\System32\drivers\pipadsp\ (ELF, phdr, hash, carveout plan),
- *                   check that the carveout and SMEM do not overlap Windows RAM (MmGetPhysicalMemoryRanges). No MMIO.
- *       0x2 SMEM -- header page, TOC, APPS and global partitions (0x80900000), READONLY|NOCACHE.
- *       0x4 TCSR -- the word of SMEM mutex 3 (0x01F43000).
- *       0x8 SMR  -- ID0 and SMR(i) of the apps SMMU (0x15000000); S2CR, banks and sCR0 are not read.
- *       Only ONE of the MMIO bits is taken per boot (the lowest). Dsp_Pend=1 (with ZwFlushKey) before the first mapping.
- *   DspMode 2 (SCM probe, DSP_SMC_PROBE 1 from pipadsp.vcxproj; maintainer decision) -- only if DspSmcProbe = 1 as well
+ *   DspMode 1 -- read only, by the DspRd bits (default 0x1):
+ *       0x1 FW   -- headers of adsp.mbn/slpi.mbn from \SystemRoot\System32\drivers\pipadsp\ (ELF, phdr, hash, plan in the carveout),
+ *                   a check that the carveout and SMEM do not overlap Windows RAM (MmGetPhysicalMemoryRanges). No MMIO.
+ *       0x2 SMEM -- header page, TOC, the APPS and global partitions (0x80900000), READONLY|NOCACHE.
+ *       0x4 TCSR -- the SMEM mutex 3 word (0x01F43000).
+ *       0x8 SMR  -- ID0 and SMR(i) of the apps SMMU (0x15000000); S2CR, the banks and sCR0 are not read.
+ *       0.1.0.3 (boot S1-A = DspRd 7): SMEM and TCSR -- together, in turn; SMR -- alone only (rejected with others,
+ *       Dsp_Rej |= 0x4). Dsp_Pend=1 (with ZwFlushKey) before the first mapping, Dsp_RdStep = the bit in flight before each region.
+ *       Summary: Dsp_Bit (mask), Dsp_RdTried, Dsp_RdDone, Dsp_RdErr/Dsp_RdErrBit (the first error).
+ *       0.1.0.4 (analysis of S1-A, Dsp_RdErr 5 on TOC entry 0): the raw TOC goes to the registry (Dsp_TocPa, Dsp_SmemSize, Dsp_TocM0..M3,
+ *       Dsp_TocNum, Dsp_TocN<i>O/S/H, Dsp_TocBad/BadIdx/BadWhy/BadW0..WB); an entry outside the bounds or overlapping is skipped
+ *       (not mapped), the remaining partitions are read. Boot A2 = DspMode 1, DspRd 2.
+ *       0.1.0.5 (analysis of S1-A2: entry 0 = the TOC page itself, hosts 0xFFFF/0xFFFF): foreign entries are skipped BEFORE the bounds, as in
+ *       Linux (Dsp_TocSkipHost, not Dsp_TocBad); Dsp_SmemParts = APPS/global only; the bounds are not relaxed.
+ *   DspMode 2 (SCM probe, DSP_SMC_PROBE 1 from pipadsp.vcxproj) -- only if DspSmcProbe = 1 as well
  *       (default 0, otherwise acts as 1, Dsp_Rej |= 0x10). 8 queries from gDspScmWl (dspcore.h section 6): IS_CALL_AVAIL for itself,
- *       PAS_IS_SUPPORTED, PAS_INIT_IMAGE, PAS_MEM_SETUP, PAS_AUTH_AND_RESET, MP_ASSIGN (availability only) and
+ *       PAS_IS_SUPPORTED, PAS_INIT_IMAGE, PAS_MEM_SETUP, PAS_AUTH_AND_RESET, MP_ASSIGN (only "is the call available") and
  *       PAS_IS_SUPPORTED(1)/(12). Before the first SMC DspSmcProbe = 0 and Dsp_Pend = 1 (both with ZwFlushKey). The smc instruction is
- *       the ONLY one, in dspsmc.asm (section DSPSMC; CI tools/no_smc.py --expect 1 --section DSPSMC). No MMIO in that boot.
- *   DspMode 3 (PIL SLPI), 4 (PIL ADSP) -- REFUSED: DSP_SMC_ALLOWED 0 (#error in the kernel build), acts as 1, Dsp_Rej |= 0x2
- *       (DSP_REJ_BUILD, bit 1). The PIL gates are only computed (Dsp_A_PilWhy/Dsp_S_PilWhy, "shadow").
- * Never: IPCC (+0x10 RECV_ID clears pending), AOSS QMP, RSC/TCS, cmd-db, GCC, TLMM, PMIC, carveouts (RAM query only).
+ *       the ONLY one, in dspsmc.asm (section DSPSMC; CI tools/no_smc.py --expect 1 --section DSPSMC). No MMIO in this boot.
+ *   DspMode 3 (PIL SLPI), 4 (PIL ADSP) -- REFUSED: DSP_SMC_ALLOWED 0 (#error in a kernel build), acts as 1, Dsp_Rej |= 0x2
+ *       (DSP_REJ_BUILD, bit 1). The PIL gates are only computed (Dsp_A_PilWhy/Dsp_S_PilWhy, "shadow" gates).
+ * Never: IPCC (+0x10 RECV_ID clears pending), AOSS QMP, RSC/TCS, cmd-db, GCC, TLMM, PMIC, the carveouts (only a RAM query).
  *
  * Registry: HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\PIPA0008\0\Device Parameters (the INF sets DspMode/DspRd).
- *   Dsp_AutoKill != 0 -- the module reads nothing until a human sets 0. Dsp_Pend left from the previous boot => auto-kill.
- *   AdspStartPending / SlpiStartPending -- guard for the future modes 3/4 (only read; they feed the shadow gates).
+ *   Dsp_AutoKill != 0 -- the module reads nothing until a human sets 0. Dsp_Pend from the previous boot => auto-kill.
+ *   AdspStartPending / SlpiStartPending -- a guard for the future modes 3/4 (only read and fed into the shadow gates).
  * One risky module per boot: if pipapep RpmhMode/AopMode != 0 or EpssMode >= 2, or pipaaw AwMode != 0 -- no MMIO.
  */
 #include <ntddk.h>
@@ -158,7 +165,7 @@ static void DspHalUnmap(void *va, unsigned int len) { if (va) MmUnmapIoSpace(va,
 
 static int DspHalRd32(const void *va, unsigned int off, unsigned int *v)
 {
-    /* SEH catches only synchronous access exceptions (e.g. a bad VA); a bus SEA/XPU abort on ARM64 never reaches here. */
+    /* SEH catches only synchronous access exceptions (e.g. a bad VA); an SEA/XPU abort from the bus on ARM64 does not get here. */
     __try {
         *v = READ_REGISTER_ULONG((volatile ULONG *)((const UCHAR *)va + off));
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -169,13 +176,13 @@ static int DspHalRd32(const void *va, unsigned int off, unsigned int *v)
 
 /* ------------------------------------------------------------------ mode 2 HAL (SCM probe) */
 #if DSP_SMC_PROBE
-int DspSmcRaw(const DSP_SMC_IN *in, DSP_SMC_OUT *out);          /* dspsmc.asm: the ONLY smc instruction; -1 = refused by the asm */
+int DspSmcRaw(const DSP_SMC_IN *in, DSP_SMC_OUT *out);          /* dspsmc.asm: the ONLY smc instruction; -1 = the asm refused */
 
 static KMUTEX gScmMutex;
 static LONG gScmInit;
 static GROUP_AFFINITY gScmOld;
 
-/* PASSIVE_LEVEL + thread pinned to CPU0 for the whole probe (INTERRUPTED resumes on the same core). */
+/* PASSIVE_LEVEL + the thread on CPU0 for the whole probe (INTERRUPTED resumes on the same core). */
 static int DspHalScmBegin(void)
 {
     GROUP_AFFINITY a;
@@ -188,8 +195,8 @@ static int DspHalScmBegin(void)
     return 0;
 }
 static void DspHalScmEnd(void) { KeRevertToUserGroupAffinityThread(&gScmOld); }
-/* KMUTEX: IRQL stays PASSIVE (only normal kernel APCs are disabled); one SMC chain at a time in this driver. There is no lock
- * between drivers (qcscm): TZ answers EBUSY itself, and we wait 30 ms with the lock released (as Linux does). */
+/* KMUTEX: IRQL stays PASSIVE (only normal kernel APCs are disabled); one SMC chain at a time in this driver. Between
+ * drivers (qcscm) there is no lock: TZ itself answers EBUSY, and we wait 30 ms with the lock released (as Linux does). */
 static void DspHalScmLock(void) { (VOID)KeWaitForSingleObject(&gScmMutex, Executive, KernelMode, FALSE, NULL); }
 static void DspHalScmUnlock(void) { (VOID)KeReleaseMutex(&gScmMutex, FALSE); }
 static int DspHalSmc(const DSP_SMC_IN *in, DSP_SMC_OUT *out)
@@ -216,7 +223,7 @@ NTSTATUS DspEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST 
     UNREFERENCED_PARAMETER(Raw);
     UNREFERENCED_PARAMETER(Trans);
 
-    if (InterlockedExchange(&gRan, 1) != 0) return STATUS_SUCCESS;      /* PrepareHardware a second time in this load -- nothing */
+    if (InterlockedExchange(&gRan, 1) != 0) return STATUS_SUCCESS;      /* PrepareHardware a second time per load -- nothing */
     if (!NT_SUCCESS(WdfDeviceOpenRegistryKey(Device, PLUGPLAY_REGKEY_DEVICE, KEY_READ | KEY_SET_VALUE,
                                              WDF_NO_OBJECT_ATTRIBUTES, &gKey))) {
         gKey = NULL;
@@ -230,7 +237,7 @@ NTSTATUS DspEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST 
     if (ph) ExFreePoolWithTag(ph, DSP_TAG);
     WdfRegistryClose(gKey);
     gKey = NULL;
-    return STATUS_SUCCESS;                                               /* always start; results go to the registry */
+    return STATUS_SUCCESS;                                               /* we always start; the results are in the registry */
 }
 
 NTSTATUS DspEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
@@ -244,7 +251,7 @@ NTSTATUS DspEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnp);
     pnp.EvtDevicePrepareHardware = DspEvtPrepareHardware;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
-    /* No S0Idle: PoFx/PEP are not involved. No I/O queues: this build exposes no external interface. */
+    /* No S0Idle: PoFx/PEP are not involved. No I/O queues: this build has no interface to the outside. */
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attr, DSP_CTX);
     attr.ExecutionLevel = WdfExecutionLevelPassive;
     st = WdfDeviceCreate(&DeviceInit, &attr, &dev);

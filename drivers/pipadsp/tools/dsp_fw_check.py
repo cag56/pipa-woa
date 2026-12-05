@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """dsp_fw_check.py -- offline check before any pipadsp boot. Read only.
 
-  python3 -I dsp_fw_check.py --fw <dir with adsp.mbn, slpi.mbn> [--uefi <fd-decompressed.bin>]
+  python3 -I dsp_fw_check.py --fw <directory with adsp.mbn, slpi.mbn> [--uefi <fd-decompressed.bin>]
 
-1. adsp.mbn / slpi.mbn: ELF32 QDSP6, hash segment, LOAD segments (relocatable), span <= pipa carveout;
-   computes the same Span/Lo/MetaLen/FNV that the driver writes to Dsp_A_* / Dsp_S_* (to match the file on the tablet).
-2. UEFI memory map (optional; the base of our D images is the randomux69 pipa_uefi-v1 build): every region (ADSP, SLPI, SMEM)
+1. adsp.mbn / slpi.mbn: ELF32 QDSP6, hash segment, LOAD segments (relocatable), span <= the pipa carveout;
+   computes the same Span/Lo/MetaLen/FNV that the driver writes to Dsp_A_* / Dsp_S_* (to compare the file on the tablet with this).
+2. UEFI memory map (optional; the base of our D images is the randomux69 pipa_uefi-v1 build): each region (ADSP, SLPI, SMEM)
    must lie ENTIRELY inside one entry, and that entry must be Reserved (ResourceType 5, MemoryType 0 = EfiReservedMemoryType).
-Exit 0 = all good, 1 = failure, 2 = bad input. The files are not copied anywhere.
+Exit 0 = all fine, 1 = failure, 2 = bad input. The files themselves are copied nowhere.
 """
 import argparse, os, struct, sys
 

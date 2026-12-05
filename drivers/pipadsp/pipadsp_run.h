@@ -1,53 +1,61 @@
 /*
- * pipadsp_run.h -- pipadsp 0.1.0.2: the sequence of one boot (modes 0/1/2) on top of a HAL. Included exactly ONCE:
+ * pipadsp_run.h -- pipadsp 0.1.0.5: the sequence of one boot (modes 0/1/2) on top of a HAL. Included ONCE:
  * in pipadsp.c (HAL = WDK) and in test/dspdrv.c (HAL = a model with an access log). No new threads, timers or IRQs.
  *
- * HAL supplied by the includer (all PASSIVE):
- *   int   DspHalGet(name, *v)          0 = a value exists in Device Parameters
+ * HAL provided by the includer (everything at PASSIVE):
+ *   int   DspHalGet(name, *v)          0 = a value is present in Device Parameters
  *   void  DspHalPut(name, v)           write without flush (results)
  *   int   DspHalPutDurable(name, v)    write + ZwFlushKey; 0 = on disk
  *   int   DspHalOtherRisky(*who)       1 = another risky module of this boot is active (pipapep RpmhMode/AopMode/EpssMode>=2,
- *                                      pipaaw AwMode); *who -- code
- *   int   DspHalReadHead(ss, buf, max, *got, *fileSize)  0 = the first *got bytes of firmware file ss were read
+ *                                      pipaaw AwMode); *who -- the code
+ *   int   DspHalReadHead(ss, buf, max, *got, *fileSize)  0 = the first *got bytes of the firmware file of ss were read
  *   int   DspHalRamHit(pa, len)        1 = overlaps Windows RAM (MmGetPhysicalMemoryRanges), -1 = no map, 0 = no
- *   void *DspHalMap(pa, len)           MmMapIoSpaceEx(PAGE_READONLY | PAGE_NOCACHE); NULL = no
+ *   void *DspHalMap(pa, len)           MmMapIoSpaceEx(PAGE_READONLY | PAGE_NOCACHE); NULL = failed
  *   void  DspHalUnmap(va, len)
  *   int   DspHalRd32(va, off, *v)      read under SEH; 0 = ok
  *   DSP_SMC_PROBE only (mode 2):
- *   int   DspHalScmBegin(void)         0 = PASSIVE_LEVEL and the thread is pinned to CPU0; otherwise no SMC
+ *   int   DspHalScmBegin(void)         0 = PASSIVE_LEVEL and the thread is pinned to CPU0; otherwise no SMC is made
  *   void  DspHalScmEnd(void)           unpin
- *   void  DspHalScmLock/Unlock(void)   one SMC chain at a time (KMUTEX, IRQL stays PASSIVE); held during
+ *   void  DspHalScmLock/Unlock(void)   one SMC chain at a time (KMUTEX, IRQL stays PASSIVE); held for the duration of
  *                                      INTERRUPTED resumes, released for the EBUSY sleep (as qcom_scm-smc.c:131-145)
- *   int   DspHalSmc(in, out)           dspsmc.asm: the ONLY smc instruction; 0 = executed, else refused by the asm (nothing happened)
+ *   int   DspHalSmc(in, out)           dspsmc.asm: the ONLY smc instruction; 0 = executed, otherwise the asm refused (nothing happened)
  *   dsp_u32 DspHalMs(void), void DspHalSleepMs(ms)   time (KeQueryInterruptTime) and sleep (KeDelayExecutionThread)
  *
- * Rules (hard-coded here, checked by test/dspdrv.c):
+ * Rules (built in here, checked by test/dspdrv.c):
  *   - mode 0: only Dsp_Ver/Dsp_Mode/Dsp_Why, no file, RAM query or MMIO;
- *   - mode 1, FW bit: only files from disk and the RAM map query (no MMIO);
- *   - mode 1, MMIO: exactly ONE bit per boot (SMEM | TCSR | SMR), only addresses from gDspPaRd, read only;
- *     Dsp_Pend=1 on disk BEFORE the first mapping; Dsp_Pend left from the previous boot => Dsp_AutoKill=1 and no MMIO in this boot;
- *     SEH during a read => Dsp_AutoKill=1 at once -- this is only an EXTRA guard: on ARM64 an SEA/XPU violation (external
- *     abort) is not caught by SEH, it becomes a bugcheck or a TZ reset; then the main guard is Dsp_Pend from the previous boot + AutoKill;
- *   - SMEM: the header page and the TOC page are mapped, then one APPS/global partition at a time; partitions of other hosts --
+ *   - mode 1, FW bit: only files from disk and a RAM map query (no MMIO);
+ *   - mode 1, MMIO (0.1.0.3): the DspMmioSet set -- SMEM and/or TCSR together, or SMR alone; only addresses from gDspPaRd, read
+ *     only; the RAM check of ALL regions of the set before the first mapping (all or nothing); Dsp_Pend=1 on disk BEFORE the first
+ *     mapping, Dsp_RdStep = the bit in flight on disk before each region; SEH => stop (the next bits are not read);
+ *     Dsp_Pend from the previous boot => Dsp_AutoKill=1 and no MMIO in this boot (Dsp_RdStep of the previous boot is kept for analysis);
+ *     SEH during a read => Dsp_AutoKill=1 at once -- this is only an ADDITIONAL guard: on ARM64 an SEA/XPU violation (external
+ *     abort) is not caught by SEH, the result is a bugcheck or a TZ reset; then the main guard is Dsp_Pend from the previous boot + AutoKill;
+ *   - SMEM: the header page, the TOC page, then one APPS/global partition at a time are mapped; partitions of other hosts --
  *     never (Linux smem.c:1065-1073, :1030-1039);
- *   - mode 2 (SCM probe, DSP_SMC_PROBE 1): only DspMode = 2 AND DspSmcProbe = 1 (otherwise as 1, Dsp_Rej |= 0x10); MMIO bits
- *     are ignored (Dsp_Rej |= 0x8); DspSmcProbe = 0 with ZwFlushKey AT ONCE (one attempt per explicit "yes", even if the gates
- *     refuse); gate DspGateScm (kill, Pend of the previous boot, another module); BEFORE the first SMC Dsp_Pend = 1 with ZwFlushKey
- *     (if any write fails -- no SMC); then only the gDspScmWl tuples, one at a time,
+ *   - 0.1.0.4 (analysis of S1-A: Dsp_RdErr 5 = DSP_SE_ENTRY on entry 0): the raw TOC goes to the registry (Dsp_TocPa, Dsp_SmemSize,
+ *     Dsp_TocM0..M3 = the first 16 bytes, Dsp_TocNum, Dsp_TocN<i>O/S/H for i < 16, Dsp_TocBad/BadIdx/BadWhy/BadW0..WB); an entry outside
+ *     the bounds is skipped (not mapped), the remaining partitions are read; Dsp_RdErr stays 5 if anything was skipped;
+ *   - 0.1.0.5 (analysis of S1-A2: entry 0 = the TOC page itself, hosts 0xFFFF/0xFFFF): entries of other hosts are skipped BEFORE the bounds
+ *     (as Linux does), counted in Dsp_TocSkipHost, not in Dsp_TocBad; Dsp_SmemParts = only APPS/global entries within the bounds
+ *     (in 0.1.0.4 -- all entries within the bounds, foreign ones too); the bounds are not relaxed;
+ *   - mode 2 (SCM probe, DSP_SMC_PROBE 1): only DspMode = 2 AND DspSmcProbe = 1 (otherwise as 1, Dsp_Rej |= 0x10); the MMIO bits
+ *     are ignored (Dsp_Rej |= 0x8); DspSmcProbe = 0 with ZwFlushKey AT ONCE (one attempt per human "yes", even if the gates
+ *     refuse); the DspGateScm gate (kill, Pend of the previous boot, another module); BEFORE the first SMC Dsp_Pend = 1 with ZwFlushKey
+ *     (if anything was not written -- no SMC); then only the gDspScmWl tuples, one by one,
  *     EBUSY -- up to 20 x 30 ms, INTERRUPTED -- up to 2000 resumes (abandoned => Dsp_AutoKill = 1), overall timeout 3 s;
- *     afterwards -- Dsp_Pend = 0; results in Dsp_Scm_*;
- *   - modes 3/4 (PIL): not in this build (DSP_SMC_ALLOWED 0) => act as 1, Dsp_Rej |= 0x2 (bit 1); the PIL gates are only "shadow".
+ *     afterwards Dsp_Pend = 0; results in Dsp_Scm_*;
+ *   - modes 3/4 (PIL): not in the build (DSP_SMC_ALLOWED 0) => act as 1, Dsp_Rej |= 0x2 (bit 1); the PIL gates are only "shadow" ones.
  */
 #include "dspcore.h"
 
-#define DSP_HEAD_MAX     0x10000u      /* ehdr + phdr + hash (on pipa the hash is up to 0x3000) */
-#define DSP_E_FILE       0x40u         /* file missing / not readable */
+#define DSP_HEAD_MAX     0x10000u      /* ehdr + phdr + hash (in pipa the hash is up to 0x3000) */
+#define DSP_E_FILE       0x40u         /* no file / could not be read */
 #define DSP_ERR_RUN      0xFFFFu       /* Dsp_Err at start; if it stays => the boot died in the middle of PrepareHardware */
 
 typedef struct _DSP_WIN { dsp_u32 Off, Len; void *Va; } DSP_WIN;
 typedef struct _DSP_RUN {
     DSP_WIN Win;                       /* one open SMEM window (offset from DSP_PA_SMEM) */
-    dsp_u32 Seh;                       /* an exception happened during a read */
+    dsp_u32 Seh;                       /* an exception occurred during a read */
     dsp_u32 Reads;
 } DSP_RUN;
 
@@ -111,11 +119,44 @@ static dsp_u32 DspFwOne(dsp_u32 ss, dsp_u8 *buf, DSP_PHDR *ph)
 }
 
 /* ---- MMIO bits ---- */
+/* 0.1.0.4: an indexed name without swprintf: pre + a hexadecimal digit + suf (DspHalPut copies synchronously) */
+static void DspPutIdx(const wchar_t *pre, dsp_u32 i, wchar_t suf, dsp_u32 v)
+{
+    wchar_t n[32];
+    dsp_u32 k = 0;
+    while (pre[k] != 0 && k < 24) { n[k] = pre[k]; k++; }
+    n[k++] = L"0123456789ABCDEF"[i & 15u];
+    if (suf != 0) n[k++] = suf;
+    n[k] = 0;
+    DspHalPut(n, v);
+}
+
+static void DspTocPut(const DSP_TOC *t)
+{
+    dsp_u32 i;
+    DspHalPut(L"Dsp_TocPa", (dsp_u32)(DSP_PA_SMEM + DSP_SMEM_TOC_OFF));   /* 0x80AFF000 with 2 MiB */
+    DspHalPut(L"Dsp_SmemSize", DSP_SMEM_SIZE);
+    for (i = 0; i < 4; i++) DspPutIdx(L"Dsp_TocM", i, 0, t->Hdr[i]);
+    DspHalPut(L"Dsp_TocNum", t->Num);
+    DspHalPut(L"Dsp_SmemParts", t->N);
+    DspHalPut(L"Dsp_TocSkipHost", t->Skip);
+    DspHalPut(L"Dsp_TocBad", t->Bad);
+    DspHalPut(L"Dsp_TocBadIdx", t->BadIdx);
+    DspHalPut(L"Dsp_TocBadWhy", t->BadWhy);
+    if (t->Bad != 0)
+        for (i = 0; i < 12; i++) DspPutIdx(L"Dsp_TocBadW", i, 0, t->BadRaw[i]);
+    for (i = 0; i < t->Num && i < DSP_TOC_DG_N; i++) {
+        DspPutIdx(L"Dsp_TocN", i, L'O', t->E[i][0]);
+        DspPutIdx(L"Dsp_TocN", i, L'S', t->E[i][1]);
+        DspPutIdx(L"Dsp_TocN", i, L'H', t->E[i][2]);
+    }
+}
+
 static dsp_u32 DspRdSmem(DSP_RUN *r)
 {
-    static DSP_TOC t;                  /* 64 * 24 B, not on the kernel stack */
+    static DSP_TOC t;                  /* 64 * 24 bytes + diagnostics, not on the kernel stack */
     static DSP_ITEM it[64];
-    dsp_u32 e, ver = 0, init = 0, i, n, apps = 0, glob = 0, soc = 0xFFFFFFFFu;
+    dsp_u32 e, te, ver = 0, init = 0, i, n, apps = 0, glob = 0, soc = 0xFFFFFFFFu;
     dsp_u32 mask[DSP_SS_N] = { 0xFFu, 0xFFu };
 
     if (DspWinOpen(r, 0, DSP_PAGE) != 0) return 0x100u | DSP_W_MAP;
@@ -125,14 +166,14 @@ static dsp_u32 DspRdSmem(DSP_RUN *r)
     DspHalPut(L"Dsp_SmemInit", init);
     if (e != DSP_SE_OK) return e;
     if (DspWinOpen(r, DSP_SMEM_TOC_OFF, DSP_PAGE) != 0) return 0x100u | DSP_W_MAP;
-    e = DspSmemToc(DspSmemRd, r, &t);
+    te = DspSmemToc(DspSmemRd, r, &t);
     DspWinClose(r);
-    DspHalPut(L"Dsp_SmemParts", t.N);
-    if (e != DSP_SE_OK) return e;
+    DspTocPut(&t);
+    if (te != DSP_SE_OK && te != DSP_SE_ENTRY) return te;          /* ENTRY: rejected entries are skipped, the rest is read */
     for (i = 0; i < t.N; i++) {
         const DSP_PART *p = &t.P[i];
         dsp_u32 ss;
-        if (!DspSmemPartAllowed(p->H0, p->H1)) continue;          /* foreign partitions are not even mapped */
+        if (!DspSmemPartAllowed(p->H0, p->H1)) continue;          /* second line of defence: since 0.1.0.5 there are no foreign entries in t.P at all */
         apps++;
         if (DspWinOpen(r, p->Off, p->Size) != 0) return 0x100u | DSP_W_MAP;
         e = DspSmemItems(DspSmemRd, r, p, it, 64, &n);
@@ -155,7 +196,7 @@ static dsp_u32 DspRdSmem(DSP_RUN *r)
     DspHalPut(L"Dsp_SocId", soc);
     DspHalPut(L"Dsp_A_Items", mask[DSP_SS_ADSP]);
     DspHalPut(L"Dsp_S_Items", mask[DSP_SS_SLPI]);
-    return DSP_SE_OK;
+    return te;                                                      /* 0.1.0.4: ENTRY = something was skipped (Dsp_TocBad*) */
 }
 
 static dsp_u32 DspRdTcsr(void)
@@ -187,7 +228,7 @@ static dsp_u32 DspRdSmr(void)
     }
     DspHalUnmap(va, DSP_PAGE);
     DspHalPut(L"Dsp_SmrValid", valid);
-    for (k = 0; k < 5; k++) DspHalPut(nm[k], hit[k]);   /* SMR index + 1; 0 = SID not mapped */
+    for (k = 0; k < 5; k++) DspHalPut(nm[k], hit[k]);   /* SMR index + 1; 0 = the SID is not mapped */
     return 0;
 }
 
@@ -197,8 +238,8 @@ static dsp_u32 DspRdSmr(void)
 #define DSP_SCM_X0_HAL   (-0x8002)     /* 0x7FFE: HAL/asm refused, smc not executed */
 typedef struct _DSP_SCMST { dsp_u32 Smc, Busy, Resume, Abandon, T0; } DSP_SCMST;
 
-/* One allow-listed call. Returns DSP_SA_DONE (and x0, x1 of the answer) or DSP_SA_FAIL. Like Linux __scm_smc_do: the lock is held for the whole
- * INTERRUPTED chain (x0 = 1, the same x1..x5, x6 = session from the answer); EBUSY -- release, 30 ms, repeat the whole call. */
+/* One call from the allow-list. Returns DSP_SA_DONE (and x0, x1 of the answer) or DSP_SA_FAIL. As Linux __scm_smc_do: the lock is held for the whole
+ * INTERRUPTED chain (x0 = 1, the same x1..x5, x6 = session from the answer), EBUSY -- release, 30 ms, repeat the whole call. */
 static dsp_u32 DspScmCall(dsp_u32 q, DSP_SCMST *st, dsp_u64 *x0, dsp_u64 *x1)
 {
     DSP_SMC_IN in;
@@ -219,14 +260,16 @@ static dsp_u32 DspScmCall(dsp_u32 q, DSP_SCMST *st, dsp_u64 *x0, dsp_u64 *x1)
             a = DspScmNext(DspScmRc(out.X0), &resumes, &busy);
             if (a != DSP_SA_RESUME) break;
             st->Resume++;
-            in.X[0] = DSP_SCM_INTERRUPTED;          /* x1..x5 -- unchanged (qcom_scm-smc.c:45-54) */
+            in.X[0] = DSP_SCM_INTERRUPTED;          /* x1..x5 -- the same (qcom_scm-smc.c:45-54) */
             in.X[6] = out.X6;
         }
         DspHalScmUnlock();
         *x0 = out.X0; *x1 = out.X1;
         if (a == DSP_SA_DONE) return DSP_SA_DONE;
         if (a == DSP_SA_SLEEP) { st->Busy++; DspHalSleepMs(DSP_SCM_BUSY_MS); continue; }
-        if (DspScmRc(out.X0) == DSP_SCM_INTERRUPTED) st->Abandon = 1;   /* the TZ session was abandoned mid-call */
+        /* the TZ session was abandoned in the middle of a call: INTERRUPTED beyond the limit or (0.1.0.3) WAITQ_SLEEP -- the call stayed in the TZ queue,
+         * and pipadsp has no WAITQ_RESUME/WAKE => Dsp_AutoKill, as for INTERRUPTED */
+        if (DspScmRc(out.X0) == DSP_SCM_INTERRUPTED || DspScmRc(out.X0) == DSP_SCM_WAITQ_SLEEP) st->Abandon = 1;
         return DSP_SA_FAIL;
     }
 }
@@ -236,7 +279,7 @@ static const wchar_t *const gDspScmTag[DSP_SCM_WL_N] = {
     L"Dsp_Scm_Sup1", L"Dsp_Scm_Sup12",
 };
 
-/* The whole probe. *sup -- bit ss = PAS supported (for the shadow PIL gates). Returns Dsp_Why (DSP_W_ON = passed). */
+/* The whole probe. *sup -- bit ss = PAS is supported (for the shadow PIL gates). Returns Dsp_Why (DSP_W_ON = passed). */
 static dsp_u32 DspScmProbe(dsp_u32 *sup)
 {
     DSP_SCMST st;
@@ -251,7 +294,7 @@ static dsp_u32 DspScmProbe(dsp_u32 *sup)
     pinned = DspHalScmBegin() == 0;
     if (!pinned) why = DSP_W_SCMIRQL;
     for (q = 0; q < DSP_SCM_WL_N && why == DSP_W_ON; q++) {
-        /* PAS_IS_SUPPORTED -- only if TZ said such a call exists (qcom_scm.c:791-793) */
+        /* PAS_IS_SUPPORTED -- only if TZ said that such a call exists (qcom_scm.c:791-793) */
         if ((q == DSP_SCM_Q_SUP1 || q == DSP_SCM_Q_SUP12) && !(avail & (1u << DSP_SCM_Q_AVSUP))) continue;
         x0 = x1 = 0;
         if (DspScmCall(q, &st, &x0, &x1) != DSP_SA_DONE) {
@@ -262,7 +305,7 @@ static dsp_u32 DspScmProbe(dsp_u32 *sup)
         done |= 1u << q;
         DspHalPut(gDspScmTag[q], ((dsp_u32)DspScmRc(x0) & 0xFFFFu) << 16 | (x1 > 0xFFFFu ? 0xFFFFu : (dsp_u32)x1));
         if (x0 == 0 && x1 != 0) avail |= 1u << q;
-        if (q == DSP_SCM_Q_SELF && !(x0 == 0 && x1 == 1)) why = DSP_W_SCMSELF;   /* SMC64 convention not confirmed */
+        if (q == DSP_SCM_Q_SELF && !(x0 == 0 && x1 == 1)) why = DSP_W_SCMSELF;   /* the SMC64 convention is not confirmed */
     }
     if (pinned) DspHalScmEnd();
     if (avail & (1u << DSP_SCM_Q_SUP1)) *sup |= 1u << DSP_SS_ADSP;
@@ -278,10 +321,13 @@ static dsp_u32 DspScmProbe(dsp_u32 *sup)
 }
 #endif
 
+static dsp_u64 DspRdPa(dsp_u32 bit) { return bit == DSP_RD_SMEM ? DSP_PA_SMEM : bit == DSP_RD_TCSR ? DSP_PA_TCSR_LOCK3 : DSP_PA_SMMU_GR0; }
+static dsp_u32 DspRdLen(dsp_u32 bit) { return bit == DSP_RD_SMEM ? DSP_SMEM_SIZE : DSP_PAGE; }
+
 /* The whole boot. Returns Dsp_Why. */
 static dsp_u32 DspRun(dsp_u8 *buf, DSP_PHDR *ph)
 {
-    dsp_u32 raw = 0, rdm = DSP_RD_FW, kill = 0, killPrev, pendPrev = 0, fails = 0, rej = 0, mode, bit, other = 0, who = 0;
+    dsp_u32 raw = 0, rdm = DSP_RD_FW, kill = 0, killPrev, pendPrev = 0, fails = 0, rej = 0, mode, bit, set, other = 0, who = 0;
     dsp_u32 sp[DSP_SS_N] = { 0, 0 }, fw[DSP_SS_N] = { DSP_E_FILE, DSP_E_FILE }, why, e = 0, ss, probeKey = 0;
 #if DSP_SMC_PROBE
     dsp_u32 sup = 0, keyOk;
@@ -311,7 +357,7 @@ static dsp_u32 DspRun(dsp_u8 *buf, DSP_PHDR *ph)
             (void)DspHalPutDurable(L"Dsp_Fails", fails + 1);
             (void)DspHalPutDurable(L"Dsp_Pend", 0);
         } else {
-            kill = 1;                                   /* not written -- do nothing in this boot anyway */
+            kill = 1;                                   /* not written -- we do nothing in this boot either way */
         }
     }
     if (mode == DSP_M_OFF) {
@@ -331,12 +377,12 @@ static dsp_u32 DspRun(dsp_u8 *buf, DSP_PHDR *ph)
     DspHalPut(L"Dsp_Other", other ? who : 0);
 
 #if DSP_SMC_PROBE
-    /* mode 2: the only risk of this boot is the SMC; no MMIO bits */
+    /* mode 2: the only risk of this boot is the SMC; there are no MMIO bits */
     if (mode == DSP_M_SCMPROBE) {
         if (rdm & DSP_RD_MMIO) rej |= DSP_REJ_MMIO2;
         DspHalPut(L"Dsp_Rej", rej);
         DspHalPut(L"Dsp_Bit", 0);
-        keyOk = DspHalPutDurable(L"DspSmcProbe", 0) == 0;    /* one attempt per explicit "yes", even if the gates refuse */
+        keyOk = DspHalPutDurable(L"DspSmcProbe", 0) == 0;    /* one attempt per human "yes", even if the gates refuse */
         why = DspGateScm(mode, killPrev, pendPrev, other, 1);
         if (why == DSP_W_ON && !keyOk) why = DSP_W_KEYW;
         if (why == DSP_W_ON && DspHalPutDurable(L"Dsp_Pend", 1) != 0) why = DSP_W_PEND;
@@ -358,35 +404,45 @@ static dsp_u32 DspRun(dsp_u8 *buf, DSP_PHDR *ph)
     }
 #endif
 
-    /* shadow PIL gates (mode 1): no SCM probe in this boot, no vote interface in the build => scmOk = pepIf = 0 */
+    /* shadow PIL gates (mode 1): there is no SCM probe in this boot and no vote interface in the build => scmOk = pepIf = 0 */
     for (ss = 0; ss < DSP_SS_N; ss++)
         DspHalPut(ss == DSP_SS_ADSP ? L"Dsp_A_PilWhy" : L"Dsp_S_PilWhy",
                   (DspGatePil(kill, sp[ss], other, 0, fw[ss] == DSP_E_OK, 0, 0, 0, 0, 0) << 8) |
                   DspGatePilShadow(kill, sp[ss], other, fw[ss] == DSP_E_OK, 0, 0, 0));
 
-    bit = DspPickMmio(rdm, &rej);
+    set = DspMmioSet(rdm, &rej);
     DspHalPut(L"Dsp_Rej", rej);
-    DspHalPut(L"Dsp_Bit", bit);
-    why = DspGateRead(mode, bit, killPrev, pendPrev, other, 1, 0);
+    DspHalPut(L"Dsp_Bit", set);                         /* 0.1.0.3: the set mask (previously a single bit) */
+    why = DspGateRead(mode, set, killPrev, pendPrev, other, 1, 0);
+    /* RAM: all regions of the set -- before the first mapping; any overlap or no map => none */
+    for (bit = DSP_RD_SMEM; why == DSP_W_ON && bit <= DSP_RD_SMR; bit <<= 1)
+        if ((set & bit) && DspHalRamHit(DspRdPa(bit), DspRdLen(bit)) != 0) why = DSP_W_RAM;
+    if (why == DSP_W_ON && DspHalPutDurable(L"Dsp_Pend", 1) != 0) why = DSP_W_PEND;
     if (why == DSP_W_ON) {
-        dsp_u64 pa = (bit == DSP_RD_SMEM) ? DSP_PA_SMEM : (bit == DSP_RD_TCSR) ? DSP_PA_TCSR_LOCK3 : DSP_PA_SMMU_GR0;
-        dsp_u32 len = (bit == DSP_RD_SMEM) ? DSP_SMEM_SIZE : DSP_PAGE;
-        ram = DspHalRamHit(pa, len);
-        if (ram != 0) why = DSP_W_RAM;
-        else if (DspHalPutDurable(L"Dsp_Pend", 1) != 0) why = DSP_W_PEND;
-    }
-    if (why == DSP_W_ON) {
-        if (bit == DSP_RD_SMEM) e = DspRdSmem(&r);
-        else if (bit == DSP_RD_TCSR) e = DspRdTcsr();
-        else e = DspRdSmr();
-        DspWinClose(&r);
-        if (r.Seh || e == 0x200u) {
-            (void)DspHalPutDurable(L"Dsp_AutoKill", 1);
-            (void)DspHalPutDurable(L"Dsp_Fails", fails + 1);
-            why = 0x20u;                                /* SEH: exception during a read */
+        dsp_u32 tried = 0, done = 0, e1 = 0, eb = 0;
+        for (bit = DSP_RD_SMEM; bit <= DSP_RD_SMR; bit <<= 1) {
+            if (!(set & bit)) continue;
+            if (DspHalPutDurable(L"Dsp_RdStep", bit) != 0) { why = DSP_W_PEND; break; }   /* no marker -- we do not read */
+            tried |= bit;
+            if (bit == DSP_RD_SMEM) e = DspRdSmem(&r);
+            else if (bit == DSP_RD_TCSR) e = DspRdTcsr();
+            else e = DspRdSmr();
+            DspWinClose(&r);
+            if (e == 0) done |= bit;
+            else if (e1 == 0) { e1 = e; eb = bit; }
+            if (r.Seh || e == 0x200u) {
+                (void)DspHalPutDurable(L"Dsp_AutoKill", 1);
+                (void)DspHalPutDurable(L"Dsp_Fails", fails + 1);
+                why = 0x20u;                            /* SEH: exception while reading; nothing is read after it */
+                break;
+            }
         }
-        DspHalPut(L"Dsp_RdErr", e);
+        DspHalPut(L"Dsp_RdErr", e1);                    /* the first error of the set (0 = everything was read) */
+        DspHalPut(L"Dsp_RdErrBit", eb);
+        DspHalPut(L"Dsp_RdTried", tried);
+        DspHalPut(L"Dsp_RdDone", done);
         DspHalPut(L"Dsp_Reads", r.Reads);
+        (void)DspHalPutDurable(L"Dsp_RdStep", 0);
         (void)DspHalPutDurable(L"Dsp_Pend", 0);
     }
     DspHalPut(L"Dsp_Why", why);

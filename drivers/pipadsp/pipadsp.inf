@@ -1,5 +1,5 @@
 ;
-; pipadsp.inf -- pipa DSP core (ADSP/SLPI PIL, SMEM, SMP2P, GLINK, IPCC, SCM PAS), KMDF 1.33, ARM64.  Build 0.1.0.2 = SKELETON + SCM probe.
+; pipadsp.inf -- pipa DSP core (ADSP/SLPI PIL, SMEM, SMP2P, GLINK, IPCC, SCM PAS), KMDF 1.33, ARM64.  Build 0.1.0.5 = SKELETON + SCM probe + combined reads + raw SMEM TOC diagnostics + TOC host filter.
 ; HWID ACPI\PIPA0008 = _HID of \_SB.DSPC (acpi/dspc.asl, SSDT-PIPADSP0-01).
 ; This build NEVER writes hardware. DspMode 2 = SCM probe (maintainer decision): only if DspSmcProbe = 1 too; 8 SMC queries
 ; from the whitelist in dspcore.h (INFO_IS_CALL_AVAIL, PAS_IS_SUPPORTED(1/12)), value arguments only, no memory, no state change;
@@ -13,7 +13,7 @@ Class       = System
 ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
 Provider    = %Prov%
 CatalogFile = pipadsp.cat
-DriverVer   = 12/04/2026,0.1.0.2
+DriverVer   = 12/05/2026,0.1.0.5
 PnpLockdown = 1
 
 [DestinationDirs]
@@ -44,7 +44,13 @@ pipadsp.sys
 ;   D2 = DspMode 1, DspRd 2        (SMEM read: header page, TOC, APPS and global partitions)
 ;   D3 = DspMode 1, DspRd 4        (TCSR mutex 3 word)      D4 = DspMode 1, DspRd 8 (apps SMMU ID0 + SMR)
 ;   D5 = DspMode 2, DspSmcProbe 1  (SCM probe; MMIO bits ignored; set offline, the driver resets DspSmcProbe to 0)
-; One MMIO bit per boot. Dsp_AutoKill / Dsp_Pend / *StartPending are NOT set here: the driver writes them, a human clears them.
+; S1-A (0.1.0.3) = DspMode 1, DspRd 7 (FW + SMEM + TCSR mutex 3 in one boot, in that order).
+; A2 (0.1.0.4, after S1-A Dsp_RdErr 5) = DspMode 1, DspRd 2 (SMEM only): raw TOC (Dsp_TocM0..3, Dsp_TocN<i>O/S/H, Dsp_TocBad*);
+;   an out-of-bounds or overlapping TOC entry is skipped (never mapped), the other APPS/global partitions are still read.
+; 0.1.0.5 (after S1-A2: entry 0 = the TOC page itself, hosts 0xFFFF/0xFFFF): like Linux, entries whose hosts are neither APPS (0)
+;   nor GLOBAL/GLOBAL (0xFFFE) are skipped BEFORE the bounds check (Dsp_TocSkipHost, not Dsp_TocBad); bounds not relaxed.
+;   Dsp_SmemParts now = APPS/global entries in bounds only. Boot B (S1 plan) = D5 above; mode 2 reads no SMEM.
+; SMR (8) only alone: with other MMIO bits it is dropped (Dsp_Rej 0x4). Dsp_AutoKill / Dsp_Pend / *StartPending are NOT set here: the driver writes them, a human clears them.
 [DspDevice.NT.HW]
 AddReg = DspParams
 

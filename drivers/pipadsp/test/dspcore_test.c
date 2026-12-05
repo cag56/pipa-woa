@@ -1,9 +1,9 @@
 /*
  * dspcore_test.c -- host test of the pure pipadsp logic (../dspcore.h). Not part of the driver.
  *   cc -std=gnu99 -O1 -Wall -Wextra [-DDSP_SMC_ALLOWED=1] -fsanitize=address,undefined -o /tmp/dspcore pipadsp/test/dspcore_test.c
- *   /tmp/dspcore [adsp.mbn slpi.mbn]     # with files -- also checks the real headers (the files are not in git)
- * Synthetic data: ELF32 QDSP6 (ehdr+phdr, hash segment, relocatable/non-relocatable LOAD); a 2 MiB SMEM image with a TOC, APPS-ADSP,
- * APPS-SLPI, global (socinfo 137) and FOREIGN (ADSP-MPSS) partitions: the reader models the XPU -- any read of the foreign partition = failure.
+ *   /tmp/dspcore [adsp.mbn slpi.mbn]     # with files -- also the real headers (files are not in git)
+ * Synthetics: ELF32 QDSP6 (ehdr+phdr, hash segment, LOAD relocatable/not); a 2 MiB SMEM image with a TOC, APPS-ADSP partitions,
+ * APPS-SLPI, a global one (socinfo 137) and a FOREIGN one (ADSP-MPSS): the reader models XPU -- any read of a foreign partition = failure.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,12 +67,12 @@ static void TestElf(void)
           memcmp(meta + m.EhdrSize, b + 0x1000, 0x100) == 0, "meta content");
     CHECK(DspMeta(b, 0x10000, &m, meta, m.MetaLen - 1) == 0, "meta outmax");
     CHECK(DspMetaFnv(b, 0x10000, &m) == DspFnv1a(meta, m.MetaLen, DSP_FNV_INIT), "fnv = fnv(meta)");
-    /* split .mdt: file size = ehdr + hash => hash right after ehdr */
+    /* split .mdt: file size = ehdr + hash => the hash right after ehdr */
     memcpy(b + m.EhdrSize, b + 0x1000, 0x100);
     e = DspElfParse(b, m.EhdrSize + 0x100, m.EhdrSize + 0x100, ph, DSP_ELF_MAXPH, &m);
     CHECK(e == DSP_E_SEGRANGE && m.HashOff == 52 + 5 * 32, "split mdt: hash after ehdr, segments in .bNN (e=%u)", e);
 
-    /* negative cases */
+    /* negatives */
     MkElf(b, sizeof(b), ok, 3, DSP_EM_QDSP6); b[0] = 0;
     CHECK(DspElfParse(b, 0x10000, sizeof(b), ph, DSP_ELF_MAXPH, &m) == DSP_E_MAGIC, "magic");
     MkElf(b, sizeof(b), ok, 3, DSP_EM_QDSP6); b[4] = 2;
@@ -122,21 +122,21 @@ static void TestElf(void)
     { SEG s[3]; unsigned i; for (i = 0; i < 3; i++) { s[i] = ok[i]; s[i].type = 0; }
       MkElf(b, sizeof(b), s, 3, DSP_EM_QDSP6);
       CHECK(DspElfParse(b, 0x10000, sizeof(b), ph, DSP_ELF_MAXPH, &m) == DSP_E_NOLOAD, "no load"); }
-    /* non-relocatable: segments must lie in the carveout at their own address, no MEM_SETUP needed */
+    /* non-relocatable: the segments must lie in the carveout at their own address, MEM_SETUP is not needed */
     { SEG s[2] = { { 1, 0x2000, 0x8BB00000u, 0x100, 0x1000, 5 }, { 1, 0, 0x8BB01000u, 0, 0x1000, 6 } };
       MkElf(b, sizeof(b), s, 2, DSP_EM_QDSP6);
       CHECK(DspElfParse(b, 0x10000, sizeof(b), ph, DSP_ELF_MAXPH, &m) == DSP_E_OK, "fixed parse");
       CHECK(DspPlan(ph, &m, 0x8BB00000ULL, 0x2500000, &p) == DSP_E_OK && !p.NeedMemSetup, "fixed inside");
       CHECK(DspPlan(ph, &m, 0x88C00000ULL, 0x2F00000, &p) == DSP_E_PLACE, "fixed outside carveout (below)");
-      s[0].pa = 0x8BB01000u; s[1].pa = 0x8DFFF000u; s[1].msz = 0x2000;     /* span exactly 0x2500000, but the end is past the carveout */
+      s[0].pa = 0x8BB01000u; s[1].pa = 0x8DFFF000u; s[1].msz = 0x2000;     /* span exactly 0x2500000, but the end is beyond the carveout */
       MkElf(b, sizeof(b), s, 2, DSP_EM_QDSP6);
       CHECK(DspElfParse(b, 0x10000, sizeof(b), ph, DSP_ELF_MAXPH, &m) == DSP_E_OK && m.Span == 0x2500000u, "fixed span");
       CHECK(DspPlan(ph, &m, 0x8BB00000ULL, 0x2500000, &p) == DSP_E_PLACE && p.ErrIdx == 3, "fixed crosses end"); }
-    /* a hash segment with p_type LOAD is not loaded and not counted in the span (mdt_loader.c:59) */
+    /* a hash segment with p_type LOAD is not loaded and is not part of the span (mdt_loader.c:59) */
     MkElf(b, sizeof(b), ok, 3, DSP_EM_QDSP6); w32(b + 52 + 32, 1);
     CHECK(DspElfParse(b, 0x10000, sizeof(b), ph, DSP_ELF_MAXPH, &m) == DSP_E_OK && m.Nload == 3 && m.Span == 0x2500000u,
           "hash as PT_LOAD excluded (span %llx)", m.Span);
-    /* "corrupted" images: the parser does not crash (ASan) and the plan never puts a segment outside the carveout */
+    /* "mangled" images: the parser does not crash (ASan) and the plan never gives a segment outside the carveout */
     { unsigned it, k; srand(7);
       for (it = 0; it < 20000; it++) {
           MkElf(b, 0x4000, ok, 3, DSP_EM_QDSP6);
@@ -155,7 +155,7 @@ static void TestElf(void)
       } }
 }
 
-/* ---------------- real headers (if files are given) ---------------- */
+/* ---------------- real headers (if the files are given) ---------------- */
 static void TestReal(const char *path, unsigned ss, unsigned expPhnum, unsigned long long expSpan)
 {
     static unsigned char b[0x10000];
@@ -165,7 +165,7 @@ static void TestReal(const char *path, unsigned ss, unsigned expPhnum, unsigned 
     FILE *f = fopen(path, "rb");
     long sz;
     size_t got;
-    if (!f) { printf("skip  %s (missing)\n", path); return; }
+    if (!f) { printf("skip  %s (absent)\n", path); return; }
     fseek(f, 0, SEEK_END); sz = ftell(f); fseek(f, 0, SEEK_SET);
     got = fread(b, 1, sizeof(b), f);
     fclose(f);
@@ -229,7 +229,7 @@ static void MkSmem(void)
     TocEntry(1, 0x30000, 0x10000, 0, 2, 0x40);             PartHdr(0x30000, 0, 2, 0x10000);
     TocEntry(2, 0x40000, 0x10000, 3, 0, 0x40);             PartHdr(0x40000, 3, 0, 0x10000);
     TocEntry(3, 0x50000, 0x10000, 1, 2, 0x40);             PartHdr(0x50000, 1, 2, 0x10000);   /* MPSS-ADSP: foreign */
-    TocEntry(4, 0, 0, 0, 0, 0);                                                                  /* empty: skip */
+    TocEntry(4, 0, 0, 0, 0, 0);                                                                  /* empty: skipped */
     gForbid.lo = 0x50000; gForbid.hi = 0x60000;
     Item(0x10000, 137, 0x40); w32(gS + 0x10000 + 32 + 16, 3); w32(gS + 0x10000 + 32 + 20, 356);
     Item(0x10000, 600, 0x10);
@@ -247,7 +247,10 @@ static void TestSmem(void)
     gS = malloc(DSP_SMEM_SIZE);
     MkSmem();
     CHECK(DspSmemHdr(Rd, 0, &ver, &init) == DSP_SE_OK && ver >> 16 == 12 && init == 1, "hdr");
-    CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_OK && t.N == 4, "toc n=%u", t.N);
+    CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_OK && t.N == 3 && t.Skip == 1, "toc n=%u skip=%u (0.1.0.5: foreign (1,2) not in P)", t.N, t.Skip);
+    CHECK(t.Num == 5 && t.Bad == 0 && t.BadIdx == 0xFFFFFFFFu && t.BadWhy == 0 && t.Hdr[0] == 0x434F5424u && t.Hdr[1] == 1 &&
+          t.Hdr[2] == 5 && t.E[1][0] == 0x30000 && t.E[1][1] == 0x10000 && t.E[1][2] == (2u << 16) && t.E[2][2] == 3u &&
+          t.E[4][0] == 0 && t.E[5][0] == 0, "toc diag (0.1.0.4)");
     k = DspSmemFind(&t, 2, 0);
     CHECK(k == 1, "find (2,0) reversed");
     CHECK(DspSmemFind(&t, 1, 2) == -1, "foreign pair never found");
@@ -261,16 +264,73 @@ static void TestSmem(void)
     { unsigned w[2]; CHECK(Rd(0, it[0].Off, w, 8) == 0 && w[1] == 356, "socinfo id 356"); }
     e = DspSmemItems(Rd, 0, &t.P[2], it, 64, &n);
     CHECK(e == DSP_SE_OK && DspItemMask(it, n, &gDspSs[DSP_SS_SLPI]) == 1u, "slpi mask");
-    CHECK(DspSmemItems(Rd, 0, &t.P[3], it, 64, &n) == DSP_SE_FOREIGN, "foreign walk refused before reading");
+    { DSP_PART fp = { 0x50000, 0x10000, 0, 0x40, 1, 2 };            /* 0.1.0.5: there is no foreign entry in t.P -- the second line of defence is checked separately */
+      CHECK(DspSmemItems(Rd, 0, &fp, it, 64, &n) == DSP_SE_FOREIGN, "foreign walk refused before reading"); }
     CHECK(gForeign == 0 && gOutside == 0, "no foreign/outside reads (%u/%u)", gForeign, gOutside);
 
-    /* negative cases */
+    /* negatives */
     memcpy(gS + DSP_SMEM_TOC_OFF, "$TOX", 4); CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_TOCMAGIC, "toc magic"); MkSmem();
     w32(gS + DSP_SMEM_TOC_OFF + 4, 2); CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_TOCVER, "toc ver"); MkSmem();
     w32(gS + DSP_SMEM_TOC_OFF + 8, 65); CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_TOCCOUNT, "toc count"); MkSmem();
-    TocEntry(1, 0x1F0000, 0x10000, 0, 2, 0x40); CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY, "entry over TOC page"); MkSmem();
-    TocEntry(1, 0x800, 0x1000, 0, 2, 0x40); CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY, "entry in header page"); MkSmem();
-    TocEntry(1, 0xFFFFF000u, 0x2000, 0, 2, 0x40); CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY, "entry wrap"); MkSmem();
+    /* 0.1.0.4: an entry outside the bounds is skipped, the rest stays; the reason -- the DspTocWhy bits */
+    TocEntry(1, 0x1F0000, 0x10000, 0, 2, 0x40); CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY && t.BadWhy == 0x10u && t.N == 2 && t.Skip == 1 &&
+          t.BadIdx == 1 && t.Bad == 1 && DspSmemFind(&t, 0, 2) == -1 && DspSmemFind(&t, 0xFFFE, 0xFFFE) == 0, "entry over TOC page"); MkSmem();
+    TocEntry(1, 0x800, 0x1000, 0, 2, 0x40); CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY && t.BadWhy == 0x1u, "entry in header page"); MkSmem();
+    TocEntry(1, 0xFFFFF000u, 0x2000, 0, 2, 0x40); CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY && t.BadWhy == 0x30u, "entry wrap"); MkSmem();
+    TocEntry(1, 0x30002, 0x1000, 0, 2, 0x40); CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY && t.BadWhy == 0x2u, "entry off align"); MkSmem();
+    TocEntry(1, 0x30000, 0x1002, 0, 2, 0x40); CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY && t.BadWhy == 0x4u, "entry size align"); MkSmem();
+    TocEntry(1, 0x30000, 16, 0, 2, 0x40); CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY && t.BadWhy == 0x8u, "entry size < 32"); MkSmem();
+    /* S1-A, hypothesis H1: entry 0 is global, its end = the end of SMEM (through the TOC page); two rejected -- the first one is in Bad* */
+    TocEntry(0, 0x1F0000, 0x10000, 0xFFFE, 0xFFFE, 0x40); TocEntry(2, 0x40000, 16, 3, 0, 0x40);
+    CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY && t.Bad == 2 && t.BadIdx == 0 && t.BadWhy == 0x10u && t.N == 1 && t.Skip == 1 &&
+          t.BadRaw[0] == 0x1F0000 && t.BadRaw[1] == 0x10000 && t.BadRaw[3] == 0xFFFEFFFEu && t.BadRaw[4] == 0x40 &&
+          DspSmemFind(&t, 0, 2) == 0, "two bad: first kept (idx %u why %x n %u)", t.BadIdx, t.BadWhy, t.N); MkSmem();
+    /* overlap: an APPS-ADSP entry points into a foreign partition (1,2) -- both rejected, the foreign one is not read */
+    TocEntry(1, 0x58000, 0x8000, 0, 2, 0x40);
+    CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY && t.Bad == 1 && t.Skip == 1 && t.BadIdx == 1 && t.BadWhy == 0x40u && t.N == 2 &&
+          DspSmemFind(&t, 0, 2) == -1 && gForeign == 0, "overlap with foreign (why %x n %u)", t.BadWhy, t.N); MkSmem();
+    /* an overlap with a REJECTED entry (the foreign one has its end outside SMEM) counts too */
+    TocEntry(3, 0x50000, 0x1F0000, 1, 2, 0x40); TocEntry(1, 0x50000, 0x8000, 0, 2, 0x40);
+    CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY && DspSmemFind(&t, 0, 2) == -1 && t.BadIdx == 1 && t.BadWhy == 0x40u,
+          "overlap with rejected (why %x)", t.BadWhy); MkSmem();
+    /* 0.1.0.5: reproduction of S1-A2 -- the exact 11 TOC entries from the registry (Dsp_TocN<i>O/S/H). Entry 0 = the page
+     * of the TOC itself (0x1FF000/0x1000, hosts 0xFFFF/0xFFFF, flags 1) -> skipped by host BEFORE the bounds; the foreign ones (2,3), (7,0xB), (0xA,5)
+     * -> too; entry 10 (off 0) -> empty. Result: TocBad 0, Skip 4, N 6 (5 APPS + global). */
+    { static const unsigned a2[11][4] = {
+          { 0x1FF000, 0x1000, 0xFFFF, 0xFFFF }, { 0x1CF000, 0x30000, 0, 2 }, { 0x1AF000, 0x20000, 0, 5 },
+          { 0x17F000, 0x30000, 0, 3 }, { 0x173000, 0xC000, 2, 3 }, { 0x16B000, 0x8000, 0, 8 }, { 0x167000, 0x4000, 7, 0xB },
+          { 0x157000, 0x10000, 0, 0xA }, { 0x147000, 0x10000, 0xA, 5 }, { 0x1000, 0x146000, 0xFFFE, 0xFFFE },
+          { 0, 0x1000, 0xFFFF, 0xFFFF } };
+      unsigned j;
+      memset(gS + DSP_SMEM_TOC_OFF, 0, DSP_PAGE);
+      memcpy(gS + DSP_SMEM_TOC_OFF, "$TOC", 4); w32(gS + DSP_SMEM_TOC_OFF + 4, 1); w32(gS + DSP_SMEM_TOC_OFF + 8, 11);
+      for (j = 0; j < 11; j++) TocEntry(j, a2[j][0], a2[j][1], a2[j][2], a2[j][3], 0x40);
+      w32(gS + DSP_SMEM_TOC_OFF + 32 + 8, 1); w32(gS + DSP_SMEM_TOC_OFF + 32 + 16, 0);     /* entry 0: flags 1, cacheline 0 */
+      CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_OK && t.Num == 11 && t.Bad == 0 && t.BadIdx == 0xFFFFFFFFu && t.BadWhy == 0 &&
+            t.Skip == 4 && t.N == 6 && DspSmemFind(&t, 0, 2) == 0 && DspSmemFind(&t, 0xFFFE, 0xFFFE) == 5 &&
+            DspSmemFind(&t, 2, 3) == -1 && t.E[0][2] == 0xFFFFFFFFu && t.E[9][2] == 0xFFFEFFFEu,
+            "S1-A2 replay: self-TOC skipped by host (bad %u skip %u n %u)", t.Bad, t.Skip, t.N);
+      /* the bounds are NOT relaxed: the same entry 0, but with an APPS host -- rejected with 0x10, as in 0.1.0.4 */
+      TocEntry(0, 0x1FF000, 0x1000, 0, 0xFFFF, 0x40);
+      CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY && t.Bad == 1 && t.BadIdx == 0 && t.BadWhy == 0x10u && t.Skip == 3 && t.N == 6,
+            "S1-A2: APPS entry on TOC page still rejected (why %x)", t.BadWhy);
+      /* global (0xFFFE, 0xFFFE) on the TOC page -- rejected too (the filter does not let it past the bounds) */
+      TocEntry(0, 0x1FF000, 0x1000, 0xFFFE, 0xFFFE, 0x40);
+      CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY && t.Bad == 1 && t.BadWhy == 0x10u, "S1-A2: global on TOC page rejected");
+      /* only one of the hosts = 0xFFFE (and the other is not APPS) -- foreign, skipped */
+      TocEntry(0, 0x1FF000, 0x1000, 0xFFFE, 3, 0x40);
+      CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_OK && t.Bad == 0 && t.Skip == 4, "S1-A2: half-global is foreign");
+      /* APPS in host1 like (3,0): (5,0) on the TOC page -- rejected, not skipped */
+      TocEntry(0, 0x1FF000, 0x1000, 5, 0, 0x40);
+      CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY && t.Bad == 1 && t.Skip == 3, "S1-A2: APPS as host1 still bounds-checked");
+      /* a foreign entry that overlaps an APPS partition still fails the APPS entry via 0x40 (the overlap is counted against foreign ones too) */
+      TocEntry(0, 0x1D0000, 0x1000, 0xFFFF, 0xFFFF, 0x40);
+      CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_ENTRY && t.Bad == 1 && t.BadIdx == 1 && t.BadWhy == 0x40u && t.Skip == 4 &&
+            DspSmemFind(&t, 0, 2) == -1, "S1-A2: foreign overlapping APPS still rejects APPS (why %x)", t.BadWhy);
+    }
+    MkSmem();
+    memcpy(gS + DSP_SMEM_TOC_OFF, "ABCD", 4); w32(gS + DSP_SMEM_TOC_OFF + 12, 0x77);
+    CHECK(DspSmemToc(Rd, 0, &t) == DSP_SE_TOCMAGIC && t.Hdr[0] == 0x44434241u && t.Hdr[3] == 0x77 && t.N == 0, "magic fail: raw hdr kept"); MkSmem();
     DspSmemToc(Rd, 0, &t);
     memcpy(gS + 0x30000, "$PRX", 4); CHECK(DspSmemItems(Rd, 0, &t.P[1], it, 64, &n) == DSP_SE_PRTMAGIC, "prt magic"); MkSmem();
     w16(gS + 0x30006, 3); CHECK(DspSmemItems(Rd, 0, &t.P[1], it, 64, &n) == DSP_SE_PRTHOST, "prt host"); MkSmem();
@@ -280,7 +340,7 @@ static void TestSmem(void)
     w32(gS + 0x30024, 0xFFFFFF00u); CHECK(DspSmemItems(Rd, 0, &t.P[1], it, 64, &n) == DSP_SE_ITEM, "item size huge"); MkSmem();
     w16(gS + 0x30028, 0xFFFF); CHECK(DspSmemItems(Rd, 0, &t.P[1], it, 64, &n) == DSP_SE_ITEM, "padding_data > size"); MkSmem();
     w32(gS + 0x30024, 0x8000); CHECK(DspSmemItems(Rd, 0, &t.P[1], it, 64, &n) == DSP_SE_ITEM, "entry past free_uncached"); MkSmem();
-    /* corruption: no read outside SMEM or inside a foreign partition */
+    /* corruption: no read outside SMEM or in a foreign partition */
     { unsigned it2, j; srand(11);
       for (it2 = 0; it2 < 3000; it2++) {
           MkSmem();
@@ -289,20 +349,21 @@ static void TestSmem(void)
               unsigned o = zone == 0 ? DSP_SMEM_TOC_OFF + r % 0x200 : zone == 1 ? 0x30000 + r % 0x4100 : 0x10000 + r % 0x100;
               gS[o] = (unsigned char)rand();
           }
-          if (DspSmemToc(Rd, 0, &t) == DSP_SE_OK)
+          e = DspSmemToc(Rd, 0, &t);
+          if (e == DSP_SE_OK || e == DSP_SE_ENTRY)               /* 0.1.0.4: the driver reads the good entries on ENTRY too */
               for (i = 0; i < t.N; i++) (void)DspSmemItems(Rd, 0, &t.P[i], it, 64, &n);
       }
       CHECK(gForeign == 0 && gOutside == 0, "fuzz: foreign %u outside %u", gForeign, gOutside); }
     free(gS);
 }
 
-/* ---------------- mode 2 SCM allow-list ---------------- */
+/* ---------------- SCM allow-list of mode 2 ---------------- */
 static unsigned long long gRng = 0x9E3779B97F4A7C15ULL;
 static unsigned long long Rnd(void) { gRng ^= gRng << 13; gRng ^= gRng >> 7; gRng ^= gRng << 17; return gRng; }
 
 static void TestScmWl(void)
 {
-    /* exactly these 8 tuples (x0, x1, x2) and no others; sources -- dspcore.h section 6 */
+    /* exactly these 8 tuples (x0, x1, x2), and no others; sources -- dspcore.h section 6 */
     static const unsigned long long want[8][3] = {
         { 0x42000601ULL, 1, 0x02000601ULL }, { 0x42000601ULL, 1, 0x02000207ULL }, { 0x42000601ULL, 1, 0x02000201ULL },
         { 0x42000601ULL, 1, 0x02000202ULL }, { 0x42000601ULL, 1, 0x02000205ULL }, { 0x42000601ULL, 1, 0x02000C16ULL },
@@ -327,7 +388,7 @@ static void TestScmWl(void)
         in.X[1] = 0x82; CHECK(DspScmProbeOk(&in) == -1, "arginfo RW refused");
         in.X[1] = 1; in.X[2] ^= 0x100000000ULL; CHECK(DspScmProbeOk(&in) == -1, "high bits of arg refused");
     }
-    /* brute force: every function x all arguments from the table + random ones -- only the 8 tuples are accepted */
+    /* enumeration: every function x all arguments from the table + random ones -- only the 8 tuples are accepted */
     for (i = 0; i < 200000; i++) {
         int r;
         memset(&in, 0, sizeof(in));
@@ -381,10 +442,14 @@ static void TestMisc(void)
     rej = 0; CHECK(DspModeEff(2, 1, &rej) == 1 && rej == DSP_REJ_BUILD, "no-probe build refuses 2 even with key");
     CHECK(DspGateScm(2, 0, 0, 0, 1) == DSP_W_BUILD, "scm gate compiled out");
 #endif
-    rej = 0; CHECK(DspPickMmio(0xF, &rej) == DSP_RD_SMEM && (rej & DSP_REJ_MULTI), "one mmio bit");
-    rej = 0; CHECK(DspPickMmio(0xC | 1, &rej) == DSP_RD_TCSR && (rej & DSP_REJ_MULTI), "tcsr lowest");
-    rej = 0; CHECK(DspPickMmio(0x9, &rej) == DSP_RD_SMR && rej == 0, "smr alone");
-    rej = 0; CHECK(DspPickMmio(0x1, &rej) == 0, "fw only -> no mmio");
+    rej = 0; CHECK(DspMmioSet(0x7, &rej) == (DSP_RD_SMEM | DSP_RD_TCSR) && rej == 0, "S1-A: smem + tcsr together");
+    rej = 0; CHECK(DspMmioSet(0xF, &rej) == (DSP_RD_SMEM | DSP_RD_TCSR) && (rej & DSP_REJ_MULTI), "smr dropped from combo");
+    rej = 0; CHECK(DspMmioSet(0xC | 1, &rej) == DSP_RD_TCSR && (rej & DSP_REJ_MULTI), "tcsr + smr -> tcsr");
+    rej = 0; CHECK(DspMmioSet(0xA, &rej) == DSP_RD_SMEM && (rej & DSP_REJ_MULTI), "smem + smr -> smem");
+    rej = 0; CHECK(DspMmioSet(0x9, &rej) == DSP_RD_SMR && rej == 0, "smr alone");
+    rej = 0; CHECK(DspMmioSet(0x4, &rej) == DSP_RD_TCSR && rej == 0, "tcsr alone");
+    rej = 0; CHECK(DspMmioSet(0x1, &rej) == 0, "fw only -> no mmio");
+    rej = 0; CHECK(DspMmioSet(0xFFFFFFF0u, &rej) == 0 && rej == 0, "unknown bits ignored");
 
     CHECK(DspGateRead(0, 2, 0, 0, 0, 1, 0) == DSP_W_OFF && DspGateRead(1, 0, 0, 0, 0, 1, 0) == DSP_W_OFF, "off");
     CHECK(DspGateRead(1, 2, 1, 1, 1, 0, 1) == DSP_W_KILL, "kill first");
@@ -411,7 +476,7 @@ static void TestMisc(void)
     CHECK(DspGatePilShadow(0, 0, 0, 1, 0, 0, 0) == DSP_W_SCM && DspGatePilShadow(0, 1, 0, 1, 0, 1, 1) == DSP_W_SPEND &&
           DspGatePilShadow(0, 0, 0, 0, 0, 1, 1) == DSP_W_FW && DspGatePilShadow(0, 0, 0, 1, 0, 1, 1) == DSP_W_ON, "shadow");
 
-    /* SCM: IDs from Linux (ARM_SMCCC_CALL_VAL(STD, SMC64, SIP, fnid)) and from the JopangJovan umi port (SCM_64 | SCM_SIP | s<<8 | c) */
+    /* SCM: IDs from Linux (ARM_SMCCC_CALL_VAL(STD, SMC64, SIP, fnid)) and umi (SCM_64 | SCM_SIP | s<<8 | c) */
     CHECK(DSP_SCM_PAS_INIT == 0x42000201u && DSP_SCM_PAS_MEMSETUP == 0x42000202u && DSP_SCM_PAS_AUTHRESET == 0x42000205u &&
           DSP_SCM_PAS_ISSUP == 0x42000207u && DSP_SCM_INFO_AVAIL == 0x42000601u, "scm ids");
     CHECK(((1u << 30) | (2u << 24) | (2u << 8) | 1u) == DSP_SCM_PAS_INIT, "umi encoding equal");

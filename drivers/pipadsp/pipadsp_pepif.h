@@ -1,20 +1,20 @@
 /*
- * pipadsp_pepif.h -- CONTRACT (not yet implemented in either pipapep or pipadsp): how pipadsp asks pipapep for LCX/LMX votes and
- * an AOP QMP load_state ("single owner" decision, variant A). The owner of TCS0 APPS DRV2 (0x18220000) and of the QMP MSGRAM
- * (0x0C300000) is pipapep only; pipadsp never maps these addresses.
+ * pipadsp_pepif.h -- CONTRACT (not implemented yet in either pipapep or pipadsp): how pipadsp asks pipapep for the LCX/LMX votes and
+ * the AOP QMP load_state (the "single owner" decision, variant A). The owner of TCS0 APPS DRV2 (0x18220000) and of the QMP MSGRAM
+ * (0x0C300000) is pipapep alone; pipadsp never maps these addresses.
  *
- * Acquisition: IRP_MN_QUERY_INTERFACE to the pipapep PDO (like the {a0e1dd36} interface of pipapep), GUID below, exact Size/Version.
- * No interface (an old pipapep build, or RpmhMode/AopMode do not allow writes) => the PIL gate gives DSP_W_PEPIF, no start.
+ * Obtaining it: IRP_MN_QUERY_INTERFACE to the pipapep PDO (like {a0e1dd36} in pipapep_qc.h:227-282), the GUID below, exact Size/Version.
+ * No interface (an old pipapep build, or RpmhMode/AopMode do not allow writing) => the PIL gates give DSP_W_PEPIF, no start.
  *
- * pipapep semantics (aggregation -- DspVoteSet/DspVoteDrop from dspcore.h, checked by a host test):
- *   Vote(client, lcx, lmx): RPMh levels (cmd-db lcx.lvl/lmx.lvl), ceiling DSP_VOTE_MAX; pipapep writes TCS only if the
- *       maximum over clients changed; returns STATUS_SUCCESS only after "done" from the RSC (readback), else an error and holds nothing.
+ * pipapep semantics (aggregation -- DspVoteSet/DspVoteDrop from dspcore.h, verified by a host test):
+ *   Vote(client, lcx, lmx): RPMh levels (cmd-db lcx.lvl/lmx.lvl), ceiling DSP_VOTE_MAX; pipapep writes to the TCS only if the maximum
+ *       over the clients changed; returns STATUS_SUCCESS only after "done" from the RSC (readback), otherwise an error and holds nothing.
  *   Drop(client): the same with 0; pipapep itself drops all clients on D0Exit/shutdown/FailSafe.
- *   LoadState(client, on): QMP "{class: image, res: load_state, name: adsp|slpi, val: on|off}" -- only when the channel is free,
- *       timeout 1 s, no retries.
- *   All functions -- PASSIVE_LEVEL only; above it -- STATUS_ACCESS_DENIED (like the pipapep interface stubs).
+ *   LoadState(client, on): QMP "{class: image, res: load_state, name: adsp|slpi, val: on|off}" -- only when the channel is free
+ *       (QMP design notes, kept outside this repository), 1 s timeout, no retries.
+ *   All functions -- PASSIVE_LEVEL only; above it -- STATUS_ACCESS_DENIED (like the pipapep_qc.h:204 stubs).
  * IPCC: the AOP doorbell (SEND_ID 0x0040800C <- 0) is rung by pipapep; the receive side of IPCC (ENABLE/CLEAR/RECV_ID, INTID 261) is
- * pipadsp only. Writing SEND_ID from two drivers without reading state is safe [judgement: write-only register, no RMW].
+ * pipadsp's alone. Writing SEND_ID without reading state from two drivers is safe [judgement: a write-only register, no RMW].
  */
 #ifndef PIPADSP_PEPIF_H
 #define PIPADSP_PEPIF_H
