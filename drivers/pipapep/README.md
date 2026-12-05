@@ -1,5 +1,48 @@
 # pipapep 3.0.0.27 (Power Engine Plugin, ACPI\PIPA0002)
 
+## Summary
+
+| | |
+|---|---|
+| **What it does** | Boot-start Power Engine Plugin: device PEP whitelist, read-only EPSS/TSENS, CPU performance states with fail-safe and a stepped thermal limiter, Bluetooth UART clock; further modules are off by default. |
+| **Status** | ✅ 3.0.0.27 in daily use; CPU stages opt-in |
+| **Hardware ID** | `ACPI\PIPA0002` (`pep0-pipa0002.asl`) |
+| **License** | MIT |
+
+## Install and uninstall
+
+Test-signed builds only (this repository ships no binaries): build it ([../../docs/BUILDING.md](../../docs/BUILDING.md)), test-sign, then from an elevated prompt `pnputil /add-driver pipapep.inf /install`. Uninstall: `pnputil /delete-driver <oemNN.inf> /uninstall` (find the name with `pnputil /enum-drivers`). It is boot-start: a reboot is needed.
+
+## Registry parameters
+
+`Parameters\PepMode` (bit table below), `Parameters\Enable`, and per-module switches (`TsCapMode`, `EpssMode`, `RpmhMode`, `Se6Enable`); see `pipapep.inf`.
+
+## Rollback
+
+`Parameters\Enable` = 0 makes `DriverEntry` return immediately; `PepMode` 0 is an inert stub. 
+
+Offline rollback from Linux (Windows does not start): with the Windows partition mounted and a backup of the `SYSTEM` hive
+(`Windows/System32/config/SYSTEM`) made first, set `Enable` to 0 in `ControlSet001\Services\pipapep\Parameters`
+with `hivexregedit --merge` and a `.reg` file such as:
+
+```
+Windows Registry Editor Version 5.00
+
+[\ControlSet001\Services\pipapep\Parameters]
+"Enable"=dword:00000000
+```
+
+If that is not enough, set `Start` to 4 (disabled) under `ControlSet001\Services\pipapep` the same way. Do not write the hive
+if it is dirty (unclean shutdown): boot Windows once or repair the volume first.
+
+## Evidence
+
+[docs/findings/pep.md](../../docs/findings/pep.md), [cpu-frequencies-epss](../../docs/findings/cpu-frequencies-epss.md), boot reports [d2a](../../docs/boot-reports/d2a.md), [d2b](../../docs/boot-reports/d2b.md), [install-25](../../docs/boot-reports/install-25.md), [p27a](../../docs/boot-reports/p27a.md), [epss-a](../../docs/boot-reports/epss-a.md)
+
+---
+
+## Details
+
 KMDF Power Engine Plugin (PEP) for SM8250 on the Xiaomi Pad 6, registered with `PoFxRegisterPluginEx`. Boot-start
 (StartType 0, group Base) so that registration happens before processor initialisation. Every feature is behind a
 bit of `Parameters\PepMode` (read only in `DriverEntry`) or its own switch; `Parameters\Enable` = 0 makes

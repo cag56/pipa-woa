@@ -1,0 +1,73 @@
+name: drivers-template
+
+# TEMPLATE for building one Windows driver on a GitHub-hosted runner, with no secrets:
+#   windows-latest (x64) cross-compiles for ARM64 with the WDK, Inf2Cat makes the catalog, and the catalog is signed
+#   with a SELF-SIGNED test certificate that is generated inside the job and discarded with it.
+# The result is for test-signing on your own device only. Run manually and pick a driver folder.
+# The regular build workflow is drivers.yml; this one is a minimal starting point for new drivers.
+
+on:
+  workflow_dispatch:
+    inputs:
+      driver:
+        description: 'Driver folder name under drivers/ (for example pipabl)'
+        required: true
+        default: pipabl
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install WDK
+        shell: pwsh
+        run: choco install windowsdriverkit11 -y --no-progress
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Validate driver name
+        shell: pwsh
+        env:
+          DRV: ${{ inputs.driver }}
+        run: if ($env:DRV -notmatch '^[a-z0-9-]+$') { throw "bad driver name" }
+
+      - name: Build ARM64 (cross from x64)
+        shell: cmd
+        env:
+          DRV: ${{ inputs.driver }}
+        run: msbuild drivers\%DRV%\%DRV%.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:SignMode=Off /m
+
+      - name: Collect, Inf2Cat, self-signed test signature
+        shell: pwsh
+        env:
+          DRV: ${{ inputs.driver }}
+        run: |
+          $d = $env:DRV
+          New-Item -ItemType Directory -Force out\$d | Out-Null
+          $sys = Get-ChildItem -Recurse drivers\$d -Filter "$d.sys" | Select-Object -First 1
+          if (-not $sys) { throw "$d.sys not built" }
+          Copy-Item $sys.FullName out\$d\
+          Get-ChildItem drivers\$d -Filter *.inf | Copy-Item -Destination out\$d\
+          $bin = "C:\Program Files (x86)\Windows Kits\10\bin"
+          $i2c = Get-ChildItem $bin -Recurse -Filter Inf2Cat.exe | Where-Object { $_.FullName -match '\\x86\\' } | Select-Object -First 1
+          & $i2c.FullName /driver:"$PWD\out\$d" /os:10_CO_ARM64 /uselocaltime
+          if ($LASTEXITCODE -ne 0) { throw "Inf2Cat exit $LASTEXITCODE" }
+          # Certificate generated here, in this job only; the private key never leaves the runner.
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=pipa-woa CI test signing" `
+                    -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(30)
+          $signtool = Get-ChildItem $bin -Recurse -Filter signtool.exe | Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
+          Get-ChildItem out\$d -Filter *.cat | ForEach-Object {
+            & $signtool.FullName sign /fd SHA256 /sha1 $cert.Thumbprint $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "signtool exit $LASTEXITCODE" }
+          }
+          Export-Certificate -Cert $cert -FilePath out\$d\test-signing-public.cer | Out-Null
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.driver }}-arm64-test-signed
+          path: out/**
+          if-no-files-found: error

@@ -1,5 +1,34 @@
 # pipadod 0.1 - display-only WDDM driver for pipa (Xiaomi Pad 6, SM8250), Windows 11 ARM64
 
+## Summary
+
+| | |
+|---|---|
+| **What it does** | Display-only WDDM driver (fork of the Microsoft KMDOD sample) on the UEFI framebuffer; stages for EDID, 60/120 Hz modes and scaling. |
+| **Status** | ⏳ experimental, not in daily use; no hardware evidence published |
+| **Hardware ID** | `ACPI\PIPA0D0D` (`\_SB.PDOD`, SSDT `PIPADOD0`) |
+| **License** | MS-PL (see `LICENSE` and `NOTICE`) |
+
+## Install and uninstall
+
+`pipadod.cmd install [b]` and `pipadod.cmd disable`; see below.
+
+## Registry parameters
+
+`HKLM\SYSTEM\CurrentControlSet\Services\pipadod\Parameters`: stage, `PreferHz`, `VSyncTimer`, `SyncPresent`, `StatsSec`, `ManualFb`; see below.
+
+## Rollback
+
+`pipadod.cmd rollback` (see below).
+
+## Evidence
+
+None published yet.
+
+---
+
+## Details
+
 A fork of `microsoft/Windows-driver-samples` `video/KMDOD` (commit d49bb7d). **License: MS-PL** (see `LICENSE`), not MIT.
 See `NOTICE`. The stock import is the baseline; all pipa-specific changes are on top of it.
 

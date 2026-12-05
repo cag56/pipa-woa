@@ -1,0 +1,56 @@
+name: Bug report
+description: Something does not work as the documentation says it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [SECURITY.md](../blob/main/SECURITY.md) first. Remove serial numbers, MAC and IP addresses, network names,
+        keys and BootId values from everything you paste. Do not attach Qualcomm, Xiaomi or Microsoft binaries.
+  - type: input
+    id: uefi
+    attributes:
+      label: UEFI image
+      description: Image name and the first 12 characters of its SHA-256 (for example D2 or win-r13)
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows build
+      description: Output of `winver` or `ver`, for example 10.0.26100.xxxx
+    validations:
+      required: true
+  - type: textarea
+    id: drivers
+    attributes:
+      label: Driver versions
+      description: Our drivers (pipapep, pipaprobe, pipabl, pipachg, ...) and Qualcomm drivers, with versions
+      placeholder: "pipapep 3.0.0.27, pipachg 1.0.0.6, qcwlan6800 1.0.2160"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: textarea
+    id: analyser
+    attributes:
+      label: Analyser report
+      description: Output of the matching script in tools/analysers (identifiers removed), or "none, because ..."
+      render: text
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Checklist
+      options:
+        - label: I removed identifiers from everything I pasted (see SECURITY.md)
+          required: true
+        - label: I started the image only with `fastboot boot` and flashed nothing
+          required: true

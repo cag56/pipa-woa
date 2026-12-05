@@ -39,4 +39,4 @@ Every test boot of this project ends with a read-only collection of the Windows 
 
 Rules built into the analysers: PASS only when every criterion is PASS; any FAIL is FAIL; missing evidence is INCOMPLETE, never PASS. The reports contain numbers, times and known keywords only; raw log lines are not copied, and a scrub filter removes GUIDs, MAC/IP addresses, SIDs, serial-like values, user paths and any value read from privacy-sensitive event fields (network names, computer and user names).
 
-The analysers expect the output files of the maintainer's boot kits (the `k1`..`k9` scripts that run inside Windows, plus the read-only collection script on Linux). Those kits are not published yet, so the analysers are provided as a reference for the method and for the published reports in `docs/boot-reports/`.
+The analysers expect the output files of the maintainer's boot kits (the numbered `k1`..`k9` check scripts that run inside Windows (see docs/README.md, Jargon), plus the read-only collection script on Linux). Those kits are not published yet, so the analysers are provided as a reference for the method and for the published reports in `docs/boot-reports/`.

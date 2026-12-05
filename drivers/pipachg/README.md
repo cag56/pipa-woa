@@ -1,5 +1,34 @@
 # pipachg: charge-current filter for the Xiaomi Pad 6 (Windows ARM64)
 
+## Summary
+
+| | |
+|---|---|
+| **What it does** | Upper filter on the PMIC extension device that raises the USB input current limit (2 A, or 3 A mode) behind safety gates, with temperature steps; it can only lower the limit on its own. |
+| **Status** | ✅ 1.0.0.6, charging about 14 W from the charger (about 9.8 W into the battery) |
+| **Hardware ID** | `ACPI\QCOM25CE` (extension INF; adds `UpperFilters=pipachg` to this one device) |
+| **License** | MIT |
+
+## Install and uninstall
+
+Test-signed builds only (this repository ships no binaries): build it ([../../docs/BUILDING.md](../../docs/BUILDING.md)), test-sign, then from an elevated prompt `pnputil /add-driver pipachg.inf /install`. Uninstall: `pnputil /delete-driver <oemNN.inf> /uninstall` (find the name with `pnputil /enum-drivers`).
+
+## Registry parameters
+
+`HKLM\SYSTEM\CurrentControlSet\Services\pipachg\Parameters`: `Enabled`, `UserOff`, `NoAttach`, `IclMa`, `FccMa` and read-only reports; see below.
+
+## Rollback
+
+`UserOff=1` online; offline procedure below. Never delete `Services\pipachg` while an `UpperFilters` value still names it.
+
+## Evidence
+
+[docs/boot-reports/a3.md](../../docs/boot-reports/a3.md), [docs/findings/charging-900ma.md](../../docs/findings/charging-900ma.md)
+
+---
+
+## Details
+
 A small KMDF upper filter driver on the PMIC extension device (`ACPI\QCOM25CE`, `qcpmicext8250`). By default Windows
 charges the tablet at about 1-2 W because the battery manager (`qcbattmngr`) asks the PMIC for a 900 mA USB limit.
 `pipachg` raises that limit to 2 A, or to a "3 A" mode (see below), but only when every safety gate passes, and it can

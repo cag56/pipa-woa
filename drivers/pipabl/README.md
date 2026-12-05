@@ -1,5 +1,34 @@
 # pipabl 1.0.0.2 (KTZ8866 backlight, ACPI\PIPA0005)
 
+## Summary
+
+| | |
+|---|---|
+| **What it does** | Backlight control for the KTZ8866 over I2C (GENI engine in FIFO mode); brightness level cap, boot level, display on/off handling. |
+| **Status** | ✅ in daily use (1.0.0.2) |
+| **Hardware ID** | `ACPI\PIPA0005` (SSDT `pbl0.asl`) |
+| **License** | MIT |
+
+## Install and uninstall
+
+Test-signed builds only (this repository ships no binaries): build it ([../../docs/BUILDING.md](../../docs/BUILDING.md)), test-sign, then from an elevated prompt `pnputil /add-driver pipabl.inf /install`. Uninstall: `pnputil /delete-driver <oemNN.inf> /uninstall` (find the name with `pnputil /enum-drivers`).
+
+## Registry parameters
+
+`HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\PIPA0005\0\Device Parameters`: `MaxLevel` (default 1228), `MinLevel`, `BootLevel`; full list in the header of `pipabl.c`.
+
+## Rollback
+
+Set `MaxLevel` back to the default, or uninstall the driver (the panel then keeps the level set by UEFI).
+
+## Evidence
+
+Daily use on the device; see [docs/STATUS_LOG.md](../../docs/STATUS_LOG.md).
+
+---
+
+## Details
+
 Registry parameters: HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\PIPA0005\0\Device Parameters (INF sets defaults; full list in the header of pipabl.c).
 
 ## MaxLevel (new in 1.0.0.2)

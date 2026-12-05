@@ -1,5 +1,34 @@
 # pipaaw 0.1.0.1 — AW88261 probe (ACPI\PIPA0007), stage S1 of the pipa audio plan
 
+## Summary
+
+| | |
+|---|---|
+| **What it does** | Read-only probe of the four Awinic AW88261 audio amplifiers (chip ID and status registers). Never writes an amplifier register. |
+| **Status** | ⏳ built, not run on hardware (0.1.0.1) |
+| **Hardware ID** | `ACPI\PIPA0007` (SSDT `acpi/amps.asl`) |
+| **License** | MIT |
+
+## Install and uninstall
+
+Test-signed builds only (this repository ships no binaries): build it ([../../docs/BUILDING.md](../../docs/BUILDING.md)), test-sign, then from an elevated prompt `pnputil /add-driver pipaaw.inf /install`. Uninstall: `pnputil /delete-driver <oemNN.inf> /uninstall` (find the name with `pnputil /enum-drivers`).
+
+## Registry parameters
+
+`Enum\ACPI\PIPA0007\0\Device Parameters`: `AwMode` (0), `ResetCtl` (0), `BusKHz` (400), `PinMux` (1), `BusMask` (3); table below.
+
+## Rollback
+
+Uninstall the driver or leave `AwMode` at 0 (snapshot only, no I2C).
+
+## Evidence
+
+None yet (not run). Host checks only.
+
+---
+
+## Details
+
 What it does: maps QUP0 SE1 (0x984000) and SE3 (0x98C000) from `_CRS`, votes their GCC clocks (OR only),
 initialises the GENI engines in FIFO/polling mode (code = pipabl.c, which works on this tablet), and reads
 chip ID 0x2113 plus SYSST/SYSCTRL/SYSCTRL2/I2SCTRL1-3/VBAT/TEMP/PVDD of the four amps

@@ -1,6 +1,6 @@
 # Wi-Fi and Bluetooth autostart on the `win-r13` image (2026-12)
 
-**Status: in progress.** Two cold starts passed; the third cold start is pending.
+**Status: PASS.** Three of three cold starts passed (2026-12-05; Wi-Fi: 2 of 2 armed). Open: sleep with Wi-Fi is not tested, and the `win-r13` image is needed on every boot.
 
 ## What it does
 
@@ -19,9 +19,9 @@ A scheduled task brings up Bluetooth and Wi-Fi automatically at boot on the r13 
 |---|---|
 | 1 | PASS. Bluetooth only, up after about 52 s; Wi-Fi off on purpose (Wi-Fi off-switch set). |
 | 2 | PASS. Wi-Fi up by the autostart; Bluetooth up about 22 s after the task started (the task uses a boot trigger, system start + 20 s, not logon). |
-| 3 | Pending. |
+| 3 | PASS. Bluetooth and Wi-Fi up by the autostart. |
 
-No crash and no WHEA events in the two passed starts.
+No crash and no WHEA events in the three starts.
 
 ## Headphones: the one-minute wait
 
@@ -32,5 +32,5 @@ Windows waited about a minute for the Hands-Free profile (HFP/SCO, which does no
 
 ## Known issues
 - The install script stopped once because the old Bluetooth cold-boot task was still running; worked around by hand, fixed in the script.
-- The Windows clock is still behind on boot (RTC offset); a fix is in progress.
+- The Windows clock needs the RTC offset file on the ESP; with it the offline clock was correct on 2026-12-05 (see [ROADMAP](../ROADMAP.md#3-rtc-offline-clock)).
 - HFP/SCO does not work yet.

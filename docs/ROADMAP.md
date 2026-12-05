@@ -5,7 +5,7 @@ the team's judgement, not measurements. The rule from [SAFETY.md](SAFETY.md) app
 
 ## Order of the next items
 
-RTC (3), audio (7), sleep (4), pen (6), GPU (9). Items 1 and 2 are done or waiting for a last check.
+RTC refresh automation (3), audio (7), sleep (4), pen (6), GPU (9). Items 1 and 2 are done or waiting for a last check.
 
 ## 1. Wi-Fi and Bluetooth start on their own (partly done)
 
@@ -16,10 +16,10 @@ Wi-Fi needs the `win-r13` image; the SMMU route and the BDF→SID table are lost
   see [boot7](boot-reports/boot7.md).
 - Done: a scheduled task (`radio-auto`, scripts in [tools/windows/autostart](../tools/windows/autostart/)) starts
   Bluetooth after the PEP is ready and Wi-Fi behind the gates, with a failure counter and a one-file off switch.
-  2 cold starts PASS; the **third cold start is pending** ([radio-autostart](boot-reports/radio-autostart.md)).
+  3 of 3 cold starts PASS (Wi-Fi: 2 of 2 armed) ([radio-autostart](boot-reports/radio-autostart.md)).
 - Open: HFP/SCO does not work yet (the Audio Gateway service is disabled by the autostart); the `win-r13` image is
   still needed on every boot.
-- Done when: the third cold start passes and an analyser run shows 60 minutes of Wi-Fi and Bluetooth at once.
+- Done when: an analyser run shows 60 minutes of Wi-Fi and Bluetooth at once on an autostarted boot.
 
 ## 2. Charging (done at 5 V, soak pending)
 
@@ -34,12 +34,15 @@ Windows charged at about 1 to 2 W because the battery manager applies a 900 mA U
 
 ## 3. RTC: offline clock
 
-Without network the Windows clock is behind (measured about 5 h 43 min on 2026-12-05); a fix is in progress: image r14.
+Status: partial (2026-12-05): Correct offline on boot (verified: NTP correction +0 s); automation pending. Without the offset file the Windows clock was behind by about 5 h 43 min. With the RTC offset file
+(`RTCInfo.bin`, GPS-epoch offset) written to the ESP from Linux, the Windows time read from the RTC matched NTP exactly
+(the first NTP sync changed the clock by 0 s).
 
 - Approach: after an NTP sync, Linux writes the clock offset into a file on the ESP; the UEFI module reads that file
   and fills the `RTCInfo` structure (GPS-epoch offset format) so the PM8150 counter plus the offset gives the right time.
-- Open: detect a counter restart after a fully drained battery.
-- Done when: the clock is correct on a cold start with no network.
+- Open: the offset file must be refreshed if the PMIC counter resets (full discharge); the Linux side that writes it
+  is not automated yet, and a counter restart is not detected.
+- Done when: the Linux refresh is automated and a counter restart is detected.
 
 ## 4. Sleep with Wi-Fi
 

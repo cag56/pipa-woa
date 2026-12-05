@@ -1,5 +1,34 @@
 # pipaprobe 1.0.0.52 (NT36532 touch + pen, ACPI\PIPA0001)
 
+## Summary
+
+| | |
+|---|---|
+| **What it does** | KMDF HID minidriver for the Novatek NT36532 touch controller (SPI, GENI FIFO mode): firmware load, multi-touch, watchdog and reload on resume; optional Smart Pen 2 support. |
+| **Status** | ✅ touch in daily use (1.0.0.52 source; 1.0.0.30 tested on device); ⏳ pen not run on hardware |
+| **Hardware ID** | `ACPI\PIPA0001` (`probe.asl`; `spi4.asl` is the SPI4 node) |
+| **License** | MIT |
+
+## Install and uninstall
+
+Test-signed builds only (this repository ships no binaries): build it ([../../docs/BUILDING.md](../../docs/BUILDING.md)), test-sign, then from an elevated prompt `pnputil /add-driver pipaprobe.inf /install`. Uninstall: `pnputil /delete-driver <oemNN.inf> /uninstall` (find the name with `pnputil /enum-drivers`).
+
+## Registry parameters
+
+`Parameters\PenMode` (0 touch only, 1 pen, 2 statistics), `PenDock`, `PenBtn2`, `PenTilt`, `PenHall`; see `pipaprobe.inf`.
+
+## Rollback
+
+`PenMode` 0 (default) is touch only; uninstall the driver to remove touch support.
+
+## Evidence
+
+[docs/STATUS_LOG.md](../../docs/STATUS_LOG.md) (touch bring-up, 2026-11-08 and later); host tests in `tests/`.
+
+---
+
+## Details
+
 KMDF HID minidriver (under `hidclass` + `mshidkmdf`) for the Novatek NT36532 touch controller of the Xiaomi Pad 6,
 on QUP wrap0 SE4 (SPI, `0x990000`). The driver enables the SE4 clocks and pins itself (GCC/TLMM via MMIO described in
 `probe.asl`), drives the GENI SPI engine directly in FIFO mode, loads the touch firmware into the chip, and reports

@@ -1,5 +1,34 @@
 # pipadsp 0.1.0.2 — ADSP/SLPI core skeleton for pipa (Windows 11 ARM64) + SCM probe (mode 2)
 
+## Summary
+
+| | |
+|---|---|
+| **What it does** | Skeleton of the ADSP/SLPI loader. In this build it writes nothing to hardware; the only active mode is a whitelisted, value-only SCM probe (mode 2). Exactly one `smc` instruction in the binary. |
+| **Status** | ⏳ built and host-tested, not run on hardware (0.1.0.2) |
+| **Hardware ID** | `ACPI\PIPA0008` (SSDT `acpi/dspc.asl`) |
+| **License** | MIT |
+
+## Install and uninstall
+
+Test-signed builds only (this repository ships no binaries): build it ([../../docs/BUILDING.md](../../docs/BUILDING.md)), test-sign, then from an elevated prompt `pnputil /add-driver pipadsp.inf /install`. Uninstall: `pnputil /delete-driver <oemNN.inf> /uninstall` (find the name with `pnputil /enum-drivers`).
+
+## Registry parameters
+
+`Enum\ACPI\PIPA0008\0\Device Parameters`: `DspMode` (0), `DspSmcProbe` (0), `DspRd`; full table below.
+
+## Rollback
+
+Reinstall resets to safe defaults (`DspMode` 0); or uninstall the driver.
+
+## Evidence
+
+None on hardware. Host tests and mutants in `test/`; CI checks the `smc` count.
+
+---
+
+## Details
+
 In this build the driver **writes nothing to hardware**. The only new thing in 0.1.0.2 is **mode 2 = SCM probe** (maintainer decision:
 "only the mode 2 probe for now, no memory; PAS and MP_ASSIGN are separate decisions"): 8 value-only queries to TZ, no memory and no
 state change. Modes 3/4 (PIL: PAS_INIT/MEM_SETUP/AUTH_AND_RESET) are not compiled in (`DSP_SMC_ALLOWED 0`, `#error` in a kernel build);

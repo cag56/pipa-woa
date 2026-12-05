@@ -1,0 +1,41 @@
+name: Hardware fact
+description: A fact about Xiaomi Pad 6 (pipa, SM8250) hardware that the project could use
+labels: [hardware]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Facts are most useful with a source. Do not paste proprietary code, firmware or vendor documents, and remove
+        identifiers (see SECURITY.md).
+  - type: input
+    id: subject
+    attributes:
+      label: Subject
+      description: Block or component, for example PM8150B charger, QUP0 SE1, AW88261
+    validations:
+      required: true
+  - type: textarea
+    id: fact
+    attributes:
+      label: The fact
+      description: Register, address, value, pin, rail, timing
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: How do you know
+      options:
+        - Measured on a device
+        - Public mainline Linux source or device tree
+        - Public datasheet
+        - Other public source
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Link, file and line, or the command and output (identifiers removed)
+    validations:
+      required: true

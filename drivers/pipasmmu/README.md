@@ -1,5 +1,34 @@
 # pipasmmu 1.0.0.5: apps SMMU readback and the PCIe0 mapping from Windows
 
+## Summary
+
+| | |
+|---|---|
+| **What it does** | Legacy kernel service that reads the apps SMMU (PCIe0 mapping, BDF-to-SID table) from Windows and writes the gate files used before the Wi-Fi driver is enabled; writes only with explicit switches and automatic rollback. |
+| **Status** | ✅ read mode used in boots 3-6 (1.0.0.5) |
+| **Hardware ID** | None: no INF and no device; a service named `pipasmmu` (demand start) |
+| **License** | MIT |
+
+## Install and uninstall
+
+From an elevated prompt in `C:\pipa\smmu\` (script and `.sys` side by side): `smmu-run.cmd install`, then `smmu-run.cmd check` and `smmu-run.cmd readmin`. Uninstall: `smmu-run.cmd uninstall`.
+
+## Registry parameters
+
+`HKLM\SYSTEM\CurrentControlSet\Services\pipasmmu\Parameters` (switches, breadcrumbs `Open`, `Step`, `At`, `Plan`); volatile key `Run` for results; details below.
+
+## Rollback
+
+`smmu-run.cmd uninstall` stops and deletes the service; a mapping made by a write stays until reboot.
+
+## Evidence
+
+[docs/boot-reports/boot6.md](../../docs/boot-reports/boot6.md), [docs/findings/smmu-under-qhee.md](../../docs/findings/smmu-under-qhee.md), [bdf-sid-table](../../docs/findings/bdf-sid-table.md)
+
+---
+
+## Details
+
 Separate legacy kernel service (StartType 3, no INF, no device). Reasons not to put it into pipapep: pipapep is boot-start and cannot be
 unloaded, so a new build needs a reboot and a bad one stops the boot; a separate service leaves pipapep 3.0.0.22 r2 byte-identical, uses no
 pipapep version number (.24 = A+2, .25+ = DRIPS) and can be started, stopped and deleted in one boot.

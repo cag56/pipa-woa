@@ -1,0 +1,53 @@
+name: docs-lint
+
+# Lints Markdown, checks relative links offline, and lints shell and PowerShell scripts.
+# The link check is offline; PSScriptAnalyzer is installed from PSGallery. No secrets are used.
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [ '**/*.md', '**/*.sh', '**/*.ps1', '.markdownlint-cli2.jsonc', 'lychee.toml', '.github/workflows/docs-lint.yml' ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  markdown:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DavidAnson/markdownlint-cli2-action@v16
+        with:
+          globs: '**/*.md'
+
+  links:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: lycheeverse/lychee-action@v2
+        with:
+          args: --config lychee.toml --no-progress '**/*.md'
+          fail: true
+
+  shellcheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: |
+          mapfile -t files < <(git ls-files '*.sh')
+          shellcheck --severity=error "${files[@]}"
+
+  psscriptanalyzer:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+          $files = git ls-files '*.ps1'
+          $res = foreach ($f in $files) { Invoke-ScriptAnalyzer -Path $f -Severity Error,Warning }
+          $res | Format-Table -AutoSize
+          if ($res | Where-Object Severity -eq 'Error') { exit 1 }

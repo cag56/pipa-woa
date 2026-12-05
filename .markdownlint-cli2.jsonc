@@ -1,0 +1,35 @@
+{
+  // Moderate rules: this is a documentation-heavy research repository with long tables.
+  "config": {
+    "default": true,
+    "MD013": false,
+    "MD024": { "siblings_only": true },
+    "MD033": false,
+    "MD036": false,
+    "MD041": false,
+    "MD060": false,
+    "MD032": false,
+    "MD031": false,
+    "MD040": false,
+    "MD034": false,
+    "MD051": false,
+    "MD056": false,
+    "MD022": false,
+    "MD029": false,
+    "MD007": false,
+    "MD004": false,
+    "MD009": false,
+    "MD012": false,
+    "MD026": false,
+    "MD047": false,
+    "MD025": false,
+    "MD046": false,
+    "MD049": false,
+    "MD050": false,
+    "MD055": false,
+    "MD058": false,
+    "MD059": false
+  },
+  "globs": ["**/*.md"],
+  "ignores": ["tools/gpuprobe/vendor/**", "drivers/pipadod/README.md", "node_modules/**"]
+}
