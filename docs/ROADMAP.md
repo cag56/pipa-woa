@@ -24,7 +24,9 @@ Windows charges at ~1–2.2 W because the battery manager applies a 900 mA USB l
 - Next: finish the static analysis of the battery manager's input-current path; design a small filter driver that
   sets the input limit to ≤ 2 A at 5 V, keeps the float voltage ceiling at ≤ 4.35 V and reads every register back.
 - Later (optional): USB PD at 9 V through a Type-C stack, following the approach of UsbNabu on the same PMIC.
-- Done when: ≥ 5 W measured at the battery in Windows for 30 minutes with temperatures in range.
+- Status: done for the 5 V path. Filter 1.0.0.6 gives an input limit of 2800 mA (~14 W from the charger) and ~9.8 W measured into the battery over 10 minutes at 31 °C, with Android-like temperature steps ([boot-reports/a3](boot-reports/a3.md)). 9 V PD/QC is not supported.
+- Pending: a long soak from low charge and passive logging of the constant-voltage phase.
+- Done when: ≥ 5 W measured at the battery in Windows for 30 minutes with temperatures in range (10-minute result so far).
 
 ## 3. Sleep with Wi-Fi
 
