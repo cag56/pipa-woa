@@ -15,18 +15,21 @@ Repository: https://github.com/cag56/pipa-woa · Maintainer: cag56
 
 ## What works (with evidence)
 
-The most recent hardware runs, all on 2026-12-04, were checked by scripted PASS/FAIL analysers. The analyser
-reports are published with identifiers removed:
+Hardware runs are checked by scripted PASS/FAIL analysers where one exists (the analyser reports are published with
+identifiers removed), otherwise by logs and maintainer observation. Newest first:
 
-| Run | Image | Result | Evidence |
-|---|---|---|---|
-| **Boot EPSS A: log-only EPSS module** | `D2` | **PASS**, all main criteria: charger snapshot same as D2-a, hardware JEITA on, battery temperature = fuel gauge (31 °C); `EpssMode=1` (no hardware writes) ran under 5+ min load without hangs, tick counter 308 to 772, set back to 0 live; no WHEA / 41 / 1001 / 6008, no dumps; two clean shutdowns | [docs/boot-reports/epss-a.md](docs/boot-reports/epss-a.md) |
-| **Boot .27 A: first start of PEP 3.0.0.27** | `D2` | **PASS**, all main criteria: install exit 0, `pnputil` 3010; build `0x3001b`, EPSS and TSENS-cap modules present but off; k3 and k4 (after 705 s) values same as .22; touch, scrolling and BT headphones OK; no WHEA / 41 / 1001 / 6008, no dumps; two clean shutdowns | [docs/boot-reports/p27a.md](docs/boot-reports/p27a.md) |
-| **D2-b: first start of PEP 3.0.0.25** | `D2` | **PASS**, all main criteria: build `0x30019` with all new modes 0; k1 and k2 (after 703 s) values same as .22; touch, scrolling and BT headphones OK; no WHEA / 41 / 1001 / 6008, no dumps; clean shutdown | [docs/boot-reports/d2b.md](docs/boot-reports/d2b.md) |
-| **Install 25: `pipapep` 3.0.0.25 installed** | `D2` | **PASS**, all main criteria: install script exit 0, `pnputil` 3010 (reboot needed), proven by the install log; no WHEA / 41 / 1001 / 6008, no new dumps; Wi-Fi service at Start=4; clean shutdown | [docs/boot-reports/install-25.md](docs/boot-reports/install-25.md) |
-| **Boot 7: Wi-Fi in one step (`wifi-on`)** | `win-r13` | **PASS by maintainer decision.** Both gates OK, one attempt, 11 steps in order, `qcwlan` back at Start=4; heartbeat largest gap **2.22 s**; probes **39/40** (97.5 %) over 19 min; **WHEA 0**, no new dumps, clean shutdown. The analyser said FAIL on duration only (21 min < 30 min): the run was shortened on purpose, 60 min were already proven in boot 6 | [docs/boot-reports/boot7.md](docs/boot-reports/boot7.md) |
-| **Boot 6: Wi-Fi stability** | `win-r13` | **PASS, 11/11 criteria.** Wi-Fi driver running for **1:02:17** of timed run; HTTP probes **127/127** OK (100 %); heartbeat **1933** lines, largest gap **2.27 s**; **WHEA 0**, no new crash dumps; clean shutdown with the Wi-Fi service back at Start=4 | [docs/boot-reports/boot6.md](docs/boot-reports/boot6.md) |
-| **D2-a: PEP baseline + charger snapshot** | `D2` | **PASS**, all main criteria: PEP 3.0.0.22 values as expected, read-only charger snapshot in 3 cable states, no WHEA / 41 / 1001 / 6008, no new dumps, clean shutdown | [docs/boot-reports/d2a.md](docs/boot-reports/d2a.md) |
+| Date | Run | Image | Result | Evidence |
+|---|---|---|---|---|
+| 2026-12-05 | **Wi-Fi and Bluetooth autostart** | `win-r13` | **2 cold starts PASS, third pending.** A scheduled task brings Bluetooth up (about 22-52 s) and, behind the BDF-to-SID and SMMU gates, Wi-Fi; one-file off switch; no crash or WHEA events | [docs/boot-reports/radio-autostart.md](docs/boot-reports/radio-autostart.md), scripts in [tools/windows/autostart](tools/windows/autostart/) |
+| 2026-12-05 | **A3: charging 14 W step** (`pipachg` 1.0.0.6) | `D2` | **PASS.** Input limit 2800 mA (about 14 W from the charger), **about 9.8 W into the battery** in a 10-minute test at 31 °C; temperature steps, no trips | [docs/boot-reports/a3.md](docs/boot-reports/a3.md), source in [drivers/pipachg](drivers/pipachg/) |
+| 2026-12-04 | **A3: charging about 6 W** (`pipachg` 1.0.0.5) | `D2` | **PASS.** High-current charging on by default: about 5.9 W into the battery at 32 °C, against about 1.5 W on stock | [docs/boot-reports/a3.md](docs/boot-reports/a3.md) |
+| 2026-12-04 | **Boot EPSS A: log-only EPSS module** | `D2` | **PASS**, all main criteria: charger snapshot same as D2-a, hardware JEITA on, battery temperature = fuel gauge (31 °C); `EpssMode=1` (no hardware writes) ran under 5+ min load without hangs, tick counter 308 to 772, set back to 0 live; no WHEA / 41 / 1001 / 6008, no dumps; two clean shutdowns | [docs/boot-reports/epss-a.md](docs/boot-reports/epss-a.md) |
+| 2026-12-04 | **Boot .27 A: first start of PEP 3.0.0.27** | `D2` | **PASS**, all main criteria: install exit 0, `pnputil` 3010; build `0x3001b`, EPSS and TSENS-cap modules present but off; k3 and k4 (after 705 s) values same as .22; touch, scrolling and BT headphones OK; no WHEA / 41 / 1001 / 6008, no dumps; two clean shutdowns | [docs/boot-reports/p27a.md](docs/boot-reports/p27a.md) |
+| 2026-12-04 | **D2-b: first start of PEP 3.0.0.25** | `D2` | **PASS**, all main criteria: build `0x30019` with all new modes 0; k1 and k2 (after 703 s) values same as .22; touch, scrolling and BT headphones OK; no WHEA / 41 / 1001 / 6008, no dumps; clean shutdown | [docs/boot-reports/d2b.md](docs/boot-reports/d2b.md) |
+| 2026-12-04 | **Install 25: `pipapep` 3.0.0.25 installed** | `D2` | **PASS**, all main criteria: install script exit 0, `pnputil` 3010 (reboot needed), proven by the install log; no WHEA / 41 / 1001 / 6008, no new dumps; Wi-Fi service at Start=4; clean shutdown | [docs/boot-reports/install-25.md](docs/boot-reports/install-25.md) |
+| 2026-12-04 | **Boot 7: Wi-Fi in one step (`wifi-on`)** | `win-r13` | **PASS by maintainer decision.** Both gates OK, one attempt, 11 steps in order, `qcwlan` back at Start=4; heartbeat largest gap **2.22 s**; probes **39/40** (97.5 %) over 19 min; **WHEA 0**, no new dumps, clean shutdown. The analyser said FAIL on duration only (21 min < 30 min): the run was shortened on purpose, 60 min were already proven in boot 6 | [docs/boot-reports/boot7.md](docs/boot-reports/boot7.md) |
+| 2026-12-04 | **Boot 6: Wi-Fi stability** | `win-r13` | **PASS, 11/11 criteria.** Wi-Fi driver running for **1:02:17** of timed run; HTTP probes **127/127** OK (100 %); heartbeat **1933** lines, largest gap **2.27 s**; **WHEA 0**, no new crash dumps; clean shutdown with the Wi-Fi service back at Start=4 | [docs/boot-reports/boot6.md](docs/boot-reports/boot6.md) |
+| 2026-12-04 | **D2-a: PEP baseline + charger snapshot** | `D2` | **PASS**, all main criteria: PEP 3.0.0.22 values as expected, read-only charger snapshot in 3 cable states, no WHEA / 41 / 1001 / 6008, no new dumps, clean shutdown | [docs/boot-reports/d2a.md](docs/boot-reports/d2a.md) |
 
 ---
 
@@ -45,7 +48,7 @@ Legend: ✅ works (hardware evidence) · 🔧 works with limitations or a workar
 | Pen | ⏳ | Pen mode in `pipaprobe` (builds, host tests pass), not yet run on hardware. Source: [drivers/pipaprobe](drivers/pipaprobe/) (MIT). |
 | Power and volume buttons | ✅ | ACPI button device; checked by the maintainer. |
 | Backlight / brightness | ✅ | Own driver `pipabl` for the KTZ8866 over I2C (GENI, direct FIFO); level survives reboot ([drivers/pipabl](drivers/pipabl/)). |
-| RTC | 🔧 | The clock is behind after boot: `PipaRtcTimeDxe` reads the PM8150 RTC counter (read-only, it restarts when the battery is fully drained) and the UEFI offset is not kept up to date; Windows corrects the time from the network. Fix planned (offset refresh). |
+| RTC | 🔧 | Without network the Windows clock is behind (measured ~5 h 43 min on 2026-12-05); fix in progress: r14. `PipaRtcTimeDxe` reads the PM8150 RTC counter (read-only; it restarts when the battery is fully drained) and the UEFI offset is not kept up to date; with network Windows corrects the time itself. |
 | Power management (PEP) | ✅ | Own platform extension plugin `pipapep` (CPU performance states, thermal sampling, BT clock): 3.0.0.22 was the daily build; 3.0.0.27 running since .27 A (EPSS and TSENS-cap modules present, off); next: EPSS read mode; all CPU clusters reach their maximum, the boost on the prime core is capped by LMh at 2841.6 MHz part of the time, see [findings](docs/findings/cpu-frequencies-epss.md). Source: [drivers/pipapep](drivers/pipapep/) (MIT). See [pep](docs/findings/pep.md). |
 | USB (OTG host) | ✅ | Hub, keyboard, mass storage, phone tethering via INF-only packages over inbox drivers ([drivers/inf-only](drivers/inf-only/)). USB-C PD controller intentionally disabled. |
 | Charging | ✅ | 5 V, input current limit up to 2.8 A (~14 W from the charger), measured ~9.8 W into the battery (10-minute test at 31 °C). Android-like temperature steps (≤40 °C 3 A, 40–43 °C 2 A, 43–45 °C stock, >45 °C emergency). 9 V fast charging (PD/QC) is not supported. A long soak test from low charge is still pending. See [boot-reports/a3](docs/boot-reports/a3.md) and [charging-900ma](docs/findings/charging-900ma.md). |
@@ -86,6 +89,25 @@ Each point below is backed by a log or report from this project; where something
 
 ---
 
+## Can I install this?
+
+No ready image exists, and there is no installer. To reproduce this you would need to build and combine several pieces
+yourself:
+
+- the community [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) UEFI build for pipa as the base image;
+- the Qualcomm `kona` (SM8250) board support package from [WOA-Project](https://github.com/WOA-Project), which is not
+  redistributed here;
+- our DXE modules, ACPI sources and Windows drivers from this repository, built by you;
+- Windows test signing enabled, because our drivers are not signed for production.
+
+Build notes: [docs/BUILDING.md](docs/BUILDING.md). Safety rules: [docs/SAFETY.md](docs/SAFETY.md).
+
+Honestly: everything here was tested on **one device** only. The work can leave a tablet unbootable, lose data, and
+the charging filter changes charger input limits of a lithium battery. There is no recovery console. Do not try it on
+a device you cannot afford to lose.
+
+---
+
 ## Architecture
 
 ```mermaid
@@ -102,11 +124,16 @@ flowchart TD
     ACPI --> TOUCH["pipaprobe<br/>touch / pen (NT36532)"]
     ACPI --> BL["pipabl<br/>backlight KTZ8866"]
     ACPI --> USB["INF-only USB packages<br/>hub, HID, storage, tethering"]
+    ACPI --> PMICEXT["PMIC extension device<br/>qcpmicext8250"]
+    PMICEXT --> CHG["pipachg<br/>upper filter on the PMIC extension<br/>device: FA0/FD0 input-limit path"]
+    CHG --> BATT["qcbattmngr<br/>battery manager, charge path"]
     PCIE --> WLAN["qcwlan6800 (Qualcomm, not included)<br/>Wi-Fi QCA6390"]
     PEP --> BT["Qualcomm BT UART stack (not included)<br/>Bluetooth QCA6390"]
     PEP -.modules, off by default.-> MOD[".25 RPMh read · .26 TSENS cap · .27 EPSS"]
     ACPI -.not run yet.-> AW["pipaaw<br/>AW88261 amplifiers (read-only probe)"]
     ACPI -.not run yet.-> DSP["pipadsp<br/>ADSP/SLPI loader skeleton"]
+    RAUTO["radio-auto (scheduled task)<br/>gates, then BT, then Wi-Fi"] -.starts.-> BT
+    RAUTO -.starts, behind gates.-> WLAN
     WINTOOLS["pipasmmu (Windows)<br/>SMMU / BDF read-back gate"] -.checks.-> PCIE
 ```
 
@@ -117,11 +144,11 @@ flowchart TD
 | Path | Contents | License |
 |---|---|---|
 | [docs/](docs/) | status log, findings, roadmap, safety rules, building notes, boot reports | CC BY 4.0 |
-| [drivers/](drivers/) | our Windows drivers: `pipapep`, `pipaprobe`, `pipabl`, `pipasmmu`, `pipaaw`, `pipadsp`, INF-only USB packages | MIT |
+| [drivers/](drivers/) | our Windows drivers: `pipapep`, `pipaprobe`, `pipabl`, `pipachg`, `pipasmmu`, `pipaaw`, `pipadsp`, INF-only USB packages | MIT |
 | [drivers/pipadod](drivers/pipadod/) | display-only WDDM driver, fork of the Microsoft KMDOD sample | MS-PL |
 | [uefi/](uefi/) | our DXE modules (`PipaRtcPkg`), image patch tools, tests | MIT |
 | [acpi/](acpi/) | our SSDT sources (PCIe0) | MIT |
-| [tools/](tools/) | Windows-side helpers (battery via IOCTL, BT HCI test, CPU temperature) and Linux-side analysers | MIT |
+| [tools/](tools/) | Windows-side helpers (battery via IOCTL, BT HCI test, CPU temperature, Wi-Fi/BT autostart in [tools/windows/autostart](tools/windows/autostart/)) and Linux-side analysers | MIT |
 | [tools/gpuprobe](tools/gpuprobe/) | GPU (Adreno 650) bring-up probe with vendored UniXNU sources | BSD-2-Clause-Patent |
 
 Not in this repository (by design): any Qualcomm, Xiaomi or Microsoft binary (firmware, BSP drivers, UEFI images,

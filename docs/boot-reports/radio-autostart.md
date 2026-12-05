@@ -31,8 +31,6 @@ Windows waited about a minute for the Hands-Free profile (HFP/SCO, which does no
 - Test with HFP enabled on the headset: the audio endpoint appeared in 11 s and the volume slider immediately (maintainer observation; previously about 1 minute).
 
 ## Known issues
-
 - The install script stopped once because the old Bluetooth cold-boot task was still running; worked around by hand, fixed in the script.
-
 - The Windows clock is still behind on boot (RTC offset); a fix is in progress.
 - HFP/SCO does not work yet.

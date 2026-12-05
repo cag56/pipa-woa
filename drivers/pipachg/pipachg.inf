@@ -1,0 +1,85 @@
+;
+; pipachg.inf -- pipa charge filter (KMDF 1.33, ARM64): UPPER FILTER of PEXT, device level only.
+; HWID ACPI\QCOM25CE = PEXT (function driver qcpmicext8250, Class System, BOOT_START, LoadOrderGroup Filter).
+; Extension INF: does NOT replace qcpmicext8250.inf; it only adds UpperFilters=pipachg to this one device
+; (Enum\ACPI\QCOM25CE\<instance>), never to the System class key (that would filter every system device).
+; 1.0.0.4: Enabled = 1 by default -> 2000 mA on the Xiaomi charger (Rp-3.0A + DCP), one raise per
+; cable connection behind every gate. Owner's permanent switch: Parameters\UserOff = 1 (DWORD) -> as Enabled = 0,
+; read live (<= 10 s), NOT written by this INF, so it survives reinstall/update. Back on: UserOff = 0 or delete it.
+; Offline rollback (Linux): remove UpperFilters from the Enum key, then NoAttach=1 + UserOff=1 (the A3 design notes 3).
+; NoAttach (NOCLOBBER) and UserOff (absent here) survive a reinstall; Enabled is rewritten to 1, so never rely on it.
+; Spec: the A3 design notes. Never delete Services\pipachg while an UpperFilters value still names it.
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Extension
+ClassGuid   = {e2f84ce7-8efa-411c-aa69-97454ca4cb57}
+ExtensionId = {3AFB9848-07A2-4CDA-9C67-79CC869A4029}
+Provider    = %Prov%
+CatalogFile = pipachg.cat
+DriverVer   = 12/05/2026,1.0.0.6
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %Disk%,,,""
+
+[SourceDisksFiles]
+pipachg.sys = 1
+
+[Manufacturer]
+%Prov% = Std, NTARM64
+
+[Std.NTARM64]
+%DeviceDesc% = ChgFilter, ACPI\QCOM25CE
+
+[ChgFilter.NT]
+CopyFiles = ChgCopy
+
+[ChgCopy]
+pipachg.sys
+
+; device-level upper filter (FLG_ADDREG_TYPE_MULTI_SZ | FLG_ADDREG_APPEND)
+[ChgFilter.NT.HW]
+AddReg = ChgFilterReg
+
+[ChgFilterReg]
+HKR,,"UpperFilters",0x00010008,"pipachg"
+
+; filter service: no SPSVCINST_ASSOCSERVICE (qcpmicext stays the function driver)
+[ChgFilter.NT.Services]
+AddService = pipachg, 0, ChgService
+
+; BOOT_START like qcpmicext (a demand-start filter cannot load in the boot phase); needs an embedded signature
+[ChgService]
+DisplayName    = %SvcDesc%
+ServiceType    = 1
+StartType      = 0
+ErrorControl   = 1
+LoadOrderGroup = Filter
+ServiceBinary  = %13%\pipachg.sys
+AddReg         = ChgParams
+
+; HKR = Services\pipachg. Overwritten on every install: Enabled back to 1, counter reset;
+; NoAttach is NOCLOBBER (created as 0 only if absent). UserOff is deliberately
+; absent here (the owner's off switch must survive an install).
+[ChgParams]
+HKR,Parameters,"Enabled",     0x00010001, 1
+HKR,Parameters,"NoAttach",    0x00010003, 0   ; NOCLOBBER: an offline NoAttach=1 survives reinstall
+HKR,Parameters,"BootAttempts",0x00010001, 0
+HKR,Parameters,"IclMa",       0x00010001, 2000   ; 2000 | 3000 (3 A = 2800 mA, owner opt-in); reinstall -> 2000
+HKR,Parameters,"FccMa",       0x00010001, 0      ; 0 = qcbattmngr FCC; 400..2500 (3 A only, rounded to 2400)
+
+[ChgFilter.NT.Wdf]
+KmdfService = pipachg, ChgWdf
+
+[ChgWdf]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+Prov       = "pipa WoA"
+Disk       = "pipachg install"
+DeviceDesc = "pipa charge filter (PEXT upper filter)"
+SvcDesc    = "pipa charge filter"
