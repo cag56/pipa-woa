@@ -107,7 +107,7 @@ case is covered only by the offline rollback below.
 - read-only reports: `OneShot`, `RaiseAttempts`, `Raises`, `Trips`, `Unplugs`, `IclEffMa`, `FccEffMa`, `LastLevel*`,
   `LevelChanges`, `ThermalStocks`, `LastExit*`.
 
-## Rollback
+## Rollback details
 
 Online:
 

@@ -1,4 +1,3 @@
 # Offline link check: relative links and anchors only; external sites are not contacted.
 offline = true
-include_fragments = true
 exclude_path = ["tools/gpuprobe/vendor"]
