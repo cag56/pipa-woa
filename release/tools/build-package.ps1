@@ -29,6 +29,7 @@ function Put([string]$src, [string]$dstRel, [string]$srcNote) {
 foreach ($f in 'install.cmd','install.ps1','uninstall.cmd') { Copy-Item (Join-Path $Rel $f) (Join-Path $Out $f) }
 foreach ($f in 'pipa-root.cer','pipa-sign.cer') { Put (Join-Path $Rel "certs\$f") "certs\$f" 'public test certificate (no key)' }
 foreach ($f in 'INSTALL.uk.md','INSTALL.en.md','SOURCES.md','STATUS.md') { Copy-Item (Join-Path $Rel "docs\$f") (Join-Path $Out $f) }
+Copy-Item (Join-Path $Rel 'README.md') (Join-Path $Out 'README.md')
 
 # drivers: signed hardware-proven builds
 $map = @(
@@ -46,8 +47,9 @@ foreach ($m in $map) {
 
 # audio firmware + flags: from the kit a1 (vendor files: stay local, never in git)
 $fw = Join-Path $Kits 'session-a1\fw'
-foreach ($f in Get-ChildItem -LiteralPath $fw -File | Where-Object { $_.Name -match '^(adsp\.(b\d\d|mdt)|aw88230_2113_pipa\.bin|flag_norails|flag_adsponly)$' }) {
-    Put $f.FullName ("firmware\pipa-audio\{0}" -f $f.Name) 'vendor-fw: kits\session-a1\fw (from the device own Android firmware; do not redistribute publicly)'
+foreach ($f in Get-ChildItem -LiteralPath $fw -File | Where-Object { $_.Name -match '^(adsp\.(b\d\d|mdt)|aw88230_2113_pipa\.bin|flag_norails)$' }) {
+    $note = if ($f.Name -eq 'flag_norails') { 'ours: kit a1 flag (not vendor); flag_adsponly is deliberately NOT shipped (no-sound flag)' } else { 'vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)' }
+    Put $f.FullName ("firmware\pipa-audio\{0}" -f $f.Name) $note
 }
 
 # manifest
@@ -56,4 +58,5 @@ foreach ($r in ($rows | Sort-Object Path)) { $lines += ('{0}  {1}  # {2}' -f $r.
 $lines | Set-Content -LiteralPath (Join-Path $Out 'MANIFEST.sha256') -Encoding ASCII
 $lines | Set-Content -LiteralPath (Join-Path $Rel 'MANIFEST.sha256') -Encoding ASCII
 "package: $Out ; files in manifest: $($rows.Count)"
+
 
