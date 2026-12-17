@@ -1,0 +1,133 @@
+# Building the UEFI image r13a yourself (v0.1 DRAFT, PRIVATE)
+
+Status: private draft written from our own build records. Nothing here is published. We ship **no firmware image**: every pipa UEFI image
+contains Qualcomm/Xiaomi blobs inherited from the base. We would ship only a **patcher** (our DXE sources, our SSDT sources, `w2patch.py`,
+`acpicheck.py`) and you bring the base image yourself. Images are started with `fastboot boot` only (see INSTALL-WINDOWS, safeguards).
+
+## 0. Honest correction first: we do NOT build the base from Mu-Silicium
+
+- Our images are a **binary patch** of a ready-made community image, not a rebuild of Mu-Silicium. The base is the file
+  `pipa_uefi-v1.img` (**sha256 `312a1efd264bd5f1261afe6fad79fa431a1d7d4caf82362ddaec742a001b1d22`**), a binary build by "randomux69"
+  (reference: github.com/RandomUx69/Port-Windows-11-Xiaomi-Pad-6). It is a Mu-Silicium/Mu-Qcom derivative (era Mu-Qcom 2.2-2.3, inferred from
+  the contents, not from a label). Our records say: "no sources, release URL unknown".
+- Upstream repo and commit/tag of that base: **to be confirmed** (not recorded). Project: github.com/Project-Silicium/Mu-Silicium. Our private
+  mirror `cag56/Mu-Silicium-base` is only a copy for reading; its HEAD is not the commit the base was built from.
+- Three Mu-Silicium release images for pipa (`Mu-pipa.img` 2.2 sha `9bd1a70a...`, `Mu-pipa_6GB.img` / `Mu-pipa_8GB.img` 2.3) are in our
+  archive, but our chain was **never built on them**. Whether `w2patch.py` accepts them (it needs the same FV layout) is **untested**. `w2patch.py`
+  refuses a base whose hash differs from `--base-sha256`; with another base you must supply your own hash and judge the result with `acpicheck.py`
+  (step 6). Nothing below is promised to work on another base.
+- So "build D2-equivalent" below means: take the base, apply our patches in order, and compare **structure** with the reference reports.
+
+## 1. What you need
+
+- Linux (we use Fedora aarch64 on the tablet itself, user level, no sudo; an Ubuntu x86_64 cross-compile also worked in CI).
+- `gcc` (native aarch64, or `gcc-aarch64-linux-gnu` + `GCC5_AARCH64_PREFIX=aarch64-linux-gnu-`), `uuid-dev`, `acpica-tools` (`iasl`), Python 3, `git`.
+- edk2 tag `edk2-stable202405`, commit **`3e722403cd16388a0e4044e705a2b34c841d76ca`**, with BaseTools built (with gcc 16 we needed
+  `CC='gcc -std=gnu17' EXTRA_OPTFLAGS=-Wno-error`). You need `BaseTools/Source/C/bin/LzmaCompress`.
+- The base image above (not supplied; you get it from its publisher; this is why we ship only a patcher).
+- Our sources (private repo `cag56/pipa-woa`: `uefi/`, `drivers/pipadsp/acpi/`, `drivers/pipaaw/acpi/`) and the patch tools (section 3).
+
+## 2. Get and verify the base
+
+```sh
+sha256sum pipa_uefi-v1.img     # must print 312a1efd264bd5f1261afe6fad79fa431a1d7d4caf82362ddaec742a001b1d22
+```
+If the hash differs you have a different base: stop. Every `w2patch.py` call below repeats `--base-sha256` and refuses on mismatch.
+We know of **no upstream-published SHA256 of this image** (to be confirmed); the value above is the hash of the file we received.
+
+## 3. The patch chain (each step = one `w2patch.py` run on the previous image)
+
+| Image | Adds | Our input | Reference sha256 (our local Fedora build) |
+|---|---|---|---|
+| A | v1 + MCFG as a new RAW section of the `AcpiTables` FFS | `uefi/acpi/pipa-MCFG.asl` -> `iasl` -> `.aml` | CI build `d30add92...` |
+| B | A + `PipaRtcInfoDxe` | `uefi/PipaRtcPkg/PipaRtcInfoDxe` (+ optional 12-byte `RTCInfo` blob, device-specific, not shipped) | CI build `fe04a0c9...` |
+| C | B + `PipaRtcTimeDxe` | `uefi/PipaRtcPkg/PipaRtcTimeDxe` | `cf9aa43ad17a...` |
+| D1 | C + GIC MSI frame in the MADT | `uefi/tools/madt_msi.py --base 0x17A10000 --spi-base 0x320 --spi-count 0x60` on the extracted APIC, then `--acpi-replace` | `59e2d8aa...` |
+| **D2** | D1 + `PipaVregDxe` (one RPMh vote, rail `ldoa16` 3024 mV) | `uefi/PipaRtcPkg/PipaVregDxe` | **`4c6a99186caecf8bcc9dc520bb5460ebcea0338ae0a9dd16b97e78f3282f7574`** |
+| **r13** | D2 + `PipaPcieDxe` (PCIe0, SMMU route, BDF->SID table, SSDT `PIPAPCI0` embedded in the DXE) | `uefi/PipaRtcPkg/PipaPcieDxe`, flags in section 4; PHY table from `genphy.py` (GPL-2.0 data from a Linux tree, not shipped) | `7457eff2be36800bca865e8b2c96ec666f9772b30ee966eea278618e019b2f77` |
+| **r13a** | r13 + one SSDT `PIPADSP0` (`\_SB.DSPC`, `_HID PIPA0008`) as a new RAW section of `AcpiTables` | `SSDT-PIPADSP0-01.aml` (92 B), `--acpi-add` | **`df48d2573b1b8d24903009f341cc07128c4cc5ad9adc05211778a29c74db1492`** |
+| r13b (not needed for v0.1) | r13a + SSDT `PIPAAUD0` (`PIPA0007`) | `SSDT-PIPAAUD0-01.aml` | `520696323c2f...9458` |
+
+Notes:
+- **The D2 / r13 / r13a hashes above are from our local Fedora build** (native aarch64 gcc 16.2.1, GCC5 RELEASE, edk2 3e722403). The same sources built
+  in CI on Ubuntu with a cross compiler give different bytes (CI D2 = `64686c87...`). A different compiler produces a different `.efi`, so **do not
+  expect the same final sha256**; expect the same structure (step 6). On our Fedora machine D2 was reproduced bit-exact (two builds, `cmp`).
+- D2 = base + MCFG + RTCInfo + RTCTime + MSI frame + Vreg, applied in this order; A..D1 are intermediate images and are not used on their own any more.
+  Reference `acpicheck` reports for C->D1 and D1->D2 are in our private `images/uefi/D2/`.
+- `w2patch.py` options used: `--base --base-sha256 --lzma <LzmaCompress> --out --report`, then per step `--mcfg`, `--dxe-efi/--dxe-depex/--dxe-guid/--dxe-name`
+  (new DXE FFS), `--dxe-raw` (RTCInfo default), `--acpi-replace` (APIC), `--acpi-add` (SSDT).
+- GUIDs seen in our logs: `PipaPcieDxe` = `9b4e1c27-6a3d-4f85-b2e9-0c7d5a18f364`; `PipaProfileSelectDxe` (optional, section 8) = `c4a7d1e5-52b8-4f3a-9d06-7e1b3a9f8c20`;
+  the others come from the `FILE_GUID` line of each `.inf`.
+
+## 4. Build our DXE modules (from source)
+
+```sh
+export WORKSPACE=$PWD/ws PACKAGES_PATH=<edk2>:<pipa-woa>/uefi EDK_TOOLS_PATH=<edk2>/BaseTools
+source <edk2>/edksetup.sh BaseTools
+python3 -I <pipa-woa>/uefi/tools/genphy.py <linux>/drivers/phy/qualcomm > <pipa-woa>/uefi/PipaRtcPkg/PipaPcieDxe/PipaPciePhyTbl.h   # r13 only
+build -a AARCH64 -t GCC5 -b RELEASE -p PipaRtcPkg/PipaRtcPkg.dsc                       # PipaRtcInfoDxe, PipaRtcTimeDxe
+build -a AARCH64 -t GCC5 -b RELEASE -p PipaRtcPkg/PipaRtcPkg.dsc -m PipaRtcPkg/PipaVregDxe/PipaVregDxe.inf
+build -a AARCH64 -t GCC5 -b RELEASE -p PipaRtcPkg/PipaRtcPkg.dsc -m PipaRtcPkg/PipaPcieDxe/PipaPcieDxe.inf \
+  -D PIPA_PCIE_MAX_STEP=9 -D PIPA_D3F_SSDT=1 -D PIPA_D3F_OEMID=1 -D PIPA_PCIE_SMMU_BYPASS=8 \
+  -D PIPA_PCIE_HALT=0 -D PIPA_PCIE_SMMU8_WIN=1 -D PIPA_PCIE_BDF_WRITE=1
+```
+Each build leaves `X.efi` and `X.depex` under `Build/.../OUTPUT/`; those two files go to `w2patch.py`.
+Safety check we used: `python3 -I uefi/tools/check_vote.py PipaVregDxe.efi --expect present` (the `-D PIPA_VREG_DRY=1` twin must give `--expect absent`).
+
+## 5. Make r13a
+
+1. Compile the SSDT: `iasl` on `drivers/pipadsp/acpi/dspc.asl` (our r13a used iasl 20260930; result: OEM `PIPA` / `PIPADSP0` rev 1, 92 bytes).
+2. Run the last step with a `w2patch.py` that has `--acpi-add` (see gaps, item 4):
+```sh
+python3 -I w2patch.py --base pipa_uefi-r13.img \
+  --base-sha256 7457eff2be36800bca865e8b2c96ec666f9772b30ee966eea278618e019b2f77 \
+  --lzma <edk2>/BaseTools/Source/C/bin/LzmaCompress \
+  --acpi-add SSDT-PIPADSP0-01.aml --out pipa_uefi-r13a.img --report r13a-report.txt
+```
+   Expected log lines: `repack self-test: OK`; `AcpiTables FFS: + RAW SSDT OEM PIPA /PIPADSP0 rev 0x1 (92 B ...) ... old sections byte-identical`;
+   `DXE FV len 0xc10000 ... used 0xc0fb70 -> 0xc0fbcc`.
+
+## 6. Verify (check.ps1-style comparison)
+
+Everything except the intended change must stay byte-identical:
+```sh
+python3 -I acpicheck.py --outdir out/acpi --expect-added SSDT pipa_uefi-r13.img pipa_uefi-r13a.img
+```
+Expected: `RESULT: PASS`; `APIC/DSDT/FACP/GTDT/MCFG` identical, `SSDT` new; DXE FV 180 files, 179 byte-identical, only `AcpiTables` 7802 -> 7898 B;
+FD stub, FD length, DTB, outer FV `SEC` and `uefiplat.cfg` identical. Then compare the sha256 of your D2/r13/r13a with section 3: a match means your
+toolchain is equivalent; a mismatch alone is not an error, a **structural** mismatch is. Our private `check.ps1` (kit `uefi-ps1`) does the same kind of
+check for the ProfileSelect image against D2/r13/r13a/r13b (each file hash-checked, then ACPI/DXE comparison) and prints `RESULT: PASS`.
+
+## 7. Patcher inputs and their hashes
+
+| Input | What | sha256 | In git? |
+|---|---|---|---|
+| `pipa_uefi-v1.img` | base, not ours, contains blobs | `312a1efd264bd5f1261afe6fad79fa431a1d7d4caf82362ddaec742a001b1d22` | NO, never |
+| `SSDT-PIPADSP0-01.aml` | SSDT, `PIPA0008` | `0d56ac4c2b1eade8b1b1839341628268fda05c95ae0c3ffe53164f094fb90c9a` | built from our source `drivers/pipadsp/acpi/dspc.asl` (see gap 5) |
+| `SSDT-PIPAAUD0-01.aml` | SSDT, `PIPA0007` (r13b only) | `06557b636ea421a0aebe683bda557c7535a01f332f98f2bdb107079c598120dd` | built from our `drivers/pipaaw/acpi/amps.asl` |
+| `PipaPcieDxe` `.efi` / `.depex` (r13) | DXE | `cca4db1f8fc9ecba0a87c48a45426978dfcfa8522c90484809e0dcd33fe9dba0` / `0079f088c8df4e4ececd385bcef119eedbcea87256c7ae57a71af3c340d83b9d` (built from commit `3c9970f3`, edk2 3e722403) | built from source in `cag56/pipa-woa` `uefi/` |
+| `PipaVregDxe` `.efi` | DXE (depex file has the same sha as above) | `9077be9f44eb2862866b2791d93e93aa1a9454ccf3253b496e958c09688f7cb1` | built from source, same repo |
+| `PipaVregDxe-dry.efi` | diagnostics twin, never votes | `ba6f5bf9732ee7ead52aab1bca1049ee2a7f215be91a2faa824b1df264cd7e20` | same |
+| `w2patch.py` | patcher | `f55620cad6e13e2b7d0c2a259176f9c8b1edc9923e2feb5f266439fc03bca2c0` (private kit) / `3f88a419...` (r13a build) | ours (repo copy is older, gap 4) |
+| `acpicheck.py` | comparer | `47725ef9554d3f0a363de0cf5ab1386c5a5ec887a4e1281599e47a1064d03a57` | ours (repo copy is older, gap 4) |
+
+Our own binaries (`.efi`, `.aml`) are derived from our sources; whether they may be committed is a **separate decision**. Prefer rebuilding. No `.img`,
+no `.mbn`, no vendor file ever goes into git.
+
+## 8. Optional: ProfileSelect (one image, profile from a file)
+
+`PipaProfileSelectDxe` (private kit `uefi-ps1`; image `ProfileSelect-v2` sha `ffa358d9...6b6d`) = D2 + one DXE that reads `\EFI\pipa\profile.txt` on the ESP
+(read-only) and installs the SSDT of the chosen profile at ReadyToBoot. **Not booted on hardware yet; not part of v0.1.** The kit's `build-ps1.sh` shows the
+exact DSC/INF build, pins edk2 `3e722403` and the D2 sha, builds twice and `cmp`s.
+
+## 9. Gaps (not documented or not verified)
+
+1. Upstream repo, commit or tag of the randomux69 base image: **to be confirmed**; no upstream SHA256 in our records.
+2. We have no URL for the base (release page unknown). Without it nothing here can be run; this is a blocker for any third person.
+3. The local wrappers (`make-r13win.sh`, `build-r13a.sh`) live on the Fedora tablet (`~/projects/pipa-uefi-r13-wt`) and are listed by hash in
+   `images/uefi/r13*/SHA256SUMS`; the commands above are reconstructed from their logs, the kit `build-ps1.sh` and `docs/BUILDING.md`, not run again.
+4. The repo copy `uefi/tools/w2patch.py` (sha `b8c7c992...`) has **no** `--acpi-add`; `uefi/tools/acpicheck.py` (`5b781f0c...`) has no `--expect-added`. r13a needs the
+   versions from the r13a build / private kit. They must be merged into the repo before this is usable from the repo alone.
+5. `drivers/pipadsp/acpi/dspc.asl` in the repo (sha `b90d6df8...`) is not byte-identical to the source r13a was built from (`8b13b727...`); equivalence of
+   the compiled AML was not re-checked.
+6. A rebuild of r13a from scratch by a second person has never been done.
