@@ -38,7 +38,8 @@ The folder you got is `release-v01`. `MANIFEST.sha256` lists every binary with i
 - If something is wrong, go to Rollback.
 
 ## 4. Rollback
-- Soft: `uninstall.cmd` (reads `C:\pipa-release\state.json`; asks Y/N; `pnputil /delete-driver ... /uninstall`; removes the firmware files it wrote and restores backed-up ones; restores pipapep `AdspMode/RpmhMode` (deletes them if they were absent), pipadsp packages and Start). **Charging is only disabled** (`Services\pipachg\Parameters\UserOff=1`), never deleted: do not pnputil-delete pipachg while `UpperFilters` still names it. Full removal is a manual, reviewed step. Warning: removing `touch-pen` removes the only touch driver; keep a keyboard or an SSH path if you do this.
+- Soft: `uninstall.cmd` (reads `C:\pipa-release\state.json`; asks Y/N; `pnputil /delete-driver ... /uninstall`; removes the firmware files it wrote and restores backed-up ones; restores pipapep `AdspMode/RpmhMode` (deletes them if they were absent), pipadsp packages and Start). **Charging is only disabled** (`Services\pipachg\Parameters\UserOff=1`), never deleted: do not pnputil-delete pipachg while `UpperFilters` still names it. Full removal is a manual, reviewed step.
+- If `flag_adsponly` existed before the install, uninstall restores it, which disables sound again. That is an honest rollback to the prior state. Warning: removing `touch-pen` removes the only touch driver; keep a keyboard or an SSH path if you do this.
 - Audio only, fastest: create an empty file `flag_noaudio` in `C:\Windows\System32\drivers\pipa-audio` (the driver then stays off) or boot image **D2** (no audio node).
 - Crash after install: `fastboot boot D2.img`, run `uninstall.cmd` for the suspect component (bisect: half of the components at a time).
 - The test certificates stay in the stores after uninstall. Remove them yourself if you no longer need them:

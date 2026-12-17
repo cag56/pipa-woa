@@ -279,7 +279,7 @@ foreach ($c in $Sel) {
     [void]$script:StateComps.Add($entry)
     Save-State                                   # the record exists BEFORE the first write of this component
     if ($c -eq 'audio') {
-        $firstAudio = -not (@($script:StateComps | Where-Object { $_.name -eq 'audio' -and $_ -ne $entry -and $_.pepPrev }).Count)
+        $firstAudio = -not (@($script:StateComps | Where-Object { $_.name -eq 'audio' -and $_ -ne $entry -and $_.pepPrev -and -not $_.removed }).Count)
         # firmware: MANIFEST-listed files only; existing same-name files and flag_adsponly are backed up first
         $fwb = Join-Path $bk 'fw'; New-Item -ItemType Directory -Force -Path $fwb | Out-Null
         $entry.fwBackupDir = $fwb; Save-State
