@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""3.0.0.26: both modules together (test/pepboth.c), call order in the sources and several mutants.
+"""3.0.0.26 (+ .28 ADSP, .30 AdDeviceAdd у PepEvtDeviceAdd): обидва модулі разом (test/pepboth.c), порядок викликів у джерелах і кілька мутантів (NOTES.md §10.26.6).
 
-python3 -I pipapep/test/pepboth.py [dir]   # default — temporary
-Exit 0: call order is right, the test passed, every mutant caught.
+python3 -I pipapep/test/pepboth.py [каталог]   # типово — тимчасовий
+Код 0: порядок викликів той, тест пройшов, кожен мутант упіймано.
 """
 import os, re, subprocess, sys, tempfile
 
@@ -25,7 +25,7 @@ def func(src, name, static=True):
     m = re.search(r'^%sVOID %s\([^;{]*\)\n\{.*?^\}\n' % ('static ' if static else '', name), src, re.M | re.S) or \
         re.search(r'^static \w+ %s\([^;{]*\)\n\{.*?^\}\n' % name, src, re.M | re.S)
     if not m:
-        sys.exit('not found ' + name)
+        sys.exit('не знайдено ' + name)
     return m.group(0)
 
 
@@ -34,16 +34,20 @@ def order(s, body_of, names):
     pos = []
     for n in names:
         if b.count(n + '(') != 1:
-            return '%s: %s calls %d' % (body_of, n, b.count(n + '('))
+            return '%s: %s викликів %d' % (body_of, n, b.count(n + '('))
         pos.append(b.index(n + '('))
-    return '' if pos == sorted(pos) else '%s: order is not %s' % (body_of, names)
+    return '' if pos == sorted(pos) else '%s: порядок не %s' % (body_of, names)
 
 
-# each call — exactly once and as a separate statement (no comments); removal, duplicate or "if (0)" — failure
+# кожен виклик — рівно один раз і окремим оператором (без коментарів); видалення, дубль чи «if (0)» — провал
 ONCE = [('pipapep.c', 'RpReadParameters(key);'), ('pipapep.c', 'TscReadParameters(key);'), ('pipapep.c', 'RpEntry();'),
         ('pipapep.c', 'TscEntry();'), ('pipapep.c', 'RpFlush(key);'), ('pipapep.c', 'TscFlush(key);'),
         ('pipapep_qc.h', 'RpReadLive(key);'),
-        ('pipapep.c', 'EpsReadParameters(key);'), ('pipapep.c', 'EpsEntry();'), ('pipapep.c', 'EpsFlush(key);')]
+        ('pipapep.c', 'EpsReadParameters(key);'), ('pipapep.c', 'EpsEntry();'), ('pipapep.c', 'EpsFlush(key);'),
+        ('pipapep.c', 'AdReadParameters(key);'), ('pipapep.c', 'AdEntry();'), ('pipapep.c', 'AdFlush(key);'),
+        ('pipapep.c', 'AdD0Exit();'), ('pipapep_qc.h', 'AdShutdown();'),
+        ('pipapep_qc.h', 'else if (AdQueryInterface(S, St)) return TRUE;'),
+        ('pipapep.c', 'AdDeviceAdd(device);')]
 
 
 def calls(s):
@@ -51,20 +55,36 @@ def calls(s):
     for f, c in ONCE:
         n = len(re.findall(r'^[ \t]*' + re.escape(c), bare[f], re.M))
         if n != 1 or len(re.findall(r'\b' + re.escape(c), bare[f])) != 1:
-            return '%s: %s calls %d' % (f, c, n)
+            return '%s: %s викликів %d' % (f, c, n)
     sh = func(bare['pipapep_se6.h'], 'PepEvtShutdown', False)
     pos = [sh.find(x) for x in ('QcShutdown();', 'TscShutdown();', 'EpsShutdown();', 'InterlockedExchange(&gClean, 1);',
                                 'PepFlush(dev, TRUE);')]
     if -1 in pos or pos != sorted(pos) or sh.count('EpsShutdown();') != 1:
-        return 'PepEvtShutdown: order is not QcShutdown, TscShutdown, EpsShutdown, gClean=1, PepFlush'
-    if re.findall(r'^#define PEP_BUILD\s+(\S+)', bare['pipapep.c'], re.M) != ['0x0003001BUL']:
-        return 'PEP_BUILD is not 0x0003001B'
+        return 'PepEvtShutdown: порядок не QcShutdown, TscShutdown, EpsShutdown, gClean=1, PepFlush'
+    if re.findall(r'^#define PEP_BUILD\s+(\S+)', bare['pipapep.c'], re.M) != ['0x00030023UL']:
+        return 'PEP_BUILD не 0x00030023'
+    if not re.search(r'^DriverVer\s*=\s*\d\d/\d\d/\d{4},3\.0\.0\.35\s*$', rd('pipapep.inf'), re.M):
+        return 'DriverVer у pipapep.inf не 3.0.0.35'
+    # 3.0.0.30: device interface pepif -- у PepEvtDeviceAdd ПІСЛЯ успішного WdfDeviceCreate (без умов навколо виклику)
+    da = re.search(r'^NTSTATUS PepEvtDeviceAdd\([^;{]*\)\n\{.*?^\}\n', bare['pipapep.c'], re.M | re.S)
+    da = da.group(0) if da else ''
+    if not 0 <= da.find('if (!NT_SUCCESS(status)) return status;') < da.find('\n    AdDeviceAdd(device);') or \
+            da.find('WdfDeviceCreate(&DeviceInit') > da.find('if (!NT_SUCCESS(status)) return status;'):
+        return 'PepEvtDeviceAdd: AdDeviceAdd не після WdfDeviceCreate / не окремим оператором'
+    # 3.0.0.28: автозняття ADSP -- у D0Exit і ДО PepFailSafe(FS_D0EXIT); AdShutdown -- у QcShutdown після RpShutdown
+    d0 = re.search(r'^NTSTATUS PepEvtD0Exit\([^;{]*\)\n\{.*?^\}\n', bare['pipapep.c'], re.M | re.S)
+    d0 = d0.group(0) if d0 else ''
+    if not 0 <= d0.find('AdD0Exit();') < d0.find('PepFailSafe(FS_D0EXIT);'):
+        return 'PepEvtD0Exit: AdD0Exit не перед PepFailSafe(FS_D0EXIT)'
+    qs = func(bare['pipapep_qc.h'], 'QcShutdown', False)
+    if not 0 <= qs.find('RpShutdown();') < qs.find('AdShutdown();'):
+        return 'QcShutdown: AdShutdown не після RpShutdown'
     return ''
 
 
 def run(d, s):
-    """'' — all good, otherwise the failure text."""
-    r = order(s, 'PepEvtTimer', ['Se6Tick', 'QcTick', 'RpTick', 'PepThermal', 'PepLmh', 'TscTick', 'EpsTick', 'PepApplyDomain',
+    """'' — усе гаразд, інакше текст провалу."""
+    r = order(s, 'PepEvtTimer', ['Se6Tick', 'QcTick', 'RpTick', 'AdTick', 'PepThermal', 'PepLmh', 'TscTick', 'EpsTick', 'PepApplyDomain',
                                  'TscVerify'])
     r = r or calls(s)
     if r:
@@ -90,7 +110,7 @@ def run(d, s):
     exe = os.path.join(d, 'pepboth')
     r = subprocess.run(CC + ['-o', exe, os.path.join(t, 'pepboth.c')], capture_output=True, text=True)
     if r.returncode or r.stderr:
-        sys.exit('BUILD FAILED / warnings:\n' + r.stderr[:3000])
+        sys.exit('НЕ ЗІБРАВСЯ / попередження:\n' + r.stderr[:3000])
     r = subprocess.run([exe], capture_output=True, text=True, timeout=120)
     run.out = r.stdout.strip()
     return '' if r.returncode == 0 else (run.out + r.stderr)[:400]
@@ -106,7 +126,7 @@ MUT = [
     ('pipapep_tscap.h', '(why == TSC_W_ON) ? gTscCap[d] : PEP_NO_CAP', 'gTscCap[d]'),
     ('pipapep_tscap.h', 'L"TsCap_AutoKill", REG_DWORD', 'L"Rpmh_AutoKill", REG_DWORD'),
     ('pipapep.c', '        TscTick();  ', '        '),
-    # merge review: these survived until calls() existed
+    # рев'ю злиття: ці виживали, доки не було calls()
     ('pipapep.c', '    RpReadParameters(key);', '    '),
     ('pipapep.c', '    TscReadParameters(key);', '    '),
     ('pipapep.c', '    RpEntry();', '    '),
@@ -116,8 +136,25 @@ MUT = [
     ('pipapep_qc.h', '            RpReadLive(key);', '            '),
     ('pipapep.c', '    RpEntry();', '    if (0) RpEntry();'),
     ('pipapep_se6.h', '    QcShutdown();  ', '    InterlockedExchange(&gClean, 1); QcShutdown();  '),
-    ('pipapep.c', '0x0003001BUL', '0x0003001AUL'),
-    # 3.0.0.27: EPSS module
+    ('pipapep.c', '0x00030023UL', '0x00030022UL'),
+    # 3.0.0.30: device interface pepif
+    ('pipapep.c', '    AdDeviceAdd(device);  ', '    '),
+    ('pipapep.c', '    AdDeviceAdd(device);  ', '    AdDeviceAdd(device); AdDeviceAdd(device);  '),
+    ('pipapep.c', '    if (NT_SUCCESS(gRegStatus)) gPnpDev = device;', '    if (NT_SUCCESS(gRegStatus)) AdDeviceAdd(device);'),
+    ('pipapep.c', '    status = WdfDeviceCreate(&DeviceInit, WDF_NO_OBJECT_ATTRIBUTES, &device);\n    if (!NT_SUCCESS(status)) return status;\n\n    if (NT_SUCCESS(gRegStatus)) WdfDeviceSetStaticStopRemove(device, FALSE);\n    if (NT_SUCCESS(gRegStatus)) gPnpDev = device;   /* 3.0.0.19: для PepFlush з IRP_MJ_SHUTDOWN (лише прибитий пристрій) */\n    AdDeviceAdd(device);                            /* 3.0.0.30: device interface pepif -- лише збірка E і AdspMode 3 */\n',
+                  '    AdDeviceAdd(device);                            /* 3.0.0.30: device interface pepif -- лише збірка E і AdspMode 3 */\n    status = WdfDeviceCreate(&DeviceInit, WDF_NO_OBJECT_ATTRIBUTES, &device);\n    if (!NT_SUCCESS(status)) return status;\n\n    if (NT_SUCCESS(gRegStatus)) WdfDeviceSetStaticStopRemove(device, FALSE);\n    if (NT_SUCCESS(gRegStatus)) gPnpDev = device;   /* 3.0.0.19: для PepFlush з IRP_MJ_SHUTDOWN (лише прибитий пристрій) */\n'),
+    ('pipapep.c', '    if (NT_SUCCESS(gRegStatus)) gPnpDev = device;   /* 3.0.0.19: для PepFlush з IRP_MJ_SHUTDOWN (лише прибитий пристрій) */\n    AdDeviceAdd(device);  ',
+                  '    if (NT_SUCCESS(gRegStatus)) gPnpDev = device;   /* 3.0.0.19: для PepFlush з IRP_MJ_SHUTDOWN (лише прибитий пристрій) */\n    if (gRegStatus == 0) AdDeviceAdd(device);  '),
+    # 3.0.0.28: модуль ADSP rails
+    ('pipapep.c', '    AdTick();  ', '    '),
+    ('pipapep.c', '    AdReadParameters(key);', '    '),
+    ('pipapep.c', '    AdEntry();', '    '),
+    ('pipapep.c', '    AdFlush(key);', '    '),
+    ('pipapep.c', '    AdD0Exit();  ', '    '),
+    ('pipapep.c', '    AdD0Exit();  ', '    PepFailSafe(FS_D0EXIT); AdD0Exit();  '),
+    ('pipapep_qc.h', '    AdShutdown();  ', '    '),
+    ('pipapep_qc.h', '    else if (AdQueryInterface(S, St)) return TRUE;', '    else if (0) return TRUE;'),
+    # 3.0.0.27: модуль EPSS
     ('pipapep.c', '        EpsTick();  ', '        '),
     ('pipapep.c', '    EpsReadParameters(key);', '    '),
     ('pipapep.c', '    EpsEntry();', '    '),
@@ -135,21 +172,21 @@ def main():
     base = {n: rd(n) for n in FILES}
     r = run(os.path.join(root, 'base'), base)
     if r:
-        sys.exit('BASE: ' + r)
-    print('    pepboth', run.out, '(call order in PepEvtTimer verified)')
+        sys.exit('БАЗА: ' + r)
+    print('    pepboth', run.out, '(порядок у PepEvtTimer звірено)')
     live = 0
     for i, (f, a, b) in enumerate(MUT):
         if base[f].count(a) != 1:
-            sys.exit('mutant %d: pattern found %d times: %r' % (i, base[f].count(a), a))
+            sys.exit('мутант %d: шаблон знайдено %d разів: %r' % (i, base[f].count(a), a))
         m = dict(base)
         m[f] = base[f].replace(a, b)
         r = run(os.path.join(root, 'm%02d' % i), m)
         if r:
-            print('    caught %2d %-16s %s' % (i, f, r.replace(root, '').split('\n')[0][:110]))
+            print('    упіймано %2d %-16s %s' % (i, f, r.replace(root, '').split('\n')[0][:110]))
         else:
             live += 1
-            print('LIVE mutant %d (%s): %r -> %r' % (i, f, a, b))
-    print('%d mutants, %d caught, %d not caught' % (len(MUT), len(MUT) - live, live))
+            print('ЖИВИЙ мутант %d (%s): %r -> %r' % (i, f, a, b))
+    print('%d мутантів, %d упіймано, %d не впіймано' % (len(MUT), len(MUT) - live, live))
     return 1 if live else 0
 
 

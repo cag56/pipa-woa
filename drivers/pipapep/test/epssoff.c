@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /*
- * epssoff.c — build WITHOUT -DEPS_WR_ALLOWED (like the driver): EpssMode=2 with the correct EpssKey acts as 1 (log only), no
- * RW-RW mapping, no +0x320 write or Epss_Pend; likewise live 1 -> 2 + key. Stubs are in epssglue.c / tscapglue.c. — epssglue.c / tscapglue.c.
- * Run: epssmut.py. Not part of the driver build..
+ * epssoff.c — збірка БЕЗ -DEPS_WR_ALLOWED (як драйвер): EpssMode=2 з правильним EpssKey діє як 1 (лише лог), жодного
+ * RW-відображення, запису +0x320 чи Epss_Pend; і наживо 1 -> 2 + ключ теж. Заглушки — epssglue.c / tscapglue.c.
+ * Запуск: epssmut.py. Не входить у збірку драйвера.
  */
 #define EPSSGLUE_LIB
 #include "epssglue.c"
@@ -12,7 +12,7 @@ int main(void)
     ULONG k, i;
 
     CHECK(EPS_WR_ALLOWED == 0, "default EPS_WR_ALLOWED must be 0");
-    for (k = 0; k < 2; k++) {                        /* 0: mode 2 from boot; 1: boot with 1, then 2 + key live */
+    for (k = 0; k < 2; k++) {                        /* 0: режим 2 з буту; 1: бут з 1, потім 2 + ключ наживо */
         Clear();
         SetU("EpssMode", k ? 1 : 2);
         if (!k) SetU("EpssKey", EPS_KEY);
@@ -27,6 +27,6 @@ int main(void)
         EpsShutdown();
         CHECK(GetU("Epss_Pend") == -1 && gPutN == 0 && gFailSafe == 0, "case %u: no Epss_Pend write", (unsigned)k);
     }
-    printf("epssoff: %d checks, %d failures\n", gChecks, gFail);
+    printf("epssoff: %d перевірок, %d збоїв\n", gChecks, gFail);
     return gFail != 0;
 }

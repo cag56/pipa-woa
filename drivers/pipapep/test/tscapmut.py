@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Build and run host tests of the "TSENS cap" and mutants.
+"""Збірка й запуск хост-тестів «TSENS-капу» і мутантів (NOTES.md §10.26).
 
-python3 -I pipapep/test/tscapmut.py [dir]   # default — temporary
-Exit 0: base tests passed and EVERY mutant caught.
+python3 -I pipapep/test/tscapmut.py [каталог]   # типово — тимчасовий
+Код 0: базові тести пройшли і КОЖЕН мутант упіймано.
 """
 import os, re, subprocess, sys, tempfile
 
@@ -11,7 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(HERE)
 CC = ['cc', '-std=gnu99', '-O1', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-variable',
       '-Wno-unused-const-variable', '-Wno-unused-local-typedefs']
-CAP = ['-DTSC_CAP_ALLOWED=1']              # mode 2 — only here; tscapoff is built without it, like the driver
+CAP = ['-DTSC_CAP_ALLOWED=1']              # режим 2 — лише тут; tscapoff збирається без нього, як драйвер
 FUNCS = ['PepRd', 'PepWrPerf', 'PepHwSetIdx', 'PepHwRestore', 'PepFailSafeSrc', 'PepFailSafe', 'PepDomCap', 'PepApplyDomain']
 
 
@@ -23,12 +23,12 @@ def rd(n):
 def func(src, name):
     m = re.search(r'^static \w+ %s\([^;{]*\)\n\{.*?^\}\n' % name, src, re.M | re.S)
     if not m:
-        sys.exit('not found ' + name)
+        sys.exit('не знайдено ' + name)
     return m.group(0)
 
 
 def build(d, pure, glue, pep):
-    """Lay files out as in the repo: d/peptscap.h, d/test/*. Returns (ok, output)."""
+    """Розкласти файли як у репо: d/peptscap.h, d/test/*. Повертає (ok, вивід)."""
     t = os.path.join(d, 'test')
     os.makedirs(t, exist_ok=True)
     w = lambda p, s: open(os.path.join(d, p), 'w', encoding='utf-8').write(s)
@@ -51,7 +51,7 @@ def build(d, pure, glue, pep):
     return True, ''
 
 
-# (file, was, became): P — peptscap.h, G — pipapep_tscap.h, C — pipapep.c
+# (файл, було, стало): P — peptscap.h, G — pipapep_tscap.h, C — pipapep.c
 MUT = [
     ('P', 't >= c->T2) ? 2u', 't > c->T2) ? 2u'),
     ('P', '(t >= c->T1) ? 1u', '(t > c->T1) ? 1u'),
@@ -66,7 +66,7 @@ MUT = [
     ('P', '        s->GoodRun = 0;\n        s->CoolRun = 0;\n        if (s->BadRun <', '        s->CoolRun = 0;\n        if (s->BadRun <'),
     ('P', 's->BadRun >= c->BadRun', 's->BadRun > c->BadRun'),
     ('P', '        s->BadRun = 0;\n        if (s->Fault', '        if (s->Fault'),
-    ('P', '                s->Lvl = 2;                                        /* exit', '                s->Lvl = 0; /* exit'),
+    ('P', '                s->Lvl = 2;                                        /* вихід', '                s->Lvl = 0; /* вихід'),
     ('P', 'if (safe < cap) cap = safe;', 'cap = safe;'),
     ('P', 'if (safe >= rows) safe = 0;', ';'),
     ('P', 'if (bad != 0 || t == TSC_NONE) {', 'if (t == TSC_NONE) {'),
@@ -115,7 +115,7 @@ MUT = [
     ('G', 'gTscRbkPend |= 1UL << Dom;', ''),
     ('G', 'm = TscModeDown(gTscMode, TscMode(&r));', 'm = gTscMode;'),
     ('G', 'if (InterlockedCompareExchange(&gTscShut, 0, 0) != 0) {\n            why', 'if (0) {\n            why'),
-    ('G', 'if (InterlockedCompareExchange(&gTscShut, 0, 0) != 0) {   /* shutdown', 'if (0) {   /* shutdown'),
+    ('G', 'if (InterlockedCompareExchange(&gTscShut, 0, 0) != 0) {   /* вимкнення', 'if (0) {   /* вимкнення'),
     ('G', '    InterlockedExchange(&gTscShut, 1);\n', ''),
     ('G', '    InterlockedExchange(&gTscShut, 1);\n    TscPendClear();', '    TscPendClear();\n    InterlockedExchange(&gTscShut, 1);'),
     ('G', '                    gTscPendDirty = TRUE;  ', '                  '),
@@ -135,19 +135,19 @@ def main():
     build.verbose = True
     ok, msg = build(os.path.join(root, 'base'), base['P'], base['G'], base['C'])
     if not ok:
-        sys.exit('BASE: ' + msg)
+        sys.exit('БАЗА: ' + msg)
     build.verbose = False
     live = 0
     for i, (f, a, b) in enumerate(MUT):
         if base[f].count(a) != 1:
-            sys.exit('mutant %d: pattern found %d times: %r' % (i, base[f].count(a), a))
+            sys.exit('мутант %d: шаблон знайдено %d разів: %r' % (i, base[f].count(a), a))
         m = dict(base)
         m[f] = base[f].replace(a, b)
         ok, msg = build(os.path.join(root, 'm%02d' % i), m['P'], m['G'], m['C'])
         if ok is not False:
             live += 1
-            print('%s mutant %d (%s): %r -> %r %s' % ('LIVE' if ok else 'DID NOT BUILD', i, f, a, b, msg))
-    print('%d mutants, %d caught, %d not caught' % (len(MUT), len(MUT) - live, live))
+            print('%s мутант %d (%s): %r -> %r %s' % ('ЖИВИЙ' if ok else 'НЕ ЗІБРАВСЯ', i, f, a, b, msg))
+    print('%d мутантів, %d упіймано, %d не впіймано' % (len(MUT), len(MUT) - live, live))
     return 1 if live else 0
 
 

@@ -1,18 +1,21 @@
 <#
  pipa-woa release v0.1 DRAFT - installer / uninstaller (PowerShell 5.1, run as administrator via install.cmd / uninstall.cmd).
 
- The package alone does not work: it needs the UEFI image r13a and our PEP (pipapep with its Parameters key).
+ The package needs the UEFI image r13a and our PEP (pipapep 3.0.0.35, component 'pep', explicit opt-in, own gates, reboot needed).
 
  Install:
    1. read-only gates: administrator, ARM64, test signing ON (locale independent), PEP node ACPI\PIPA0002, MANIFEST.sha256 matches every file,
       every .sys/.cat Authenticode Valid (UnknownError accepted ONLY before the test certificates are imported) AND signer 2CE3B264BE1B10B11EE6CA7415A9D865F2F1B00E.
    2. plan, then Y/N (only Y or N). Charging has its own extra Y/N and is never in the defaults.
    3. imports the PUBLIC test certificates, reads them back, strict signature re-check; else STOP before any driver is added.
-   4. per component (brightness, touch-pen, charging, audio last): state entry FIRST (state.json is appended, never overwritten), backups, then writes, read back.
+   4. per component (pep first, then brightness, touch-pen, charging, audio last): state entry FIRST (state.json is appended, never overwritten), backups, then writes, read back.
  Audio: copies the MANIFEST-listed firmware + flag_norails, DELETES flag_adsponly if present (it means "ADSP only, no TDM/amps": no sound), sets pipapep AdspMode/RpmhMode = 0
  (previous values recorded, absent = recorded as absent), removes old pipadsp packages (exported first, restorable) and sets pipadsp Start=4.
  Never touches: bootloader, partitions, slots, UEFI, ESP, userdata. No fastboot. Test signing is NOT switched on here.
- Params: -Components a,b (default brightness,touch-pen,audio; charging only when named)  -DryRun  -Uninstall
+ PEP (pipapep, boot-start power driver): never in the defaults; only with -Components pep, which shows the installed version/values, refuses a downgrade,
+ asks its own Y/N, adds the signed package and writes every risky switch (RpmhMode EpssMode TsCapMode AdspMode SleepM0 SlpStats SlpQuiet BcmMode BcmWriteOk) = 0
+ (previous values recorded in state.json). PepMode is NOT touched. A reboot is needed; audio is installed in a SECOND run after that reboot.
+ Params: -Components a,b (default brightness,touch-pen,audio; pep and charging only when named)  -DryRun  -Uninstall
 #>
 [CmdletBinding()]
 param(
@@ -31,12 +34,15 @@ $TpSign    = '2CE3B264BE1B10B11EE6CA7415A9D865F2F1B00E'
 $TpRoot    = '33629A0D3BF03C9C8AF0AFA848A3CD0FABF7A7E6'
 $FwDir     = Join-Path $env:SystemRoot 'System32\drivers\pipa-audio'
 $PepKey    = 'HKLM:\SYSTEM\CurrentControlSet\Services\pipapep\Parameters'
+$PepSvc    = 'HKLM:\SYSTEM\CurrentControlSet\Services\pipapep'
+$PepSwitches = @('RpmhMode','EpssMode','TsCapMode','AdspMode','SleepM0','SlpStats','SlpQuiet','BcmMode','BcmWriteOk')
 $DspSvc    = 'HKLM:\SYSTEM\CurrentControlSet\Services\pipadsp'
 $ChgKey    = 'HKLM:\SYSTEM\CurrentControlSet\Services\pipachg\Parameters'
 $Stamp     = Get-Date -Format 'yyyyMMdd-HHmmss'
 
 # order = install order (audio last); uninstall walks it backwards
 $Catalog = [ordered]@{
+  'pep'        = @{ Dir='drivers\pep';        Inf='pipapep.inf';    Ver='3.0.0.35'; Hwid='ACPI\PIPA0002'; Needs=@() }
   'brightness' = @{ Dir='drivers\brightness'; Inf='pipabl.inf';     Ver='1.0.0.2';  Hwid='ACPI\PIPA0005'; Needs=@() }
   'touch-pen'  = @{ Dir='drivers\touch-pen';  Inf='pipaprobe.inf';  Ver='1.0.0.53'; Hwid='ACPI\PIPA0001'; Needs=@() }
   'charging'   = @{ Dir='drivers\charging';   Inf='pipachg.inf';    Ver='1.0.0.6';  Hwid='ACPI\QCOM25CE'; Needs=@('ACPI\QCOM25CE') }
@@ -56,6 +62,7 @@ function Ask-YN([string]$q) {
     }
 }
 function Sha256([string]$p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower() }
+function Test-VerGreater([string]$a, [string]$b) { try { return ([version]$a) -gt ([version]$b) } catch { return $true } }   # unparsable = treat as newer (fail closed)
 function Get-Published([string]$inf, [string]$ver) {
     # locale independent: Get-WindowsDriver, not pnputil text
     @(Get-WindowsDriver -Online -All -ErrorAction Stop | Where-Object { (Split-Path -Leaf $_.OriginalFileName) -eq $inf -and $_.Version -eq $ver } | ForEach-Object { $_.Driver })
@@ -127,8 +134,8 @@ $Sel = @($Catalog.Keys | Where-Object { $Components -contains $_ })   # catalog 
 # ------------------------------------------------------------------ uninstall
 if ($Uninstall) {
     if (-not (Load-State)) { Stop-Now "no $StateFile : nothing recorded by install.cmd, nothing to remove" 4 }
-    # uninstall with no -Components = every recorded component except charging (charging only when named)
-    if (-not $ExplicitComponents) { $Sel = @($Sel | Where-Object { $_ -ne 'charging' }) }
+    # uninstall with no -Components = every recorded component except charging and pep (only when named)
+    if (-not $ExplicitComponents) { $Sel = @($Sel | Where-Object { $_ -ne 'charging' -and $_ -ne 'pep' }) }   # charging and pep only when named
     $todo = @($script:StateComps | Where-Object { ($Sel -contains $_.name) -and -not $_.removed })
     [array]::Reverse($todo)
     Say "state: created $script:StateCreated; entries: $(($script:StateComps | ForEach-Object { $_.name }) -join ', ')"
@@ -136,6 +143,7 @@ if ($Uninstall) {
     Say 'PLAN (uninstall):'
     foreach ($c in $todo) {
         if ($c.name -eq 'charging') { Say '  - charging: ONLY DISABLED (Services\pipachg\Parameters UserOff=1, read live, effective within 10 s). The package and the UpperFilters binding stay: never pnputil-delete pipachg while UpperFilters names it. Full removal is a manual, reviewed step (see INSTALL docs).' }
+        elseif ($c.name -eq 'pep') { Say '  - pep: ONLY DISABLED (Services\pipapep\Parameters Enable=0 = DriverEntry returns at once, effective after a REBOOT). A PEP cannot be unregistered at run time: the package stays in the store; full removal = manual offline step (README of pipapep, "Rollback").' }
         else { Say ("  - {0}: pnputil /delete-driver {1} /uninstall{2}" -f $c.name, ($c.oem -join ','), $(if($c.name -eq 'audio'){' + remove the firmware files this installer wrote, restore backed-up firmware/flags, pipapep AdspMode/RpmhMode (deleted if they were absent), pipadsp packages and Start'}else{''})) }
     }
     Say 'WARNING: removing touch-pen removes the only touch driver of this tablet. Test certificates stay in the stores (see INSTALL docs).'
@@ -145,6 +153,13 @@ if ($Uninstall) {
             if (-not (Test-Path $ChgKey)) { New-Item -Path $ChgKey -Force | Out-Null }
             New-ItemProperty -Path $ChgKey -Name UserOff -Value 1 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
             if ((Get-ItemProperty $ChgKey).UserOff -ne 1) { Say 'WARNING: UserOff read back is not 1' } else { Say 'charging: UserOff=1 (read back). Re-enable: UserOff=0.' }
+            $c | Add-Member -NotePropertyName removed -NotePropertyValue ("disabled " + (Get-Date -Format s)) -Force
+            continue
+        }
+        if ($c.name -eq 'pep') {
+            if (-not (Test-Path $PepKey)) { New-Item -Path $PepKey -Force | Out-Null }
+            New-ItemProperty -Path $PepKey -Name Enable -Value 0 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+            if ((Get-ItemProperty $PepKey).Enable -ne 0) { Say 'WARNING: pipapep Enable read back is not 0' } else { Say 'pep: Enable=0 (read back); REBOOT needed. Re-enable: Enable=1. Switch values before the install are in state.json (pepSw).' }
             $c | Add-Member -NotePropertyName removed -NotePropertyValue ("disabled " + (Get-Date -Format s)) -Force
             continue
         }
@@ -189,8 +204,9 @@ if (-not (Test-Path $manifest)) { Stop-Now 'MANIFEST.sha256 missing from the pac
 $mf = @{}
 foreach ($line in Get-Content $manifest) {
     if ($line -match '^\s*#' -or $line.Trim() -eq '') { continue }
-    $p = $line -split '\s+', 3
-    $mf[$p[1]] = $p[0].ToLower()
+    # plain `sha256sum -c` format: "<64 hex>  <path>" ("*" before the path allowed); no inline comments; paths with / (normalised to \)
+    if ($line -notmatch '^([0-9a-fA-F]{64}) [ *](\S.*?)\s*$') { Stop-Now "MANIFEST.sha256: malformed line: $line" 12 }
+    $mf[($Matches[2] -replace '/', '\')] = $Matches[1].ToLower()
 }
 $badSha = @()
 foreach ($k in $mf.Keys) {
@@ -228,14 +244,30 @@ foreach ($c in $Sel) {
     $note = if ($node) { "device $($d.Hwid) present" } else { "device $($d.Hwid) not present now (driver goes to the store only)" }
     $plan += "  - {0}: {1} {2} -> pnputil /add-driver /install; {3}; already in store: [{4}]" -f $c, $d.Inf, $d.Ver, $note, ($already -join ',')
 }
+if ($Sel -contains 'pep') {
+    $pd = $Catalog['pep']
+    $pubAll = @(Get-WindowsDriver -Online -All -ErrorAction Stop | Where-Object { (Split-Path -Leaf $_.OriginalFileName) -eq $pd.Inf })
+    foreach ($x in $pubAll) { Say ("pep: installed package {0} version {1}" -f $x.Driver, $x.Version) }
+    if ($pubAll.Count -eq 0) { Say 'pep: no pipapep package in the driver store yet' }
+    foreach ($x in $pubAll) { if (Test-VerGreater $x.Version $pd.Ver) { Stop-Now "pep: the store already has pipapep $($x.Version), newer than this package ($($pd.Ver)); a downgrade of a boot-start PEP is refused" 4 } }
+    $svc = Get-ItemProperty $PepSvc -ErrorAction SilentlyContinue
+    if ($svc) { Say ("pep: service present, Start={0}, ImagePath={1}" -f $svc.Start, $svc.ImagePath) } else { Say 'pep: no pipapep service key yet' }
+    $pk = Get-ItemProperty $PepKey -ErrorAction SilentlyContinue
+    foreach ($n in (@('Enable','PepMode') + $PepSwitches)) {
+        $has = $null -ne $pk -and ($pk.PSObject.Properties.Name -contains $n)
+        Say ("pep: Parameters\{0} = {1}" -f $n, $(if ($has) { $pk.$n } else { '(absent)' }))
+    }
+    $plan += "  - pep: pipapep.inf $($pd.Ver) (BOOT-START POWER DRIVER for ACPI\PIPA0002, only for UEFI r13a/D2) -> pnputil /add-driver /install; then these switches are written 0 (previous values recorded): $($PepSwitches -join ' '); PepMode is NOT changed. A REBOOT is required, and a PEP cannot be removed while Windows runs (rollback = Enable=0, see README of pipapep). Install audio in a SECOND run after that reboot."
+}
 if ($Sel -contains 'audio') {
-    if (-not (Test-Path $PepKey)) { Stop-Now 'audio: pipapep service Parameters key not found. pipapep (PEP, ACPI\PIPA0002) must be installed first: audio is verified only with pipapep 3.0.0.30 on r13a (see STATUS.md)' 4 }
+    if (($Sel -contains 'pep') -and -not (Test-Path $PepKey)) { Stop-Now 'audio and pep in one run: install pep first, REBOOT, then install audio in a second run' 4 }
+    if (-not (Test-Path $PepKey)) { Stop-Now 'audio: pipapep service Parameters key not found. pipapep (PEP, ACPI\PIPA0002) must be installed first: run install.cmd -Components pep, reboot, then install audio (audio is verified with pipapep 3.0.0.35 on r13a, see STATUS.md)' 4 }
     $q = 'HKLM:\SYSTEM\CurrentControlSet\Services\qcwlan'
     if (Test-Path $q) {
         $qs = (Get-ItemProperty $q).Start
         if ($qs -ne 4) { Stop-Now "audio: qcwlan Start is $qs, must be 4 (Wi-Fi is armed later by the radio scripts; this installer does not change it)" 14 }
     }
-    foreach ($f in 'adsp.mdt','aw88230_2113_pipa.bin','flag_norails') { if (-not $mf.ContainsKey("firmware\pipa-audio\$f")) { Stop-Now "audio: firmware\pipa-audio\$f is not in the package manifest" 13 } }
+    foreach ($f in 'adsp.mdt','aw88230_2113_pipa.bin','flag_norails') { if (-not $mf.ContainsKey("firmware\pipa-audio\$f")) { Stop-Now "audio: firmware\pipa-audio\$f is not in the package manifest. The vendor firmware (adsp.*, aw88230_*) is NOT part of this package: copy it from YOUR OWN tablet into firmware\pipa-audio\ and append its lines to MANIFEST.sha256 (sha256sum firmware/pipa-audio/* >> MANIFEST.sha256, see README)" 13 } }
     if ($mf.ContainsKey('firmware\pipa-audio\flag_adsponly')) { Stop-Now 'audio: the package must not contain flag_adsponly (no-sound flag)' 13 }
     $nOld = (Get-PublishedAll 'pipadsp.inf').Count
     $hadAdspOnly = Test-Path -LiteralPath (Join-Path $FwDir 'flag_adsponly')
@@ -253,12 +285,15 @@ if ($DryRun) { Say 'dry-run: no changes were made'; exit 0 }
 if ($Sel -contains 'charging') {
     if (-not (Ask-YN 'CHARGING: raise the PMIC input current limit to 2000 mA (IclMa), FV unchanged, 9 V NO-GO. Install pipachg')) { Say 'N: charging removed from the plan'; $Sel = @($Sel | Where-Object { $_ -ne 'charging' }) }
 }
+if ($Sel -contains 'pep') {
+    if (-not (Ask-YN 'PEP: install the boot-start power driver pipapep (reboot needed; a wrong UEFI image or a bad PEP can stop Windows from booting; rollback = boot D2 + Enable=0). Install pipapep')) { Say 'N: pep removed from the plan'; $Sel = @($Sel | Where-Object { $_ -ne 'pep' }) }
+}
 if (-not (Ask-YN 'Write these changes now')) { Say 'N: nothing was written'; exit 1 }
 
 # ------------------------------------------------------------------ writes
 [void](Load-State)
 $bk = Join-Path $WorkDir "backup-$Stamp"; New-Item -ItemType Directory -Force -Path $bk | Out-Null
-foreach ($k in 'HKLM\SYSTEM\CurrentControlSet\Services\pipapep\Parameters','HKLM\SYSTEM\CurrentControlSet\Services\pipadsp','HKLM\SYSTEM\CurrentControlSet\Services\PipaAudio','HKLM\SYSTEM\CurrentControlSet\Services\pipachg') {
+foreach ($k in 'HKLM\SYSTEM\CurrentControlSet\Services\pipapep','HKLM\SYSTEM\CurrentControlSet\Services\pipapep\Parameters','HKLM\SYSTEM\CurrentControlSet\Services\pipadsp','HKLM\SYSTEM\CurrentControlSet\Services\PipaAudio','HKLM\SYSTEM\CurrentControlSet\Services\pipachg') {
     & reg.exe export $k (Join-Path $bk ((($k -split '\\')[-2..-1] -join '-') + '.reg')) /y 2>&1 | Out-Null
 }
 Say "registry backup (what exists) in $bk"
@@ -275,9 +310,15 @@ Say "strict signature re-check OK (all Valid, signer $TpSign)"
 foreach ($c in $Sel) {
     $d = $Catalog[$c]
     Say "---- $c"
-    $entry = [ordered]@{ name = $c; when = (Get-Date -Format s); inf = $d.Inf; ver = $d.Ver; backup = $bk; oem = @(); fwWritten = @(); fwBackedUp = @(); fwBackupDir = ''; pepPrev = $null; dsp = $null }
+    $entry = [ordered]@{ name = $c; when = (Get-Date -Format s); inf = $d.Inf; ver = $d.Ver; backup = $bk; oem = @(); fwWritten = @(); fwBackedUp = @(); fwBackupDir = ''; pepPrev = $null; dsp = $null; pepSw = $null }
     [void]$script:StateComps.Add($entry)
     Save-State                                   # the record exists BEFORE the first write of this component
+    if ($c -eq 'pep') {
+        $pk0 = Get-ItemProperty $PepKey -ErrorAction SilentlyContinue
+        $psw = [ordered]@{}
+        foreach ($n in $PepSwitches) { $has = $null -ne $pk0 -and ($pk0.PSObject.Properties.Name -contains $n); $psw[$n] = [ordered]@{ present = $has; value = $(if ($has) { [int]$pk0.$n } else { $null }) } }
+        $entry.pepSw = $psw; Save-State
+    }
     if ($c -eq 'audio') {
         $firstAudio = -not (@($script:StateComps | Where-Object { $_.name -eq 'audio' -and $_ -ne $entry -and $_.pepPrev -and -not $_.removed }).Count)
         # firmware: MANIFEST-listed files only; existing same-name files and flag_adsponly are backed up first
@@ -336,8 +377,14 @@ foreach ($c in $Sel) {
     if (-not $pub) { Stop-Now "$c is not in the driver store after the add (read back)" 5 }
     $entry.oem = @($pub); Save-State
     Say "$c published as $($pub -join ',') (read back)"
+    if ($c -eq 'pep') {
+        if (-not (Test-Path $PepKey)) { Stop-Now 'pep: Parameters key not created by the INF; reboot and run install.cmd -Components pep again (nothing else was changed)' 5 }
+        foreach ($n in $PepSwitches) { New-ItemProperty -Path $PepKey -Name $n -Value 0 -PropertyType DWord -Force -ErrorAction Stop | Out-Null }
+        foreach ($n in $PepSwitches) { if ((Get-ItemProperty $PepKey).$n -ne 0) { Stop-Now "pep: $n read back is not 0" 5 } }
+        Say "pep: risky switches written 0 and read back ($($PepSwitches -join ' ')); PepMode untouched. REBOOT REQUIRED before the new PEP runs; install audio after it."
+    }
 }
-Say 'DONE. Restart (or shutdown /s /t 0). After the boot: Device Manager has no yellow marks on the pipa devices; audio: see INSTALL docs "first check".'
+Say 'DONE. Restart (or shutdown /s /t 0; REQUIRED after pep). After the boot: Device Manager has no yellow marks on the pipa devices; audio: see INSTALL docs "first check".'
 Say "state: $StateFile ; log: $LogFile"
 exit 0
 

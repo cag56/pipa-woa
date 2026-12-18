@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /*
- * rpmhdrv.c -- host test of the module logic (../pipapep_rpmh.h): switch, Rpmh_Pend marker, auto-kill, one-shot, SEH,
- * shutdown (including the race with the timer, real threads). Includes THE SAME driver file with WDK stubs; the registry is
- * a table that survives "boot".
+ * rpmhdrv.c -- хост-тест логіки модуля (../pipapep_rpmh.h): вимикач, маркер Rpmh_Pend, авто-kill, одноразовість, SEH,
+ * вимкнення (зокрема гонка з таймером, справжні потоки). Включає ТОЙ САМИЙ файл драйвера із заглушками WDK; реєстр --
+ * таблиця, що переживає «бут». NOTES.md §10.25.
  *
  *   cc -std=gnu99 -O1 -g -Wall -Wno-unused-function -Wno-multichar -pthread -fsanitize=address,undefined -o /tmp/rpmhdrv pipapep/test/rpmhdrv.c && /tmp/rpmhdrv
  */
@@ -47,22 +47,22 @@ static jmp_buf gJb;
 #define GetExceptionCode() 0xC0000005u
 #define InterlockedExchange(p, v) __atomic_exchange_n((p), (v), __ATOMIC_SEQ_CST)
 #define InterlockedDecrement(p) __atomic_sub_fetch((p), 1, __ATOMIC_SEQ_CST)
-#define InterlockedCompareExchange(p, a, b) __atomic_load_n((p), __ATOMIC_SEQ_CST)   /* in the module -- read only */
+#define InterlockedCompareExchange(p, a, b) __atomic_load_n((p), __ATOMIC_SEQ_CST)   /* у модулі -- лише як читання */
 #define KernelMode 0
 #define KeDelayExecutionThread(m, a, d) ((void)(d), gDelays++, usleep(1000))
 
-/* ---- world ---- */
-static struct { wchar_t n[32]; ULONG v; } gReg[16];          /* Parameters (survives boot) */
+/* ---- світ ---- */
+static struct { wchar_t n[32]; ULONG v; } gReg[16];          /* Parameters (переживає бут) */
 static ULONG gRegN;
-static int gFlushFail, gMapFail, gRamHit, gSehAt, gSlow;     /* faults */
+static int gFlushFail, gMapFail, gRamHit, gSehAt, gSlow;     /* несправності */
 static int gMaps, gUnmaps, gReads, gPuts, gWrites, gPools, gProt;
 static int gPendAtMap, gDelays;
-static const wchar_t *gFailName;                             /* only this value is not written */
-static volatile int gHold;                                   /* 1: stop in the Rpmh_Pend=1 write, 2: in the 5th MMIO read */
-static volatile int gHeld;                                   /* stopped -- waits for gRpShut (or for gGo if gHold < 0) */
+static const wchar_t *gFailName;                             /* не пишеться лише це значення */
+static volatile int gHold;                                   /* 1: стати в записі Rpmh_Pend=1, 2: у 5-му читанні MMIO */
+static volatile int gHeld;                                   /* став -- чекає на gRpShut (або на gGo, якщо gHold < 0) */
 static volatile int gGo;
 static void HoldHere(int where);
-static LONG64 gNow, gDrvStart;                               /* 100 ns */
+static LONG64 gNow, gDrvStart;                               /* 100 нс */
 static volatile LONG gFlushNow, gClean, gNoMmio;
 static unsigned char *gMem;
 
@@ -90,7 +90,7 @@ static NTSTATUS PepParamPutEx(PCWSTR n, ULONG t, const VOID *b, ULONG l, BOOLEAN
     (void)t; (void)l; (void)pend;
     gWrites++;
     if (wcscmp(n, L"Rpmh_Pend") == 0 && *(const ULONG *)b == 1) HoldHere(1);
-    if (gFlushFail || (gFailName && wcscmp(n, gFailName) == 0)) return (NTSTATUS)0xC000014D;             /* did not reach the disk */
+    if (gFlushFail || (gFailName && wcscmp(n, gFailName) == 0)) return (NTSTATUS)0xC000014D;             /* на диск не пішло */
     RegS(n, *(const ULONG *)b);
     return 0;
 }
@@ -114,7 +114,7 @@ static PPHYSICAL_MEMORY_RANGE MmGetPhysicalMemoryRanges(VOID)
 {
     PPHYSICAL_MEMORY_RANGE r = calloc(3, sizeof(PMR));
     r[0].BaseAddress.QuadPart = gRamHit ? 0x80800000 : 0x80000000; r[0].NumberOfBytes.QuadPart = gRamHit ? 0x60001 : 0x600000;
-    r[1].BaseAddress.QuadPart = 0x80880000; r[1].NumberOfBytes.QuadPart = 0x80000;      /* right after the region */
+    r[1].BaseAddress.QuadPart = 0x80880000; r[1].NumberOfBytes.QuadPart = 0x80000;      /* впритул після області */
     return r;
 }
 #define ExFreePool free
@@ -140,7 +140,7 @@ static void HoldHere(int where)
     if (gHold != where && gHold != -where) return;
     gHeld = 1;
     while (gHold > 0 ? __atomic_load_n(&gRpShut, __ATOMIC_SEQ_CST) == 0 : gGo == 0) usleep(100);
-    if (gHold > 0) usleep(20000);                            /* RpShutdown is already waiting */
+    if (gHold > 0) usleep(20000);                            /* RpShutdown уже чекає */
 }
 static void *TickThr(void *p) { (void)p; RpTick(); return NULL; }
 static VOID PutQ(WDFKEY k, PCWSTR n, LONG64 v) { (void)k; (void)n; (void)v; gPuts++; }
@@ -148,7 +148,7 @@ static VOID PutQ(WDFKEY k, PCWSTR n, LONG64 v) { (void)k; (void)n; (void)v; gPut
 static int gFail, gChecks;
 #define CHECK(c) do { gChecks++; if (!(c)) { gFail++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
-static void Boot0(int failAll, const wchar_t *failName)                                       /* new static variables, old registry */
+static void Boot0(int failAll, const wchar_t *failName)                                       /* нові статичні змінні, старий реєстр */
 {
     free(gRpOut); gRpOut = NULL;
     gRpMode = gRpKillPar = gRpPendPrev = gRpFails = gRpSeh = gRpUs = gRpRunMs = 0;
@@ -173,26 +173,26 @@ int main(void)
 {
     unsigned int k;
 
-    alarm(30);                                               /* hung race = failure (SIGALRM), not an endless test */
+    alarm(30);                                               /* зависла гонка = провал (SIGALRM), а не вічний тест */
     gMem = calloc(1, 0x20000);
     ((ULONG *)gMem)[0] = 1; ((ULONG *)gMem)[1] = 0x0C0330DB;
     ((ULONG *)gMem)[2] = 4; ((ULONG *)gMem)[3] = 1u << 16;   /* slv 4, ent 0, aux 0, cnt 1 */
     memcpy(gMem + 144, "smpa6", 5); ((ULONG *)gMem)[(144 + 16) / 4] = 0x40200;
 
-    /* disabled (value absent / 0): nothing */
+    /* вимкнено (значення немає / 0): нічого */
     Boot(); Sec(600); RpShutdown();
     CHECK(gMaps + gReads + gPuts + gWrites + gPools == 0 && gFlushNow == 0);
     RegS(L"RpmhMode", 0); Boot(); Sec(600); RpShutdown();
     CHECK(gMaps + gReads + gPuts + gWrites + gPools == 0 && gFlushNow == 0);
 
-    /* 2 and garbage: refusal without mapping and without marker */
+    /* 2 і сміття: відмова без відображення і без маркера */
     for (k = 0; k < 3; k++) {
         static const ULONG bad[3] = { 2, 3, 0xFFFFFFFF };
         RegS(L"RpmhMode", bad[k]); Boot(); Sec(300);
         CHECK(gMaps + gReads + gWrites + gPools == 0 && gRpWhy == RP_WHY_MODE && gPuts > 0);
     }
 
-    /* 1: not earlier than 120 s; marker on disk BEFORE map; RO|NOCACHE; once per boot; marker cleared after 60 s */
+    /* 1: не раніше 120 с; маркер на диску ДО map; RO|NOCACHE; раз на бут; маркер знято через 60 с */
     RegS(L"RpmhMode", 1); Boot(); Sec(119);
     CHECK(gMaps == 0 && gRpWhy == RP_WHY_WAIT && gWrites == 0);
     Sec(2);
@@ -202,23 +202,23 @@ int main(void)
     k = (unsigned)gPuts;
     CHECK(RegG(L"Rpmh_Pend") == 0 && gMaps == 1);
     Sec(600);
-    CHECK(gMaps == 1 && (unsigned)gPuts == k);               /* nothing more is written to Device Parameters */
+    CHECK(gMaps == 1 && (unsigned)gPuts == k);               /* далі у Device Parameters не пишемо */
 
-    /* 0 -> 1 live, right after the read -- clean shutdown: next boot without kill */
+    /* 0 -> 1 наживо, одразу після читання -- чисте вимкнення: наступний бут без kill */
     RegS(L"RpmhMode", 0); Boot(); Sec(200); RegS(L"RpmhMode", 1); Sec(6);
     CHECK(gMaps == 1 && RegG(L"Rpmh_Pend") == 1);
     RpShutdown();
     CHECK(RegG(L"Rpmh_Pend") == 0);
 
-    /* crash after the read (without shutdown) => auto-kill, module is off for this and following boots; cleared only by a human + boot */
+    /* падіння після читання (без shutdown) => авто-kill, модуль стоїть і цього, і наступних бутів; зняти -- людина + бут */
     Boot(); Sec(125); CHECK(gMaps == 1 && RegG(L"Rpmh_Pend") == 1);
     Boot(); Sec(300);
     CHECK(gMaps == 0 && RegG(L"Rpmh_AutoKill") == 1 && RegG(L"Rpmh_Pend") == 0 && RegG(L"Rpmh_Fails") == 1 && gRpWhy == RP_WHY_KILL);
-    RegS(L"Rpmh_AutoKill", 0); Sec(30); CHECK(gMaps == 0);   /* not in the same boot */
+    RegS(L"Rpmh_AutoKill", 0); Sec(30); CHECK(gMaps == 0);   /* у тому ж буті -- ні */
     RegS(L"Rpmh_AutoKill", 1); Boot(); Sec(300); CHECK(gMaps == 0 && gRpWhy == RP_WHY_KILL && RegG(L"Rpmh_Fails") == 1);
     RegS(L"Rpmh_AutoKill", 0); Boot(); Sec(200); CHECK(gMaps == 1 && RegG(L"Rpmh_Pend") == 0);
 
-    /* kill not written at start => marker stays, retry by timer */
+    /* kill не записався на старті => маркер лишається, повтор таймером */
     RegS(L"Rpmh_Pend", 1); Boot();
     RegS(L"Rpmh_Pend", 1); RegS(L"Rpmh_AutoKill", 0);
     gRpKillSt = (NTSTATUS)0xC000014D; gFlushFail = 1; Sec(5); RpShutdown();
@@ -227,42 +227,42 @@ int main(void)
     CHECK(RegG(L"Rpmh_AutoKill") == 1 && RegG(L"Rpmh_Pend") == 0);
     RegS(L"Rpmh_AutoKill", 0);
 
-    /* marker not written to disk => no mapping */
+    /* маркер не пише на диск => жодного відображення */
     Boot(); gFlushFail = 1; Sec(300);
     CHECK(gMaps == 0 && gRpWhy == RP_WHY_PEND);
     gFlushFail = 0; Sec(1); CHECK(gMaps == 1); RpShutdown();
 
-    /* RAM Windows; map = NULL; shutdown/sleep; time expired */
+    /* RAM Windows; map = NULL; вимкнення/сон; час вийшов */
     Boot(); gRamHit = 1; Sec(125); CHECK(gMaps == 0 && gRpRc == RP_RC_RAM && gPools == 0); RpShutdown();
     Boot(); gMapFail = 1; Sec(125); CHECK(gRpRc == RP_RC_MAP && gUnmaps == 0 && gReads == 0); RpShutdown();
     Boot(); gNoMmio = 1; Sec(300); CHECK(gMaps == 0 && gWrites == 0);
     gNoMmio = 0; gClean = 1; Sec(300); CHECK(gMaps == 0 && gWrites == 0);
     Boot(); gSlow = 1; Sec(125); CHECK(gRpRc == RPDB_E_READ && gUnmaps == 1 && gReads == 0); RpShutdown();
 
-    /* exception in the middle of a read => unmap, auto-kill at once */
+    /* виняток посеред читання => unmap, авто-kill одразу */
     Boot(); gSehAt = 5; Sec(125);
     CHECK(gRpRc == RP_RC_SEH && gUnmaps == 1 && RegG(L"Rpmh_AutoKill") == 1 && RegG(L"Rpmh_Pend") == 0 && gRpSeh == 0xC0000005);
     Boot(); Sec(300); CHECK(gMaps == 0);
 
-    /* RpKill: Rpmh_AutoKill not written => do not touch Rpmh_Pend (otherwise the next boot reads cmd-db again) */
-    RegS(L"Rpmh_AutoKill", 0); RegS(L"Rpmh_Pend", 1); Boot0(1, NULL);          /* nothing is written */
+    /* RpKill: Rpmh_AutoKill не записався => Rpmh_Pend не чіпаємо (інакше наступний бут знову читатиме cmd-db) */
+    RegS(L"Rpmh_AutoKill", 0); RegS(L"Rpmh_Pend", 1); Boot0(1, NULL);          /* не пишеться нічого */
     CHECK(gWrites == 2 && gRpClrSt == PEP_NOT_TRIED && RegG(L"Rpmh_Pend") == 1 && gRpKillNow);
     RpShutdown(); CHECK(RegG(L"Rpmh_Pend") == 1 && gWrites == 2);
-    RegS(L"Rpmh_Pend", 1); Boot0(0, L"Rpmh_AutoKill");                          /* only AutoKill is not written */
+    RegS(L"Rpmh_Pend", 1); Boot0(0, L"Rpmh_AutoKill");                          /* не пишеться лише AutoKill */
     CHECK(RegG(L"Rpmh_AutoKill") == 0 && RegG(L"Rpmh_Pend") == 1);
     Sec(300); RpShutdown();
     CHECK(RegG(L"Rpmh_Pend") == 1 && gMaps == 0);
-    Boot(); CHECK(RegG(L"Rpmh_AutoKill") == 1 && RegG(L"Rpmh_Pend") == 0);      /* kill repeated at the next start */
-    RegS(L"Rpmh_AutoKill", 0); Boot0(0, L"Rpmh_AutoKill"); gSehAt = 5; Sec(125);   /* the same after SEH during operation */
+    Boot(); CHECK(RegG(L"Rpmh_AutoKill") == 1 && RegG(L"Rpmh_Pend") == 0);      /* kill повторився на наступному старті */
+    RegS(L"Rpmh_AutoKill", 0); Boot0(0, L"Rpmh_AutoKill"); gSehAt = 5; Sec(125);   /* те саме після SEH у роботі */
     CHECK(gRpRc == RP_RC_SEH && RegG(L"Rpmh_AutoKill") == 0 && RegG(L"Rpmh_Pend") == 1);
-    RpShutdown(); CHECK(gRpPend && RegG(L"Rpmh_Pend") == 1);  /* and a clean shutdown does not clear the marker */
+    RpShutdown(); CHECK(gRpPend && RegG(L"Rpmh_Pend") == 1);  /* і чисте вимкнення маркер не знімає */
     RegS(L"Rpmh_Pend", 0);
 
-    /* shutdown before gClean=1: after RpShutdown the timer starts nothing */
+    /* вимкнення до gClean=1: після RpShutdown таймер нічого не починає */
     Boot(); Sec(118); RpShutdown(); gClean = 0; Sec(60);
     CHECK(gMaps == 0 && gReads == 0 && gWrites == 0 && gRpBusy == 0 && gDelays == 0);
 
-    /* race: timer is in the marker write (1) / in the middle of a read (2), RpShutdown must wait and clear the marker AFTER */
+    /* гонка: таймер стоїть у записі маркера (1) / посеред читання (2), RpShutdown мусить дочекатись і зняти маркер ПІСЛЯ */
     for (k = 1; k <= 2; k++) {
         pthread_t t;
         Boot(); Sec(119); gNow += 20000000; gHold = (int)k;
@@ -273,7 +273,7 @@ int main(void)
         pthread_join(t, NULL);
         CHECK(gMaps == gUnmaps && gReads <= 36 && RegG(L"Rpmh_Pend") == 0 && gRpRc == RPDB_E_READ);
     }
-    /* read hung: give up after 50 attempts, marker stays */
+    /* читання зависло: за 50 спроб здаємось, маркер лишається */
     {
         pthread_t t;
         Boot(); Sec(119); gNow += 20000000; gHold = -2;

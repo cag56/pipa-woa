@@ -2,13 +2,16 @@
  Assembles the LOCAL release package (binaries are NOT in git) and writes MANIFEST.sha256.
  Usage (on the maintainer laptop):  powershell -File build-package.ps1 [-Out C:\pipa-work\builds\release-v01] [-Builds C:\pipa-work\builds] [-Kits C:\pipa-work\kits]
  Inputs are the signed, hardware-proven builds listed in release\docs\STATUS.md. Output: <Out>\ with install.cmd, install.ps1, uninstall.cmd,
- certs\, drivers\<component>\, firmware\pipa-audio\, docs\, MANIFEST.sha256  (format: sha256  relative\path  # source).
- The copy of MANIFEST.sha256 without binaries is also written to release\MANIFEST.sha256 (git): names + sha256 + source only.
+ certs\, drivers\<component>\, docs\, MANIFEST.sha256 (plain `sha256sum -c` format: '<sha256>  relative/path', LF, no comments) and MANIFEST.sources.txt
+ (path + where it came from). The vendor firmware (adsp.*, aw88230_*) is NOT copied by default: it belongs to the device owner and must be supplied by the
+ user from their own tablet (see README). -IncludeVendorFirmware copies it from the local kit for the PRIVATE local build only; such a build never writes
+ the repository copy. The default build also writes release\MANIFEST.sha256 and release\MANIFEST.sources.txt (git): names + sha256 + source only.
 #>
 param(
     [string]$Out    = 'C:\pipa-work\builds\release-v01',
     [string]$Builds = 'C:\pipa-work\builds',
-    [string]$Kits   = 'C:\pipa-work\kits'
+    [string]$Kits   = 'C:\pipa-work\kits',
+    [switch]$IncludeVendorFirmware   # PRIVATE local build only: copy adsp.* / aw88230_* from the kit session-a1\fw
 )
 $ErrorActionPreference = 'Stop'
 $Rel = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)   # ...\release
@@ -33,6 +36,7 @@ Copy-Item (Join-Path $Rel 'README.md') (Join-Path $Out 'README.md')
 
 # drivers: signed hardware-proven builds
 $map = @(
+  @{ C='pep';        B='pipapep-3.0.0.35-signed';          S='Pep';    F='pipapep.sys','pipapep.inf','pipapep.cat';          N='pipapep 3.0.0.35, sleep-m1-sprint 5f86459, CI 50012098329 (default build, no ADSP key)' },
   @{ C='audio';      B='pipa-audio-1.0.7.6-signed';        S='';       F='pipa-audio.sys','pipa-audio.inf','pipa-audio.cat'; N='pipa-audio 1.0.7.6, audio-1076-mic a3c970a, CI 50030413320' },
   @{ C='touch-pen';  B='pipaprobe-1.0.0.53-signed';        S='Probe';  F='pipaprobe.sys','pipaprobe.inf','pipaprobe.cat';    N='pipaprobe 1.0.0.53, pen-sprint f9e8a96, CI 49366253692' },
   @{ C='brightness'; B='pipabl-v1.0.0.2-signed';           S='Bl';     F='pipabl.sys','pipabl.inf','pipabl.cat';             N='pipabl 1.0.0.2, fe15055, CI 46437439163' },
@@ -45,18 +49,24 @@ foreach ($m in $map) {
     }
 }
 
-# audio firmware + flags: from the kit a1 (vendor files: stay local, never in git)
+# audio flag (ours) always; vendor firmware only with -IncludeVendorFirmware (private local build)
 $fw = Join-Path $Kits 'session-a1\fw'
 foreach ($f in Get-ChildItem -LiteralPath $fw -File | Where-Object { $_.Name -match '^(adsp\.(b\d\d|mdt)|aw88230_2113_pipa\.bin|flag_norails)$' }) {
-    $note = if ($f.Name -eq 'flag_norails') { 'ours: kit a1 flag (not vendor); flag_adsponly is deliberately NOT shipped (no-sound flag)' } else { 'vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)' }
-    Put $f.FullName ("firmware\pipa-audio\{0}" -f $f.Name) $note
+    if ($f.Name -eq 'flag_norails') { Put $f.FullName ("firmware\pipa-audio\{0}" -f $f.Name) 'ours: kit a1 flag (not vendor); flag_adsponly is deliberately NOT shipped (no-sound flag)'; continue }
+    if ($IncludeVendorFirmware) { Put $f.FullName ("firmware\pipa-audio\{0}" -f $f.Name) 'vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; PRIVATE local build only, never in git, do not hand out)' }
 }
+if (-not $IncludeVendorFirmware) { Set-Content -LiteralPath (Join-Path $Out 'firmware\README-FIRMWARE.txt') -Encoding ASCII -Value @('The vendor firmware for audio (adsp.mdt, adsp.b00..b18, aw88230_2113_pipa.bin) is NOT part of this package.','Copy it from YOUR OWN tablet (it belongs to Qualcomm/Xiaomi) into firmware\pipa-audio\ and append its lines to MANIFEST.sha256:','  sha256sum firmware/pipa-audio/adsp.* firmware/pipa-audio/aw88230_2113_pipa.bin >> MANIFEST.sha256','Never hand a package that contains these files to anyone else.') }
 
-# manifest
-$lines = @('# pipa-woa release v0.1 DRAFT  MANIFEST: sha256  path  # source', '# every file listed here must match, install.ps1 checks them before any write')
-foreach ($r in ($rows | Sort-Object Path)) { $lines += ('{0}  {1}  # {2}' -f $r.Sha, $r.Path, $r.Note) }
-$lines | Set-Content -LiteralPath (Join-Path $Out 'MANIFEST.sha256') -Encoding ASCII
-$lines | Set-Content -LiteralPath (Join-Path $Rel 'MANIFEST.sha256') -Encoding ASCII
-"package: $Out ; files in manifest: $($rows.Count)"
-
-
+# manifest: plain sha256sum -c format (LF, forward slashes, no comments); sources in a separate file
+$sorted = $rows | Sort-Object Path
+$nlf = [char]10
+$m = ($sorted | ForEach-Object { '{0}  {1}' -f $_.Sha, ($_.Path -replace '\\', '/') }) -join $nlf
+$src = ('# MANIFEST.sources.txt: where each file of MANIFEST.sha256 came from (not read by any script)' + $nlf) + (($sorted | ForEach-Object { '{0}  # {1}' -f ($_.Path -replace '\\', '/'), $_.Note }) -join $nlf)
+$enc = New-Object System.Text.UTF8Encoding($false)
+[IO.File]::WriteAllText((Join-Path $Out 'MANIFEST.sha256'), $m + $nlf, $enc)
+[IO.File]::WriteAllText((Join-Path $Out 'MANIFEST.sources.txt'), $src + $nlf, $enc)
+if (-not $IncludeVendorFirmware) {
+    [IO.File]::WriteAllText((Join-Path $Rel 'MANIFEST.sha256'), $m + $nlf, $enc)
+    [IO.File]::WriteAllText((Join-Path $Rel 'MANIFEST.sources.txt'), $src + $nlf, $enc)
+}
+"package: $Out ; files in manifest: $($rows.Count) ; vendor firmware included: $IncludeVendorFirmware"

@@ -4,3 +4,6 @@
 *.bat text eol=crlf
 *.sh  text eol=lf
 *.py  text eol=lf
+
+release/MANIFEST.sha256 text eol=lf
+release/MANIFEST.sources.txt text eol=lf

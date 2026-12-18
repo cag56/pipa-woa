@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 /*
- * thrsim.c — host simulation of the pipapep 3.0.0.18 limiter steps.
- * Tests THE SAME code as the driver (../pepthr.h). Not part of the driver build.
+ * thrsim.c — симуляція кроків обмежувача pipapep 3.0.0.18 на хості (NOTES.md §10.18.6).
+ * Тестує ТОЙ САМИЙ код, що в драйвері (../pepthr.h). Не входить у збірку драйвера.
  *
  *   cc -std=c99 -O2 -Wall -Wextra -Wconversion -Werror -o /tmp/thrsim pipapep/test/thrsim.c && /tmp/thrsim
  *
- * Exit code 0 — all checks passed.
+ * Код виходу 0 — усі перевірки пройдено.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,7 +16,7 @@ static int gFail = 0, gChecks = 0;
 #define CHECK(cond, ...) do { gChecks++; if (!(cond)) { gFail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); \
                               printf(__VA_ARGS__); printf("\n"); } } while (0)
 
-/* expected LUT (L), like gExpL0..2 in pipapep.c */
+/* очікувані LUT (L), як gExpL0..2 у pipapep.c */
 static const unsigned char kL0[17] = { 15, 21, 27, 32, 36, 41, 46, 51, 56, 61, 65, 70, 74, 79, 84, 89, 94 };
 static const unsigned char kL1[18] = { 37, 43, 49, 55, 61, 67, 72, 77, 82, 87, 92, 97, 102, 107, 112, 117, 122, 126 };
 static const unsigned char kL2[21] = { 44, 50, 56, 62, 68, 73, 79, 85, 91, 97, 103, 108, 113, 118, 123, 128, 133, 138, 143,
@@ -39,7 +39,7 @@ static PEPTHR_CFG Cfg(void)
     return c;
 }
 
-/* "hardware": full load => LastIdx = min(MaxIdx, Cap), like PepApplyDomain with want = MaxIdx */
+/* «залізо»: повне навантаження => LastIdx = min(MaxIdx, Cap), як PepApplyDomain при want = MaxIdx */
 static void Apply(const PEPTHR_CFG *c, const PEPTHR_ST *s, int *last)
 {
     unsigned int d;
@@ -64,7 +64,7 @@ static void TestBand(void)
     CHECK(PepThrBand(950) == 7 && PepThrBand(1500) == 7, "band >=95");
 }
 
-/* step bands, hold, lower bound, ramp-up */
+/* смуги кроків, утримання, нижня межа, підйом */
 static void TestSteps(void)
 {
     PEPTHR_CFG c = Cfg();
@@ -74,13 +74,13 @@ static void TestSteps(void)
 
     PepThrInit(&s);
     Apply(&c, &s, last);
-    /* <= Soft: nothing */
+    /* <= Soft: нічого */
     for (k = 0; k < 10; k++) {
         r = PepThrStep(&c, &s, 850, t++, last);
         CHECK(r == PEPTHR_R_NONE && s.Cap[0] == PEPTHR_NOCAP && s.Cap[1] == PEPTHR_NOCAP && s.Cap[2] == PEPTHR_NOCAP,
               "T=85.0 must not cap");
     }
-    /* 85 < T <= 88: gold/prime -1 from LastIdx, silver not */
+    /* 85 < T <= 88: gold/prime -1 від LastIdx, silver ні */
     r = PepThrStep(&c, &s, 860, t++, last);
     CHECK(r == PEPTHR_R_DN1, "dn1 reason %u", r);
     CHECK(s.Cap[0] == PEPTHR_NOCAP && s.Cap[1] == 16 && s.Cap[2] == 19, "dn1 caps %d %d %d", CapOf(&s, 0), CapOf(&s, 1),
@@ -93,17 +93,17 @@ static void TestSteps(void)
     r = PepThrStep(&c, &s, 900, t++, last);
     CHECK(r == PEPTHR_R_DN2 && s.Cap[0] == 15 && s.Cap[1] == 7 && s.Cap[2] == 6, "dn2 %u %d %d %d", r, CapOf(&s, 0),
           CapOf(&s, 1), CapOf(&s, 2));
-    /* 92 < T <= 95: silver another -1, down to floor 10 */
+    /* 92 < T <= 95: silver ще -1, до floor 10 */
     for (k = 0; k < 20; k++) (void)PepThrStep(&c, &s, 940, t++, last);
     CHECK(s.Cap[0] == 10 && s.Cap[1] == 7 && s.Cap[2] == 6 && s.Latch == 0, "dn3 floor %d %d %d", CapOf(&s, 0),
           CapOf(&s, 1), CapOf(&s, 2));
-    /* hold 81..85 — unchanged for any length of time */
+    /* утримання 81..85 — без змін будь-скільки */
     for (k = 0; k < 200; k++) {
         r = PepThrStep(&c, &s, (k & 1) ? 811 : 850, t++, last);
         CHECK(r == PEPTHR_R_NONE, "hold must not change (k=%u r=%u)", k, r);
     }
     CHECK(s.Cap[0] == 10 && s.Cap[1] == 7 && s.Cap[2] == 6, "hold caps");
-    /* <= 81: first +1 at once (HoldS since the last T > Soft elapsed long ago), then once per 3 s */
+    /* <= 81: перший +1 одразу (HoldS від останнього T > Soft давно минув), далі раз на 3 с */
     {
         unsigned int ups = 0, t0 = t, lastUp = 0;
         for (k = 0; k < 120; k++) {
@@ -116,12 +116,12 @@ static void TestSteps(void)
             t++;
         }
         CHECK(s.Cap[0] == PEPTHR_NOCAP && s.Cap[1] == PEPTHR_NOCAP && s.Cap[2] == PEPTHR_NOCAP, "uncapped after cool");
-        /* prime 6 -> 20 (NOCAP at 20): 14 steps */
+        /* prime 6 -> 20 (NOCAP при 20): 14 кроків */
         CHECK(ups == 14, "ups=%u (t0=%u)", ups, t0);
     }
 }
 
-/* HoldS: ramp-up not earlier than 5 s after the last T > Soft */
+/* HoldS: підйом не раніше ніж через 5 с після останнього T > Soft */
 static void TestHold(void)
 {
     PEPTHR_CFG c = Cfg();
@@ -130,7 +130,7 @@ static void TestHold(void)
     unsigned int t = 1000, r, k, firstUp = 0;
 
     PepThrInit(&s);
-    (void)PepThrStep(&c, &s, 870, t, last);                  /* t=1000: last T > Soft */
+    (void)PepThrStep(&c, &s, 870, t, last);                  /* t=1000: останній T > Soft */
     for (k = 1; k <= 10; k++) {
         r = PepThrStep(&c, &s, 800, t + k, last);
         if (r == PEPTHR_R_UP && firstUp == 0) firstUp = k;
@@ -138,7 +138,7 @@ static void TestHold(void)
     CHECK(firstUp == 5, "first up after %u s (want 5)", firstUp);
 }
 
-/* Hard: everything to 0, hold until <= 81, then Floor and +1/3 s */
+/* Hard: усе в 0, тримаємо до <= 81, потім Floor і +1/3 с */
 static void TestHard(void)
 {
     PEPTHR_CFG c = Cfg();
@@ -161,28 +161,28 @@ static void TestHard(void)
     CHECK(r == PEPTHR_R_NONE, "no up 1 s after hard exit");
     r = PepThrStep(&c, &s, 800, t + 3, last);
     CHECK(r == PEPTHR_R_UP && s.Cap[1] == 8, "up 3 s after hard exit (cap1=%d)", CapOf(&s, 1));
-    /* hot again from the Floor ceiling: soft steps do not go below Floor */
+    /* знову гаряче з Floor-стелі: нижче Floor м'які кроки не опускають */
     for (k = 0; k < 10; k++) (void)PepThrStep(&c, &s, 930, t + 4 + k, last);
     CHECK(s.Cap[0] == 10 && s.Cap[1] == 7 && s.Cap[2] == 6, "soft steps stop at floor");
 }
 
-/* first step — from LastIdx; LastIdx below Floor => ceiling = Floor (no frequency increase) */
+/* перший крок — від LastIdx; LastIdx нижче Floor => стеля = Floor (без підвищення частоти) */
 static void TestFirstStep(void)
 {
     PEPTHR_CFG c = Cfg();
     PEPTHR_ST s;
     int last[3] = { 3, 12, 4 };
     PepThrInit(&s);
-    (void)PepThrStep(&c, &s, 900, 10, last);                  /* band 2: -1/-2/-2 */
+    (void)PepThrStep(&c, &s, 900, 10, last);                  /* смуга 2: -1/-2/-2 */
     CHECK(s.Cap[0] == 10 && s.Cap[1] == 10 && s.Cap[2] == 6, "first step from LastIdx %d %d %d", CapOf(&s, 0),
           CapOf(&s, 1), CapOf(&s, 2));
-    last[0] = -1; last[1] = -1; last[2] = -1;                  /* not written yet => from MaxIdx */
+    last[0] = -1; last[1] = -1; last[2] = -1;                  /* ще не писали => від MaxIdx */
     PepThrInit(&s);
     (void)PepThrStep(&c, &s, 860, 10, last);
     CHECK(s.Cap[1] == 16 && s.Cap[2] == 19, "first step from MaxIdx");
 }
 
-/* Floor >= MaxIdx (small cap) => no ceiling after Hard; tick overflow */
+/* Floor >= MaxIdx (малий кап) => після Hard без стелі; переповнення тіку */
 static void TestEdges(void)
 {
     PEPTHR_CFG c = Cfg();
@@ -190,19 +190,19 @@ static void TestEdges(void)
     int last[3] = { 16, 17, 20 };
     unsigned int r;
 
-    c.MaxIdx[1] = 5; c.Floor[1] = 5;                           /* driver: Floor = min(Floor, MaxIdx) */
+    c.MaxIdx[1] = 5; c.Floor[1] = 5;                           /* драйвер: Floor = min(Floor, MaxIdx) */
     PepThrInit(&s);
     (void)PepThrStep(&c, &s, 960, 0xFFFFFFF0u, last);
     r = PepThrStep(&c, &s, 800, 0xFFFFFFF1u, last);
     CHECK(r == PEPTHR_R_HEXIT && s.Cap[1] == PEPTHR_NOCAP && s.Cap[2] == 6, "floor>=max => nocap");
-    /* overflow: 0xFFFFFFF1 -> 0x2 = 17 s; HoldS since 0xFFFFFFF0 long ago, UpS since 0xFFFFFFF1 */
+    /* переповнення: 0xFFFFFFF1 -> 0x2 = 17 с; HoldS від 0xFFFFFFF0 давно, UpS від 0xFFFFFFF1 */
     r = PepThrStep(&c, &s, 800, 0xFFFFFFF2u, last);
     CHECK(r == PEPTHR_R_NONE, "wrap: no up after 1 s");
     r = PepThrStep(&c, &s, 800, 0x2u, last);
     CHECK(r == PEPTHR_R_UP, "wrap: up after 17 s");
 }
 
-/* ping-pong at the edges: 84<->86 and 80<->86 every second => only downwards (Rev = 0) */
+/* пінг-понг на межах: 84<->86 і 80<->86 щосекунди => лише вниз (Rev = 0) */
 static void TestPingPong(void)
 {
     PEPTHR_CFG c = Cfg();
@@ -225,7 +225,7 @@ static void TestPingPong(void)
     CHECK(ups == 0 && s.Rev == 0, "80<->86: ups=%u rev=%u", ups, s.Rev);
 }
 
-/* series from the plan: 85,86,...,95,...,80 — steps <= 3 indices per tick, except Hard */
+/* ряд з плану (§5.1): 85,86,...,95,...,80 — кроки <= 3 індекси за тік, крім Hard */
 static void TestPlanSeries(void)
 {
     PEPTHR_CFG c = Cfg();
@@ -252,7 +252,7 @@ static void TestPlanSeries(void)
     }
 }
 
-/* crude thermal object: T' = T + (Tamb + R*P - T)/tau, P ~ f^3; full load without a ceiling => ~100 °C */
+/* грубий тепловий об'єкт: T' = T + (Tamb + R*P - T)/tau, P ~ f^3; повне навантаження без стелі => ~100 °C */
 static void TestPlant(double tau, double tmaxSs, int print)
 {
     PEPTHR_CFG c = Cfg();
@@ -260,14 +260,14 @@ static void TestPlant(double tau, double tmaxSs, int print)
     int last[3];
     unsigned int t, d, capS = 0, steps = 0, maxStep = 0;
     double T = 450.0, Tmax = 0, pmax = 0, sumMhz[3] = { 0, 0, 0 };
-    const double w[3] = { 4.0 * 0.4, 3.0 * 1.0, 1.0 * 1.6 };   /* cores * relative core power */
+    const double w[3] = { 4.0 * 0.4, 3.0 * 1.0, 1.0 * 1.6 };   /* ядра * відносна потужність ядра */
     unsigned int hist[3][32];
     memset(hist, 0, sizeof(hist));
 
     for (d = 0; d < 3; d++) { double f = Mhz(d, c.MaxIdx[d]) / 1000.0; pmax += w[d] * f * f * f; }
     PepThrInit(&s);
     Apply(&c, &s, last);
-    for (t = 1; t <= 1200; t++) {                              /* 20 min P1 */
+    for (t = 1; t <= 1200; t++) {                              /* 20 хв P1 */
         double p = 0;
         unsigned char before[3];
         memcpy(before, s.Cap, 3);
@@ -312,7 +312,7 @@ int main(void)
     TestPlant(60.0, 1000.0, 1);
     TestPlant(10.0, 950.0, 1);
     TestPlant(30.0, 1100.0, 1);
-    TestPlant(20.0, 4000.0, 1);                                /* floor does not hold (Tss(floor) > 95) => Hard, print only */
+    TestPlant(20.0, 4000.0, 1);                                /* floor не тримає (Tss(floor) > 95) => Hard, лише друк */
     printf("%d checks, %d failed\n", gChecks, gFail);
     return gFail ? 1 : 0;
 }

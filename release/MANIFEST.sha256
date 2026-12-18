@@ -1,38 +1,18 @@
-# pipa-woa release v0.1 DRAFT  MANIFEST: sha256  path  # source
-# every file listed here must match, install.ps1 checks them before any write
-270719832865eb282db7249d41ebe71cf03252b68691c744366f4d84856f849c  certs\pipa-root.cer  # public test certificate (no key)
-ae97c244ab90c16d2d343688c09865c5980d988763ac33f2c38c00e09ade3c31  certs\pipa-sign.cer  # public test certificate (no key)
-5cf135d2733a0c3df4bf7593f31f685873521498aa797da97085529b4a14d4fa  drivers\audio\pipa-audio.cat  # builds\pipa-audio-1.0.7.6-signed (pipa-audio 1.0.7.6, audio-1076-mic a3c970a, CI 50030413320)
-6eaee1bbe4dcd0b1dedeacc7f4e4c15a4a455af147ffd6fe965595deb3f1602a  drivers\audio\pipa-audio.inf  # builds\pipa-audio-1.0.7.6-signed (pipa-audio 1.0.7.6, audio-1076-mic a3c970a, CI 50030413320)
-6384727a750079d5c221e17a5b7dfd5867efb503a57b495b7e7e626ac8bec695  drivers\audio\pipa-audio.sys  # builds\pipa-audio-1.0.7.6-signed (pipa-audio 1.0.7.6, audio-1076-mic a3c970a, CI 50030413320)
-dc8a4086782d8b2db81a334df84e44537f1ee23207063c2c87551c519b504423  drivers\brightness\pipabl.cat  # builds\pipabl-v1.0.0.2-signed (pipabl 1.0.0.2, fe15055, CI 46437439163)
-75fd71ff44a3d53d27dd2f008bc900d4937214d694dd4690c76325cab9353654  drivers\brightness\pipabl.inf  # builds\pipabl-v1.0.0.2-signed (pipabl 1.0.0.2, fe15055, CI 46437439163)
-cfc5ee28e8046fb808882f0738ecc8f61919dd09a72e4d083d36311cfcf9059a  drivers\brightness\pipabl.sys  # builds\pipabl-v1.0.0.2-signed (pipabl 1.0.0.2, fe15055, CI 46437439163)
-3c90058412ac1e53776e562283b7366a826422147a6e1453d6a640b2e0b80554  drivers\charging\pipachg.cat  # builds\pipachg-v1.0.0.6-signed (pipachg 1.0.0.6, d3799e9, CI 47453955081)
-65becbaa82cf5c0de6ea7a56b41c07d76f73f1d10ad4b0fadf5594d6a677a6ce  drivers\charging\pipachg.inf  # builds\pipachg-v1.0.0.6-signed (pipachg 1.0.0.6, d3799e9, CI 47453955081)
-6ad9a89a0ba649e2925bf5927138b42765a4c624f2a4187b0b3bad6e41af0e07  drivers\charging\pipachg.sys  # builds\pipachg-v1.0.0.6-signed (pipachg 1.0.0.6, d3799e9, CI 47453955081)
-8ca28e147e4cc5d4a0e29e8b32a89d8ded2287dde3217e27469007718f03a665  drivers\touch-pen\pipaprobe.cat  # builds\pipaprobe-1.0.0.53-signed (pipaprobe 1.0.0.53, pen-sprint f9e8a96, CI 49366253692)
-bc2da62d4ef49629925e172da0bce00b3e134ff91f3eae2ea0108ae0395b6c1f  drivers\touch-pen\pipaprobe.inf  # builds\pipaprobe-1.0.0.53-signed (pipaprobe 1.0.0.53, pen-sprint f9e8a96, CI 49366253692)
-818753551c7d6fd8534648d1b1c88c8866c5e05354786186862a13377abac988  drivers\touch-pen\pipaprobe.sys  # builds\pipaprobe-1.0.0.53-signed (pipaprobe 1.0.0.53, pen-sprint f9e8a96, CI 49366253692)
-4dadabc0bf55ead0b148953c71560f5fc5eefa2e9a5455b70fd401688bd5ca19  firmware\pipa-audio\adsp.b00  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-93d5a795f6424f11f1e5a339ddebd366ce48d0c2f5e5a6c1118ae8cbf0226ac6  firmware\pipa-audio\adsp.b01  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-fe7ab5c2b3ef33ba2914d424cec1f7fcf69d6494e2137a750ef49fd2cbf44c74  firmware\pipa-audio\adsp.b02  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-0e24a515c05ba89efcec2f246bcc54b887740f66f2d50ab1607e2a95c3fe502f  firmware\pipa-audio\adsp.b03  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-67aecc634a7649d1db5c3c0c1bd8018de5a904920feeb265c443d43ba319a446  firmware\pipa-audio\adsp.b04  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-bea9fef8239d94e84616602222315cce1c431202096cca9a8ac38b19e316659a  firmware\pipa-audio\adsp.b05  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-6330322efc9e7ceb48f9c2c75db0e38f6f546f04f11a96b2da4695ad0ca8277b  firmware\pipa-audio\adsp.b06  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-a6a8d8806e1aa4c55eb1b0a27bca2970a1c065384d89e7f8ad2062e335ed2eac  firmware\pipa-audio\adsp.b07  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-848117055c50930b460edd31f890292a6b54c2b2292aefecab902c4dd0a4e694  firmware\pipa-audio\adsp.b08  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-b1e37716db6a93c81f009a9a91efe6f52b862985c8688b8ea2a35d0158536449  firmware\pipa-audio\adsp.b09  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-c6aeae82d3a49e6ce016e1f02fa93c918d50934f93847ae371816e5fdeb79dd5  firmware\pipa-audio\adsp.b10  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-0c84c35d6d68294d947e26fcb5fea36afab5943d713a9c1447cd1f1776a1866c  firmware\pipa-audio\adsp.b11  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-93a909bd179d4f81debe97da312c935a3b6ccc4041b929f9a7c814ffe74220f3  firmware\pipa-audio\adsp.b12  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-dc812b71d18c1578fbf36fe89a287623d0551890d7d9a41672d312641e6d2514  firmware\pipa-audio\adsp.b13  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-b16e5f548ac9bc4e743814f7c92bc5a2e4528eebbb1781f37243fb2d2ae4dda7  firmware\pipa-audio\adsp.b14  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-5de3bb48577e465230890519a86535c094c7efbc1088a1c26019bd597c474536  firmware\pipa-audio\adsp.b15  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-f11b5e6c842356716179f72127415b37ecbee6fb462c2ec983053bc78d8467d6  firmware\pipa-audio\adsp.b16  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-1ae7edfbab922a7dd71c249dad8dc83faa70419014848a807d8081d1df7c5ffa  firmware\pipa-audio\adsp.b17  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-6a96f43b6520cabc4b1da70db52c933d0055cb3efcea677092ceede8fdff9cde  firmware\pipa-audio\adsp.b18  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-5c5043f845c506d4fa1802d1eec42aba304a06934d4380a3de41c58d548d564a  firmware\pipa-audio\adsp.mdt  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-febde0109888bd6fc66823e731001761956f03832162dc0c407ba28131e7fac3  firmware\pipa-audio\aw88230_2113_pipa.bin  # vendor-fw: kits\session-a1\fw (device own Qualcomm/Xiaomi firmware; never in git, do not redistribute)
-f1b2f662800122bed0ff255693df89c4487fbdcf453d3524a42d4ec20c3d9c04  firmware\pipa-audio\flag_norails  # ours: kit a1 flag (not vendor); flag_adsponly is deliberately NOT shipped (no-sound flag)
+270719832865eb282db7249d41ebe71cf03252b68691c744366f4d84856f849c  certs/pipa-root.cer
+ae97c244ab90c16d2d343688c09865c5980d988763ac33f2c38c00e09ade3c31  certs/pipa-sign.cer
+5cf135d2733a0c3df4bf7593f31f685873521498aa797da97085529b4a14d4fa  drivers/audio/pipa-audio.cat
+6eaee1bbe4dcd0b1dedeacc7f4e4c15a4a455af147ffd6fe965595deb3f1602a  drivers/audio/pipa-audio.inf
+6384727a750079d5c221e17a5b7dfd5867efb503a57b495b7e7e626ac8bec695  drivers/audio/pipa-audio.sys
+dc8a4086782d8b2db81a334df84e44537f1ee23207063c2c87551c519b504423  drivers/brightness/pipabl.cat
+75fd71ff44a3d53d27dd2f008bc900d4937214d694dd4690c76325cab9353654  drivers/brightness/pipabl.inf
+cfc5ee28e8046fb808882f0738ecc8f61919dd09a72e4d083d36311cfcf9059a  drivers/brightness/pipabl.sys
+3c90058412ac1e53776e562283b7366a826422147a6e1453d6a640b2e0b80554  drivers/charging/pipachg.cat
+65becbaa82cf5c0de6ea7a56b41c07d76f73f1d10ad4b0fadf5594d6a677a6ce  drivers/charging/pipachg.inf
+6ad9a89a0ba649e2925bf5927138b42765a4c624f2a4187b0b3bad6e41af0e07  drivers/charging/pipachg.sys
+dc77433a95ec3f3a75f7be3aae3134f57b05fdfde770ef28c8568be0822f2872  drivers/pep/pipapep.cat
+d5b3714bb82e0752d53fda50e468c69beafe13c58e7c613c61f11abc2f425384  drivers/pep/pipapep.inf
+c5646cc7f5c403b8621060c237a41a2bb1f7f9d6a8fd359896ab6e2ec0953296  drivers/pep/pipapep.sys
+8ca28e147e4cc5d4a0e29e8b32a89d8ded2287dde3217e27469007718f03a665  drivers/touch-pen/pipaprobe.cat
+bc2da62d4ef49629925e172da0bce00b3e134ff91f3eae2ea0108ae0395b6c1f  drivers/touch-pen/pipaprobe.inf
+818753551c7d6fd8534648d1b1c88c8866c5e05354786186862a13377abac988  drivers/touch-pen/pipaprobe.sys
+f1b2f662800122bed0ff255693df89c4487fbdcf453d3524a42d4ec20c3d9c04  firmware/pipa-audio/flag_norails
