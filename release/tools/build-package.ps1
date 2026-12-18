@@ -33,7 +33,7 @@ Copy-Item (Join-Path $Rel 'README.md') (Join-Path $Out 'README.md')
 
 # drivers: signed hardware-proven builds
 $map = @(
-  @{ C='audio';      B='pipa-audio-1.0.6.6-signed';        S='';       F='pipa-audio.sys','pipa-audio.inf','pipa-audio.cat'; N='pipa-audio 1.0.6.6, audio-1066 854755d, CI 50007738997' },
+  @{ C='audio';      B='pipa-audio-1.0.7.6-signed';        S='';       F='pipa-audio.sys','pipa-audio.inf','pipa-audio.cat'; N='pipa-audio 1.0.7.6, audio-1076-mic a3c970a, CI 50030413320' },
   @{ C='touch-pen';  B='pipaprobe-1.0.0.53-signed';        S='Probe';  F='pipaprobe.sys','pipaprobe.inf','pipaprobe.cat';    N='pipaprobe 1.0.0.53, pen-sprint f9e8a96, CI 49366253692' },
   @{ C='brightness'; B='pipabl-v1.0.0.2-signed';           S='Bl';     F='pipabl.sys','pipabl.inf','pipabl.cat';             N='pipabl 1.0.0.2, fe15055, CI 46437439163' },
   @{ C='charging';   B='pipachg-v1.0.0.6-signed';          S='Chg';    F='pipachg.sys','pipachg.inf','pipachg.cat';          N='pipachg 1.0.0.6, d3799e9, CI 47453955081' }

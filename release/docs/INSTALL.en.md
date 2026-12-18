@@ -5,7 +5,7 @@ Test-signed drivers only. You use it at your own risk; read "Known risks" first.
 
 **The package alone does not work: it needs the UEFI image r13a and our PEP (pipapep with its Parameters key).**
 
-**Verified on our tablet (notes, 17.12.2026): UEFI r13a + pipapep 3.0.0.35 (boot 7: "music plays clean"; 3.0.0.35 has no service key in the binary, key check negative) and audio driver 1.0.7.6 (boots 8-9: speakers PASS). Our draft package still contains audio 1.0.6.6 (verified at boot 6) and no PEP: rebuild it with the latest verified versions and decide how the PEP is supplied before any release. The microphone Windows endpoint and sleep are NOT done.**
+**Verified on our tablet (notes, 17.12.2026): UEFI r13a + pipapep 3.0.0.35 (boot 7: "music plays clean"; 3.0.0.35 has no service key in the binary, key check negative) and audio driver 1.0.7.6 (boots 8-9: speakers PASS). The package contains audio 1.0.7.6 (final reviewed build; see STATUS.md for the caveat) and no PEP: how the PEP is supplied is an open owner decision (STATUS.md). The microphone Windows endpoint and sleep are NOT done.**
 
 ## Order of work (follow it top to bottom)
 1. Requirements and honest limits: section 0 below.
@@ -65,7 +65,7 @@ The folder you got is `release-v01` (flat: the docs `INSTALL.*.md`, `STATUS.md`,
 - `C:\pipa-release\state.json` lists the installed components; the newest file in `C:\pipa-release\logs\` ends with `DONE.` and has no `STOP:` or `WARNING`.
 - `pnputil /enum-drivers` lists `pipabl.inf`, `pipaprobe.inf`, `pipa-audio.inf` (and `pipachg.inf` if you chose it).
 - Device Manager: no yellow marks on the pipa devices. Touch works; brightness slider works.
-- Audio (on r13a): play a tone at low volume first; raise slowly. Expected after the 1.0.6.6 fix (`TdmClkAttr=4`): clean on all levels, both channels (1.0.7.6 on the tablet: speakers PASS at boots 8-9).
+- Audio (on r13a): play a tone at low volume first; raise slowly. Expected with the `TdmClkAttr=4` fix: clean on all levels, both channels (1.0.7.6 on the tablet: speakers PASS at boots 8-9).
 - If something is wrong, go to Rollback.
 
 ## 4. Rollback

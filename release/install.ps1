@@ -40,7 +40,7 @@ $Catalog = [ordered]@{
   'brightness' = @{ Dir='drivers\brightness'; Inf='pipabl.inf';     Ver='1.0.0.2';  Hwid='ACPI\PIPA0005'; Needs=@() }
   'touch-pen'  = @{ Dir='drivers\touch-pen';  Inf='pipaprobe.inf';  Ver='1.0.0.53'; Hwid='ACPI\PIPA0001'; Needs=@() }
   'charging'   = @{ Dir='drivers\charging';   Inf='pipachg.inf';    Ver='1.0.0.6';  Hwid='ACPI\QCOM25CE'; Needs=@('ACPI\QCOM25CE') }
-  'audio'      = @{ Dir='drivers\audio';      Inf='pipa-audio.inf'; Ver='1.0.6.6';  Hwid='ACPI\PIPA0008'; Needs=@() }
+  'audio'      = @{ Dir='drivers\audio';      Inf='pipa-audio.inf'; Ver='1.0.7.6';  Hwid='ACPI\PIPA0008'; Needs=@() }
 }
 
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
