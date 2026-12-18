@@ -3,7 +3,30 @@
 Windows 11 ARM64 on the Xiaomi Pad 6 ("pipa", SM8250), own drivers. This is a PRIVATE DRAFT: nothing here is published or supported.
 Test-signed drivers only. You use it at your own risk; read "Known risks" first.
 
-**The package alone does not work: it needs the UEFI image r13a and our PEP (pipapep with its Parameters key). Audio is verified only with pipapep 3.0.0.30 + r13a; 3.0.0.27 and 3.0.0.35 are untested.**
+**The package alone does not work: it needs the UEFI image r13a and our PEP (pipapep with its Parameters key).**
+
+**Verified on our tablet (notes, 17.12.2026): UEFI r13a + pipapep 3.0.0.35 (boot 7: "music plays clean"; 3.0.0.35 has no service key in the binary, key check negative) and audio driver 1.0.7.6 (boots 8-9: speakers PASS). Our draft package still contains audio 1.0.6.6 (verified at boot 6) and no PEP: rebuild it with the latest verified versions and decide how the PEP is supplied before any release. The microphone Windows endpoint and sleep are NOT done.**
+
+## Order of work (follow it top to bottom)
+1. Requirements and honest limits: section 0 below.
+2. **Backups** (before anything is written): section 0a.
+3. **Base image and its sha256**: you bring `pipa_uefi-v1.img` (sha256 `312a1efd264bd5f1261afe6fad79fa431a1d7d4caf82362ddaec742a001b1d22`); we do not ship it and do not know its source URL. [BUILD-UEFI.en.md](BUILD-UEFI.en.md) section 2.
+4. **Patcher**: build the UEFI images D2 and r13a with `uefi/patcher/pipa_uefi_patch.py` ([BUILD-UEFI.en.md](BUILD-UEFI.en.md), section 0b: what was and was not tested). The KEP image `kep-ge80-p1` is **EXPERIMENTAL, not tested on hardware**.
+5. **Windows on the tablet**: [INSTALL-WINDOWS.en.md](INSTALL-WINDOWS.en.md) (documented with gaps; partitioning is not documented).
+6. **First boot** of Windows on image D2 (`fastboot boot`, never flash): section 2 step 1.
+7. **Drivers**: `install.cmd` (sections 1-2).
+8. Reboot to r13a (`fastboot boot`), **first check**: section 3.
+9. **Rollback**: section 4 (and INSTALL-WINDOWS section 9).
+10. **Known issues** and what is not done: section 5.
+
+Facts below come from our own notes (private `notes/log.md`); anything not seen on the tablet is marked as unverified.
+
+## 0a. Backups (do them first)
+- Unlocking the bootloader wipes the tablet (see 0, item 1). Copy off everything you want to keep before you start.
+- Before any partition work: full backups of the partition table and of `persist`, `modemst1`, `modemst2`, `fsg`, `fsc`, `devinfo` (INSTALL-WINDOWS section 0; how to read them is not described here). We never write these partitions.
+- Keep a copy of the base image and of every UEFI image you build, each with its sha256 (`sha256sum`), and **keep D2 and r13a at hand**: they are the rollback (`fastboot boot` only).
+- Rule 13 of INSTALL-WINDOWS section 1: verify the full sha256 of the UEFI image before every `fastboot boot`.
+- The installer itself backs up the registry keys it touches to `C:\pipa-release\backup-<time>` and records every change in `C:\pipa-release\state.json` (section 2).
 
 ## 0. What you need (read this first, honestly)
 **What this package is not.** It is not a "download and click" installer for a stock tablet. It installs 4 drivers on a tablet that ALREADY runs Windows 11 ARM64 on our UEFI image with our PEP. Three required things are NOT supplied here and v0.1 gives no way to obtain them from us: the UEFI images, the PEP, and the Windows-on-the-tablet setup. (The UEFI build and the Windows setup are now described privately, with gaps: [BUILD-UEFI.en.md](BUILD-UEFI.en.md), [INSTALL-WINDOWS.en.md](INSTALL-WINDOWS.en.md). Still not supplied: the base image, the PEP.) Without them the installer stops at its first gate (this is by design and harmless). If you do not already have them, v0.1 cannot get you a working tablet; do not expect support.
@@ -17,7 +40,7 @@ Requirements, in the order you need them:
 4. Windows 11 ARM64 installed on the tablet and booting from our UEFI image. **Documented privately, with gaps: see [INSTALL-WINDOWS.en.md](INSTALL-WINDOWS.en.md)** (what we did on our tablet; repartitioning the UFS is deliberately NOT documented: do not improvise). Never format what Windows offers to format (Android/Fedora partitions).
 5. A way to type and click before the touch driver exists (a fresh install has no working touch). v0.1 does not describe one; USB OTG is not part of v0.1. Plan this before you start, or the first install is blind.
 6. A way to get the folder onto the tablet (e.g. writing it to the Windows partition from another OS, or a USB stick if you have a working USB path). The Wi-Fi driver is not in v0.1, so do not count on the network.
-7. `pipapep` (the PEP) installed. **It is NOT in this package and we cannot supply it.** Audio was verified only with pipapep 3.0.0.30 (it has an ADSP service key compiled in and must not be shipped); 3.0.0.27 and 3.0.0.35 are untested. Without a PEP the installer stops at `ACPI\PIPA0002` / the pipapep Parameters key. See STATUS.md. **Consequence: for someone who does not already have our PEP, v0.1 cannot produce working audio.**
+7. `pipapep` (the PEP) installed. **It is NOT in this package and we cannot supply it.** Audio was first verified with pipapep 3.0.0.30 (it has an ADSP service key compiled in and must not be shipped); the key-free 3.0.0.35 was verified at boot 7 (clean music); 3.0.0.27 is untested. The PEP is still not part of this package. Without a PEP the installer stops at `ACPI\PIPA0002` / the pipapep Parameters key. See STATUS.md. **Consequence: for someone who does not already have our PEP, v0.1 cannot produce working audio.**
 8. qcwlan Wi-Fi service: if it exists, `Start` must be 4 (disabled), else the installer stops (Wi-Fi is armed later by separate scripts, not in v0.1). Check: `reg query HKLM\SYSTEM\CurrentControlSet\Services\qcwlan /v Start`. If the key does not exist, nothing to do. To set it: `reg add HKLM\SYSTEM\CurrentControlSet\Services\qcwlan /v Start /t REG_DWORD /d 4 /f`.
 9. Test signing ON. Elevated Command Prompt (Start, type `cmd`, right-click, Run as administrator): `bcdedit /set testsigning on`, then `shutdown /r /t 0`. If bcdedit refuses, Secure Boot is on in the UEFI; our images are used without it. Check: `bcdedit /enum {current}` shows `testsigning  Yes`. The installer only checks this and never switches it on. Windows shows a "Test Mode" watermark; that is expected.
 
@@ -42,7 +65,7 @@ The folder you got is `release-v01` (flat: the docs `INSTALL.*.md`, `STATUS.md`,
 - `C:\pipa-release\state.json` lists the installed components; the newest file in `C:\pipa-release\logs\` ends with `DONE.` and has no `STOP:` or `WARNING`.
 - `pnputil /enum-drivers` lists `pipabl.inf`, `pipaprobe.inf`, `pipa-audio.inf` (and `pipachg.inf` if you chose it).
 - Device Manager: no yellow marks on the pipa devices. Touch works; brightness slider works.
-- Audio (on r13a): play a tone at low volume first; raise slowly. Expected after the 1.0.6.6 fix (`TdmClkAttr=4`): clean on all levels, both channels.
+- Audio (on r13a): play a tone at low volume first; raise slowly. Expected after the 1.0.6.6 fix (`TdmClkAttr=4`): clean on all levels, both channels (1.0.7.6 on the tablet: speakers PASS at boots 8-9).
 - If something is wrong, go to Rollback.
 
 ## 4. Rollback
@@ -64,3 +87,12 @@ The folder you got is `release-v01` (flat: the docs `INSTALL.*.md`, `STATUS.md`,
 - Windows shut down only with `shutdown /s /t 0`.
 - Never hand the local package to anyone: it contains vendor firmware blobs.
 - Sensors, pen charging, microphone, sleep, GPU, camera/torch are NOT in v0.1.
+
+### Known issues (from our notes; "unverified" = not confirmed on the tablet)
+- **BSOD 0xA0 at shutdown** happened on our tablet. The planned fix is the KEP image `kep-ge80-p1`: **EXPERIMENTAL, NOT yet booted on hardware (planned for the next boot)**; whether it removes the 0xA0 is unverified. Until then use `shutdown /s /t 0` and expect an unclean-boot flag on the next start.
+- **Microphone**: the hardware path passed our internal check on r13a (boot 9, both channels have signal); there is **no Windows capture endpoint yet** (not done).
+- **Sleep / deep idle**: not done; pipapep 3.0.0.35 has no standby (next boot may run a safe "AutoKill" recovery). Do not rely on sleep or close the cover.
+- **Auto-rotate does not work**: Windows sees the built-in display as "other" (Basic Display driver, no GPU driver); manual orientation works (cause analysed, unconfirmed).
+- **Touch keyboard** appeared in desktop mode only after an extra registry tweak (`TouchKeyboardTapInvoke=2`, boot 8), because a keyboard-like HID device counts as a physical keyboard. The tweak is not in this package.
+- **Wi-Fi and Bluetooth** are not in v0.1 (our own scripts and blobs, see STATUS.md); at boot 9 Wi-Fi did not come up automatically (our `radio-auto` task did not run; cause unknown).
+- GPU, camera, torch, USB OTG, pen charging: not working / not in v0.1.

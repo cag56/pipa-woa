@@ -1,0 +1,121 @@
+{
+  "comment": "Patch chain for pipa UEFI images. Everything here is OUR data: hashes, GUIDs, byte-patch descriptions, build recipes. No vendor tables, no images, no blobs. Reference hashes come from images/uefi/*/SHA256SUMS in our private work tree.",
+  "base": {
+    "name": "pipa_uefi-v1.img (third-party community build, supplied by the user; source URL unknown)",
+    "sha256": "312a1efd264bd5f1261afe6fad79fa431a1d7d4caf82362ddaec742a001b1d22"
+  },
+  "inputs": {
+    "pipa-MCFG.aml":               {"kind": "aml", "asl": "uefi/acpi/pipa-MCFG.asl", "sha256": null, "note": "iasl output, hash not recorded"},
+    "RTCInfo-default.bin":         {"kind": "data", "sha256": null, "note": "12-byte device-specific RTC blob, NOT in git; see uefi/README.md and rtcinfo-calc"},
+    "PipaRtcInfoDxe.efi":          {"kind": "dxe", "module": "PipaRtcPkg/PipaRtcInfoDxe/PipaRtcInfoDxe.inf", "sha256": null},
+    "PipaRtcInfoDxe.depex":        {"kind": "dxe", "module": "PipaRtcPkg/PipaRtcInfoDxe/PipaRtcInfoDxe.inf", "sha256": null},
+    "PipaRtcTimeDxe.efi":          {"kind": "dxe", "module": "PipaRtcPkg/PipaRtcTimeDxe/PipaRtcTimeDxe.inf", "sha256": null},
+    "PipaRtcTimeDxe.depex":        {"kind": "dxe", "module": "PipaRtcPkg/PipaRtcTimeDxe/PipaRtcTimeDxe.inf", "sha256": null},
+    "PipaVregDxe.efi":             {"kind": "dxe", "module": "PipaRtcPkg/PipaVregDxe/PipaVregDxe.inf", "sha256": "9077be9f44eb2862866b2791d93e93aa1a9454ccf3253b496e958c09688f7cb1"},
+    "PipaVregDxe.depex":           {"kind": "dxe", "module": "PipaRtcPkg/PipaVregDxe/PipaVregDxe.inf", "sha256": "0079f088c8df4e4ececd385bcef119eedbcea87256c7ae57a71af3c340d83b9d"},
+    "PipaPcieDxe.efi":             {"kind": "dxe", "module": "PipaRtcPkg/PipaPcieDxe/PipaPcieDxe.inf", "sha256": "cca4db1f8fc9ecba0a87c48a45426978dfcfa8522c90484809e0dcd33fe9dba0", "note": "built with -D PIPA_PCIE_MAX_STEP=9 -D PIPA_D3F_SSDT=1 -D PIPA_D3F_OEMID=1 -D PIPA_PCIE_SMMU_BYPASS=8 -D PIPA_PCIE_HALT=0 -D PIPA_PCIE_SMMU8_WIN=1 -D PIPA_PCIE_BDF_WRITE=1 and PipaPciePhyTbl.h from genphy.py"},
+    "PipaPcieDxe.depex":           {"kind": "dxe", "module": "PipaRtcPkg/PipaPcieDxe/PipaPcieDxe.inf", "sha256": "0079f088c8df4e4ececd385bcef119eedbcea87256c7ae57a71af3c340d83b9d"},
+    "PipaProfileSelectDxe.efi":    {"kind": "dxe", "module": "PipaRtcPkg/PipaProfileSelectDxe/PipaProfileSelectDxe.inf", "sha256": "8257d5948a6a9248ba53f9f7e2d443ea8605307076a6089db87237cc1b39279a", "note": "ProfileSelect v2"},
+    "PipaProfileSelectDxe.depex":  {"kind": "dxe", "module": "PipaRtcPkg/PipaProfileSelectDxe/PipaProfileSelectDxe.inf", "sha256": "7cd8603ae6cf0babce2fbc07a67385903849dcfccd3846c664789f39233de9db"},
+    "SSDT-PIPADSP0-01.aml":        {"kind": "aml", "asl": "drivers/pipadsp/acpi/dspc.asl", "iasl": "20260930", "sha256": "0d56ac4c2b1eade8b1b1839341628268fda05c95ae0c3ffe53164f094fb90c9a"},
+    "SSDT-PIPAAUD0-01.aml":        {"kind": "aml", "asl": "drivers/pipaaw/acpi/amps.asl", "iasl": "20260930", "sha256": "06557b636ea421a0aebe683bda557c7535a01f332f98f2bdb107079c598120dd"}
+  },
+  "stages": {
+    "v1": {
+      "desc": "the user's base image (nothing is changed)",
+      "output_sha256": "312a1efd264bd5f1261afe6fad79fa431a1d7d4caf82362ddaec742a001b1d22"
+    },
+    "d2": {
+      "parent": "v1",
+      "desc": "D2 = v1 + MCFG + RTCInfo + RTCTime + GIC MSI frame in the MADT + PipaVregDxe (UNTESTED here: no base on the development laptop)",
+      "output_sha256": "4c6a99186caecf8bcc9dc520bb5460ebcea0338ae0a9dd16b97e78f3282f7574",
+      "output_encoder": "edk2-LzmaCompress",
+      "inner_sha256": "9f58afd8391314f1062bc95ff2798c9ca88687da2ca25f1d65da4ab52eb26de7",
+      "steps": [
+        {"name": "B = v1 + MCFG + PipaRtcInfoDxe", "kind": "w2patch",
+         "args": ["--mcfg", "{in:pipa-MCFG.aml}", "--dxe-efi", "{in:PipaRtcInfoDxe.efi}", "--dxe-depex", "{in:PipaRtcInfoDxe.depex}",
+                  "--dxe-guid", "a8764c9b-ba90-423e-b083-d1d123ee850b", "--dxe-name", "PipaRtcInfoDxe", "--dxe-raw", "{in:RTCInfo-default.bin}"],
+         "expect_sha256": "fe04a0c9988876eab85352f05c24765bea47c21df6005490d0ebba353cf797b0"},
+        {"name": "C = B + PipaRtcTimeDxe", "kind": "w2patch",
+         "args": ["--dxe-efi", "{in:PipaRtcTimeDxe.efi}", "--dxe-depex", "{in:PipaRtcTimeDxe.depex}",
+                  "--dxe-guid", "13492466-23cd-47e0-84e6-0eb53e0ebbc9", "--dxe-name", "PipaRtcTimeDxe"],
+         "expect_sha256": "cf9aa43ad17a1feaa0520ee976cefaa6f936f5a67b880b136b4837342ecb4367"},
+        {"name": "D1 = C + MSI frame (APIC replaced)", "kind": "madt-msi",
+         "msi_base": "0x17A10000", "spi_base": "0x320", "spi_count": "0x60",
+         "expect_sha256": "59e2d8aa7073abd32dcefa3e91d8bac2bb5c8a8984d2d5df27040402e3493ccf"},
+        {"name": "D2 = D1 + PipaVregDxe", "kind": "w2patch",
+         "args": ["--dxe-efi", "{in:PipaVregDxe.efi}", "--dxe-depex", "{in:PipaVregDxe.depex}",
+                  "--dxe-guid", "3f8e2a61-4c7d-4b9e-a15f-7d2c90e4b5a8", "--dxe-name", "PipaVregDxe"],
+         "expect_sha256": "4c6a99186caecf8bcc9dc520bb5460ebcea0338ae0a9dd16b97e78f3282f7574"}
+      ]
+    },
+    "r13": {
+      "parent": "d2",
+      "desc": "r13 = D2 + PipaPcieDxe (PCIe0, SMMU route, BDF->SID table)",
+      "output_sha256": "7457eff2be36800bca865e8b2c96ec666f9772b30ee966eea278618e019b2f77",
+      "output_encoder": "edk2-LzmaCompress",
+      "inner_sha256": "f7bde301e5e7f21c1bf48d3b27e69d5741ce2d2b3387ae2f1ca3d9c31a1c520f",
+      "acpicheck": [],
+      "steps": [
+        {"name": "PipaPcieDxe", "kind": "w2patch",
+         "args": ["--dxe-efi", "{in:PipaPcieDxe.efi}", "--dxe-depex", "{in:PipaPcieDxe.depex}",
+                  "--dxe-guid", "9b4e1c27-6a3d-4f85-b2e9-0c7d5a18f364", "--dxe-name", "PipaPcieDxe"]}
+      ]
+    },
+    "r13a": {
+      "parent": "r13",
+      "desc": "r13a = r13 + SSDT PIPADSP0 (\\_SB.DSPC, PIPA0008) as a new RAW section of AcpiTables. This is the image the verified audio/DSP boots use.",
+      "output_sha256": "df48d2573b1b8d24903009f341cc07128c4cc5ad9adc05211778a29c74db1492",
+      "output_encoder": "edk2-LzmaCompress",
+      "inner_sha256": "4fa3d0e20a20b1e89c1e2345288ad86c15da1f5832730940960a484e70824d3f",
+      "acpicheck": ["--expect-added", "SSDT"],
+      "steps": [
+        {"name": "SSDT PIPADSP0", "kind": "w2patch", "args": ["--acpi-add", "{in:SSDT-PIPADSP0-01.aml}"]}
+      ]
+    },
+    "ps2": {
+      "parent": "d2",
+      "desc": "ProfileSelect v2 = D2 + PipaProfileSelectDxe (profile from \\EFI\\pipa\\profile.txt on the ESP) with two embedded SSDTs. NOT booted on hardware.",
+      "experimental": true,
+      "output_sha256": "ffa358d94c35ae56c0f8d7e7e5aee3f5882987c7b6df795ace889c4ea9606b6d",
+      "output_encoder": "edk2-LzmaCompress",
+      "inner_sha256": "0422f46d4ba739e137dcbc16e726c87efc3eac78c5e9395a11675b86f2dab386",
+      "acpicheck": [],
+      "steps": [
+        {"name": "PipaProfileSelectDxe + 2 SSDT", "kind": "w2patch",
+         "args": ["--dxe-add", "{in:PipaProfileSelectDxe.efi}", "--dxe-depex", "{in:PipaProfileSelectDxe.depex}",
+                  "--dxe-guid", "c4a7d1e5-52b8-4f3a-9d06-7e1b3a9f8c20", "--dxe-name", "PipaProfileSelectDxe",
+                  "--dxe-ssdt", "{in:SSDT-PIPADSP0-01.aml}", "--dxe-ssdt", "{in:SSDT-PIPAAUD0-01.aml}"]}
+      ]
+    },
+    "kep-ge80": {
+      "parent": "ps2",
+      "desc": "EXPERIMENTAL, not booted. ps2 + KEP stage-1 hook moved to winload .text+0x80 (bsod-a0 fix, 'Germanium' delta). 2 bytes in BdsDxe.",
+      "experimental": true,
+      "output_sha256": "03d7ea5a6995a10fb3292340572f1c69956e1f5663504340c738f57249d19f2a",
+      "output_encoder": "liblzma-5.8.4",
+      "inner_sha256": "2b1c11023e0ae1084584923f68eaadacebbaa475361c0f0871d5f6229bf364af",
+      "acpicheck": ["--allow-changed-ffs", "6d33944a-ec75-4855-a54d-809c75241f6c"],
+      "steps": [
+        {"name": "BdsDxe KEP hook at +0x80", "kind": "w2patch",
+         "args": ["--dxe-bytepatch", "6d33944a-ec75-4855-a54d-809c75241f6c", "28833b91eb238012", "28833d91eb138012", "1"]}
+      ]
+    },
+    "kep-ge80-p1": {
+      "parent": "kep-ge80",
+      "desc": "EXPERIMENTAL, NOT TESTED ON HARDWARE. kep-ge80 + KEP shell code p1 (errata 2-4 off, MEM_PROTECT only). Boot only if kep-sigcheck.py on the tablet's winload.efi says GO for delta 0x80.",
+      "experimental": true,
+      "output_sha256": "cd47f117f854fce0cb90d093095b05a7b2e67454e058f91c5633893bc76997f0",
+      "output_encoder": "liblzma-5.8.4",
+      "inner_sha256": "55032453b2569313bf3876885d1e85aa7a9dd347f91c55b19a77c069b02eaa00",
+      "acpicheck": ["--allow-changed-ffs", "6d33944a-ec75-4855-a54d-809c75241f6c"],
+      "steps": [
+        {"name": "BdsDxe KEP shell code p1 (7 bytes)", "kind": "w2patch",
+         "args": ["--dxe-bytepatch", "6d33944a-ec75-4855-a54d-809c75241f6c",
+                  "89010054430040f97f000beb600200547f000deb01010054430440f963f858927f0010eb8100005451401eb8020000144c0000b9421000915f0005eb82010054430040b97f00076b6410467a61fdff54",
+                  "1f2003d5430040f97f000beb600200547f000deb01010054430440f963f858927f0010eb8100005451401eb8020000144c0000b9421000915f0005eb82010054430040b97f00076b6410467aebffff17",
+                  "1"]}
+      ]
+    }
+  }
+}

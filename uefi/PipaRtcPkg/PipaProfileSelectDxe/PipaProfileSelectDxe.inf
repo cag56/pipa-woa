@@ -1,0 +1,40 @@
+## @file
+#  PipaProfileSelectDxe: reads \EFI\pipa\profile.txt (ESP, read-only) and installs the SSDTs of the chosen profile.
+#  No hardware access, no writes. See PipaProfileSelectDxe.c.
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = PipaProfileSelectDxe
+  FILE_GUID      = c4a7d1e5-52b8-4f3a-9d06-7e1b3a9f8c20
+  MODULE_TYPE    = DXE_DRIVER
+  VERSION_STRING = 1.0
+  ENTRY_POINT    = PipaProfileSelectDxeEntry
+
+[Sources]
+  PipaProfileSelectDxe.c
+  PipaProfileParse.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  MemoryAllocationLib
+  DevicePathLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid         ## CONSUMES
+  gEfiFirmwareVolume2ProtocolGuid     ## CONSUMES
+  gEfiSimpleFileSystemProtocolGuid    ## CONSUMES
+  gEfiBlockIoProtocolGuid             ## CONSUMES
+  gEfiDevicePathProtocolGuid          ## CONSUMES
+  gEfiAcpiTableProtocolGuid           ## CONSUMES
+
+[Depex]
+  gEfiAcpiTableProtocolGuid

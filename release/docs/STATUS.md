@@ -21,6 +21,11 @@ Hardware: Xiaomi Pad 6 (pipa, SM8250). Windows 11 ARM64, test signing, our UEFI 
 | Bluetooth | WORKS (partial): autostart + A2DP/HFP tests; not packaged | 05.12 autostart PASS 3/3, HFP test |
 | pipapep (PEP, `ACPI\PIPA0002`) | UNCLEAR - see below | - |
 
+## Update 18.12.2026 (from notes, boots 7-9 on the tablet)
+- pipapep **3.0.0.35** (key-free, signed): boot 7 audio plays clean on r13a (blocker "PEP key" closed); the draft package still ships no PEP.
+- Audio **1.0.7.6** (mic code with `MicEnable` default 0): boot 8 speakers PASS (oem56); boot 9 speakers PASS and the microphone hardware self-check PASS on both channels (peak > 0, no clipping). The Windows capture endpoint (MicStage 4) and sleep are **not done**. The draft package still contains 1.0.6.6; it must be rebuilt with 1.0.7.6 (and re-verified by `MANIFEST.sha256`) before any release.
+- UEFI image `kep-ge80-p1` (fix for the shutdown BSOD 0xA0): built by `uefi/patcher/`, **EXPERIMENTAL, not booted yet**.
+
 ## Open items / unclear
 - **PEP version for the package is unclear.** The tablet that produced all the "works" rows above ran pipapep 3.0.0.30 (oem55) at boot 5, which is the "boot E" signed build with an ADSP service key compiled into the .sys (BUILD-INFO) - it must NOT be shipped. Key-free candidates: 3.0.0.27 (daily, no audio), 3.0.0.35 (newest, sleep/SlpStats, never booted). Audio is verified only with pipapep 3.0.0.30 + r13a; .27/.35 are untested. v0.1 does not ship a PEP and requires an installed one (the package alone does not work: it also needs the UEFI image r13a).
 - Audio INF defaults: `pipa-audio.inf` carries no `TdmClkAttr`/`TdmDataDelay` keys; the defaults are compiled in (TdmClkAttr 4, TdmDataDelay 0 per log 17.12 and the opus review "GO with defaults"). The shipped installer writes no override.

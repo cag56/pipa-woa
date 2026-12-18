@@ -18,6 +18,41 @@ contains Qualcomm/Xiaomi blobs inherited from the base. We would ship only a **p
   (step 6). Nothing below is promised to work on another base.
 - So "build D2-equivalent" below means: take the base, apply our patches in order, and compare **structure** with the reference reports.
 
+## 0b. The patcher: one script instead of the manual chain (v0.1 DRAFT)
+
+Since this draft the chain of section 3 is automated in `uefi/patcher/` (`pipa_uefi_patch.py`, `chain.json`; see `uefi/patcher/README.md`). It contains only our
+sources, hashes and byte-patch descriptions, **no image and no vendor binary**. You bring the base image; the script refuses (exit 2) when its sha256 is not
+`312a1efd...1d22`, when any input (our DXE `.efi`/`.depex`, our SSDT `.aml`) differs from the pinned hash, or when the output directory is not new/empty.
+It never overwrites its input, never calls fastboot, and checks every stage with `acpicheck.py` (`RESULT: PASS` required).
+
+```sh
+python3 -I uefi/patcher/pipa_uefi_patch.py --list
+bash uefi/patcher/build-dxe.sh <edk2 dir> ./inputs <linux tree for genphy.py>      # our DXEs from source (Linux, see section 4)
+python3 -I uefi/patcher/pipa_uefi_patch.py --base pipa_uefi-v1.img --target r13a --inputs ./inputs \
+    --lzma <edk2>/BaseTools/Source/C/bin/LzmaCompress --out-dir ./out --iasl iasl
+```
+Result: `out/pipa_uefi-r13a.img` and `out/report.txt` (sha256 of every step, comparison with our reference). Stages: `v1 -> d2 -> r13 -> r13a`
+(r13a is the image the verified audio boots use) and, **EXPERIMENTAL**, `d2 -> ps2 -> kep-ge80 -> kep-ge80-p1`.
+
+**EXPERIMENTAL: the KEP fix `kep-ge80-p1` (BSOD 0xA0 fix, plan `bsod-a0-fix`) has NOT been booted on the tablet yet.** It patches a few bytes of `BdsDxe` in RAM
+(winload hook at +0x80, KEP shell code with only MEM_PROTECT). The script needs `--allow-experimental` for it. Boot it only after the static check on the
+tablet's own `winload.efi`/`ntoskrnl.exe` (`kep-sigcheck.py`, ours, not in this package) says GO. Rollback: boot r13a or D2 (the patch lives only in RAM).
+
+### What was actually tested (laptop, Windows, Python 3.12, liblzma 5.8.4 from Git for Windows; honest)
+| Run | Result |
+|---|---|
+| D2 -> ps2 -> kep-ge80 -> kep-ge80-p1 (our D2 + our prebuilt ProfileSelect DXE + SSDTs taken out of our own r13a/r13b images, all hashes pinned) | **bit-identical** to our `r13a-ps2-kep-ge80-p1` (`cd47f117...`); also ps2 -> p1 alone |
+| r13 -> r13a | same decompressed volumes as our r13a, **not** bit-identical: our r13a was compressed with edk2 `LzmaCompress`, the laptop only has liblzma (other encoder bytes). With edk2 `LzmaCompress` a bit-identical result is expected, **not tried** |
+| D2 -> ps2 | same as above (same decompressed content, other LZMA bytes) |
+| refusals (wrong base sha, tampered input, existing out dir, experimental without flag, unknown stage) | all refused, nothing written (`uefi/patcher/tests/test_refusals.py` + manual runs) |
+| **v1 -> D2** (MCFG, RTCInfo, RTCTime, MSI frame, Vreg) | **NOT tested**: there is no `pipa_uefi-v1.img` on the development laptop. Written after our CI recipe, untested |
+| building our DXEs (`build-dxe.sh`), PipaPcieDxe for r13 | **NOT tested**: no aarch64 toolchain on the laptop; the r13 stage was not run |
+| compiling the SSDT from our ASL with `iasl` | **NOT tested**: no `iasl` on the laptop. The repo `dspc.asl` differs from the source r13a was built from (gap 5); if your `iasl` gives other bytes the script refuses unless `--accept-own-build` |
+| a second person reproducing this | never done |
+
+With another compiler your DXE bytes differ from ours: use `--accept-own-build` (the image is then judged by `acpicheck` and the decompressed payload, not by our hash).
+The RTC blob `RTCInfo-default.bin` is device-specific data, not in git; D2 only reproduces our hash with the same blob.
+
 ## 1. What you need
 
 - Linux (we use Fedora aarch64 on the tablet itself, user level, no sudo; an Ubuntu x86_64 cross-compile also worked in CI).
@@ -77,7 +112,7 @@ Safety check we used: `python3 -I uefi/tools/check_vote.py PipaVregDxe.efi --exp
 ## 5. Make r13a
 
 1. Compile the SSDT: `iasl` on `drivers/pipadsp/acpi/dspc.asl` (our r13a used iasl 20260930; result: OEM `PIPA` / `PIPADSP0` rev 1, 92 bytes).
-2. Run the last step with a `w2patch.py` that has `--acpi-add` (see gaps, item 4):
+2. Run the last step with a `w2patch.py` that has `--acpi-add` (now in the repo, `uefi/tools/`):
 ```sh
 python3 -I w2patch.py --base pipa_uefi-r13.img \
   --base-sha256 7457eff2be36800bca865e8b2c96ec666f9772b30ee966eea278618e019b2f77 \
@@ -108,8 +143,8 @@ check for the ProfileSelect image against D2/r13/r13a/r13b (each file hash-check
 | `PipaPcieDxe` `.efi` / `.depex` (r13) | DXE | `cca4db1f8fc9ecba0a87c48a45426978dfcfa8522c90484809e0dcd33fe9dba0` / `0079f088c8df4e4ececd385bcef119eedbcea87256c7ae57a71af3c340d83b9d` (built from commit `3c9970f3`, edk2 3e722403) | built from source in `cag56/pipa-woa` `uefi/` |
 | `PipaVregDxe` `.efi` | DXE (depex file has the same sha as above) | `9077be9f44eb2862866b2791d93e93aa1a9454ccf3253b496e958c09688f7cb1` | built from source, same repo |
 | `PipaVregDxe-dry.efi` | diagnostics twin, never votes | `ba6f5bf9732ee7ead52aab1bca1049ee2a7f215be91a2faa824b1df264cd7e20` | same |
-| `w2patch.py` | patcher | `f55620cad6e13e2b7d0c2a259176f9c8b1edc9923e2feb5f266439fc03bca2c0` (private kit) / `3f88a419...` (r13a build) | ours (repo copy is older, gap 4) |
-| `acpicheck.py` | comparer | `47725ef9554d3f0a363de0cf5ab1386c5a5ec887a4e1281599e47a1064d03a57` | ours (repo copy is older, gap 4) |
+| `w2patch.py` | patcher | `1d95ad22350ab4d14cde20bb5f2b8d082c3d635a0f6d495e20a5d3b637912ab5` (repo `uefi/tools/`, with `--dxe-bytepatch`/`--lzma liblzma:`) / `3f88a419...` (r13a build) | ours (repo `uefi/tools/` has this version since this draft) |
+| `acpicheck.py` | comparer | `47725ef9554d3f0a363de0cf5ab1386c5a5ec887a4e1281599e47a1064d03a57` | ours (repo `uefi/tools/` has this version since this draft) |
 
 Our own binaries (`.efi`, `.aml`) are derived from our sources; whether they may be committed is a **separate decision**. Prefer rebuilding. No `.img`,
 no `.mbn`, no vendor file ever goes into git.
@@ -126,8 +161,7 @@ exact DSC/INF build, pins edk2 `3e722403` and the D2 sha, builds twice and `cmp`
 2. We have no URL for the base (release page unknown). Without it nothing here can be run; this is a blocker for any third person.
 3. The local wrappers (`make-r13win.sh`, `build-r13a.sh`) live on the Fedora tablet (`~/projects/pipa-uefi-r13-wt`) and are listed by hash in
    `images/uefi/r13*/SHA256SUMS`; the commands above are reconstructed from their logs, the kit `build-ps1.sh` and `docs/BUILDING.md`, not run again.
-4. The repo copy `uefi/tools/w2patch.py` (sha `b8c7c992...`) has **no** `--acpi-add`; `uefi/tools/acpicheck.py` (`5b781f0c...`) has no `--expect-added`. r13a needs the
-   versions from the r13a build / private kit. They must be merged into the repo before this is usable from the repo alone.
+4. (Closed in this draft) `uefi/tools/w2patch.py` and `uefi/tools/acpicheck.py` in the repo are now the newer versions (`--acpi-add`, `--expect-added`, `--dxe-bytepatch`, `--lzma liblzma:...`, `--dxe-replace`, `--dxe-ssdt`); the wrapper `uefi/patcher/` calls them. Their sha256 differ from the ones in section 7 (newer tools).
 5. `drivers/pipadsp/acpi/dspc.asl` in the repo (sha `b90d6df8...`) is not byte-identical to the source r13a was built from (`8b13b727...`); equivalence of
    the compiled AML was not re-checked.
 6. A rebuild of r13a from scratch by a second person has never been done.
