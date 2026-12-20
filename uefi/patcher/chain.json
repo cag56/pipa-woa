@@ -116,6 +116,32 @@
                   "1f2003d5430040f97f000beb600200547f000deb01010054430440f963f858927f0010eb8100005451401eb8020000144c0000b9421000915f0005eb82010054430040b97f00076b6410467aebffff17",
                   "1"]}
       ]
+    },
+    "r13a-kep-ge80": {
+      "parent": "r13a",
+      "desc": "r13a + KEP stage-1 hook at winload .text+0x80 (2 bytes in BdsDxe). Intermediate step of the main image.",
+      "output_sha256": "1b237dff81a4bbca0ff28a20f2056e3f9a98b9863990b14c6fea35c368a2b926",
+      "output_encoder": "liblzma-5.8.4",
+      "acpicheck": ["--allow-changed-ffs", "6d33944a-ec75-4855-a54d-809c75241f6c"],
+      "steps": [
+        {"name": "BdsDxe KEP hook at +0x80", "kind": "w2patch",
+         "args": ["--dxe-bytepatch", "6d33944a-ec75-4855-a54d-809c75241f6c", "28833b91eb238012", "28833d91eb138012", "1"]}
+      ]
+    },
+    "r13a-kep-ge80-p1": {
+      "parent": "r13a-kep-ge80",
+      "desc": "MAIN IMAGE: r13a + KEP hook +0x80 + KEP shell code p1 (BdsDxe only, 9 bytes vs r13a). Booted on our tablet 19.12.2026 (boot 10, phases 1b-3): clean shutdown three times, no 0xA0, audio/sensors/touch/battery/Wi-Fi/SSH worked. Same BdsDxe as the ps2 variant.",
+      "output_sha256": "b880763ee716449b5c47c0648d448e758543ba13405db32a3985f279bffcdf9f",
+      "output_encoder": "liblzma-5.8.4",
+      "inner_sha256": "eeaf3418cc1d3feeb32e70c2740452b181b5597ef660caefe48b16258c05de83",
+      "acpicheck": ["--allow-changed-ffs", "6d33944a-ec75-4855-a54d-809c75241f6c"],
+      "steps": [
+        {"name": "BdsDxe KEP shell code p1 (7 bytes)", "kind": "w2patch",
+         "args": ["--dxe-bytepatch", "6d33944a-ec75-4855-a54d-809c75241f6c",
+                  "89010054430040f97f000beb600200547f000deb01010054430440f963f858927f0010eb8100005451401eb8020000144c0000b9421000915f0005eb82010054430040b97f00076b6410467a61fdff54",
+                  "1f2003d5430040f97f000beb600200547f000deb01010054430440f963f858927f0010eb8100005451401eb8020000144c0000b9421000915f0005eb82010054430040b97f00076b6410467aebffff17",
+                  "1"]}
+      ]
     }
   }
 }

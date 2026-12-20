@@ -12,8 +12,8 @@ own source, hashes, byte-patch descriptions and a wrapper. Start images with `fa
 | `../tools/w2patch.py`, `../tools/acpicheck.py` | the real patcher and checker (called by the wrapper) |
 | `tests/test_refusals.py` | refusal tests, no images needed |
 
-Stages: `v1` (your base) -> `d2` -> `r13` -> `r13a` (the image the verified audio/DSP boots use);
-`d2` -> `ps2` -> `kep-ge80` -> `kep-ge80-p1` (**EXPERIMENTAL, never booted**; needs `--allow-experimental`).
+Stages: `v1` (your base) -> `d2` -> `r13` -> `r13a` -> `r13a-kep-ge80` -> `r13a-kep-ge80-p1` (**main image**, r13a + the 0xA0 shutdown fix; booted on our tablet 19.12.2026, clean shutdown 3 times);
+`d2` -> `ps2` -> `kep-ge80` -> `kep-ge80-p1` (ProfileSelect variants, **EXPERIMENTAL**; need `--allow-experimental`).
 
 ```sh
 python3 -I uefi/patcher/pipa_uefi_patch.py --list

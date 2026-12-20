@@ -5,13 +5,13 @@ Test-signed drivers only. You use it at your own risk; read "Known risks" first.
 
 **The package needs the UEFI image r13a and a PEP. The signed pipapep 3.0.0.35 is in the package as the opt-in component `pep` (owner decision 18.12.2026). The vendor firmware for audio is NOT in the package: you copy it from your own tablet (section 0, item 10).**
 
-**Verified on our tablet (notes, 17.12.2026): UEFI r13a + pipapep 3.0.0.35 (boot 7: "music plays clean"; 3.0.0.35 has no service key in the binary, key check negative) and audio driver 1.0.7.6 (boots 8-9: speakers PASS). The package contains audio 1.0.7.6 (final reviewed build; see STATUS.md for the caveat) and no PEP: how the PEP is supplied is an open owner decision (STATUS.md). The microphone Windows endpoint and sleep are NOT done.**
+**Verified on our tablet (notes, 17-19.12.2026): UEFI r13a + pipapep 3.0.0.35 (boot 7: "music plays clean"; 3.0.0.35 has no service key in the binary, key check negative) and audio driver 1.0.7.6 (boots 8-9: speakers PASS). The BSOD 0xA0 at shutdown is gone with the main UEFI image `r13a-kep-ge80-p1` (b880763e): three clean shutdowns in a row on 19.12 (boot 10), of them two with this exact image. The package contains audio 1.0.7.6 and the signed pipapep 3.0.0.35 as the opt-in component `pep` (see STATUS.md). The microphone Windows endpoint, sleep, pen charging and the GPU are NOT done.**
 
 ## Order of work (follow it top to bottom)
 1. Requirements and honest limits: section 0 below.
 2. **Backups** (before anything is written): section 0a.
 3. **Base image and its sha256**: you bring `pipa_uefi-v1.img` (sha256 `312a1efd264bd5f1261afe6fad79fa431a1d7d4caf82362ddaec742a001b1d22`); we do not ship it and do not know its source URL. [BUILD-UEFI.en.md](BUILD-UEFI.en.md) section 2.
-4. **Patcher**: build the UEFI images D2 and r13a with `uefi/patcher/pipa_uefi_patch.py` ([BUILD-UEFI.en.md](BUILD-UEFI.en.md), section 0b: what was and was not tested). The KEP image `kep-ge80-p1` is **EXPERIMENTAL, not tested on hardware**.
+4. **Patcher**: build the UEFI images D2, r13a and the main image `r13a-kep-ge80-p1` (target `r13a-kep-ge80-p1`, includes the 0xA0 fix; booted on our tablet, see section 5) with `uefi/patcher/pipa_uefi_patch.py` ([BUILD-UEFI.en.md](BUILD-UEFI.en.md), section 0b: what was and was not tested). Use `r13a-kep-ge80-p1` for daily use; r13a stays as the fallback. The ps2/`kep-ge80-p1` variants (ProfileSelect) are EXPERIMENTAL.
 5. **Windows on the tablet**: [INSTALL-WINDOWS.en.md](INSTALL-WINDOWS.en.md) (documented with gaps; partitioning is not documented).
 6. **First boot** of Windows on image D2 (`fastboot boot`, never flash): section 2 step 1.
 7. **Drivers**: `install.cmd` (sections 1-2).
@@ -93,10 +93,12 @@ The folder you got is `release-v01` (flat: the docs `INSTALL.*.md`, `STATUS.md`,
 - Sensors, pen charging, microphone, sleep, GPU, camera/torch are NOT in v0.1.
 
 ### Known issues (from our notes; "unverified" = not confirmed on the tablet)
-- **BSOD 0xA0 at shutdown** happened on our tablet. The planned fix is the KEP image `kep-ge80-p1`: **EXPERIMENTAL, NOT yet booted on hardware (planned for the next boot)**; whether it removes the 0xA0 is unverified. Until then use `shutdown /s /t 0` and expect an unclean-boot flag on the next start.
+- **BSOD 0xA0 at shutdown** happened on our tablet with r13a. With the image `r13a-kep-ge80-p1` (b880763e) it did not happen: clean shutdown three times on 19.12 (boot 10, log 21:10, 21:31, 21:55). Only three shutdowns were observed, so this is a small sample, not a proof for every case. Still use `shutdown /s /t 0`. The image works by an in-RAM patch of the boot manager (`fastboot boot` only).
 - **Microphone**: the hardware path passed our internal check on r13a (boot 9, both channels have signal); there is **no Windows capture endpoint yet** (not done).
-- **Sleep / deep idle**: not done; pipapep 3.0.0.35 has no standby (next boot may run a safe "AutoKill" recovery). Do not rely on sleep or close the cover.
+- **Sleep / deep idle**: not done and not measured on this package. pipapep 3.0.0.35 has no standby (next boot may run a safe "AutoKill" recovery). In older tests with another build, deep-idle residency varied widely (0-71 % across 25 sleeps; one 73 min sleep at 70 %), and the "loop" reading of that figure is unproven. Do not rely on sleep or close the cover.
 - **Auto-rotate does not work**: Windows sees the built-in display as "other" (Basic Display driver, no GPU driver); manual orientation works (cause analysed, unconfirmed).
 - **Touch keyboard** appeared in desktop mode only after an extra registry tweak (`TouchKeyboardTapInvoke=2`, boot 8), because a keyboard-like HID device counts as a physical keyboard. The tweak is not in this package.
-- **Wi-Fi and Bluetooth** are not in v0.1 (our own scripts and blobs, see STATUS.md); at boot 9 Wi-Fi did not come up automatically (our `radio-auto` task did not run; cause unknown).
-- GPU, camera, torch, USB OTG, pen charging: not working / not in v0.1.
+- **Wi-Fi**: on our tablet it came up by itself at boot 10 (19.12, `radio-auto`/`netpriv` scripts, SSH worked), but those scripts and the Qualcomm Wi-Fi blobs are NOT in this package, so Wi-Fi is not part of v0.1. **Bluetooth**: radio was Off at the last check (19.12); an older test (05.12) passed A2DP/HFP; not packaged, not re-measured.
+- **Pen charging**: not working. The charger chip answered on I2C at boot 10 but the transmit stage failed (firmware version read 0, 19.12); pen writing and pressure were confirmed on 16.12 (owner, visual) but the check of 19.12 only gave a WARN for the pen, so treat even that as not re-confirmed.
+- **Battery percentage**: Windows and Linux readings on our tablet differ by about 14 % (owner report 18.12); calibration is not done, treat the percentage as approximate.
+- **GPU**: not working (software display only); camera, torch, USB OTG: not working / not in v0.1.

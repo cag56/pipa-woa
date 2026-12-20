@@ -32,16 +32,15 @@ python3 -I uefi/patcher/pipa_uefi_patch.py --base pipa_uefi-v1.img --target r13a
     --lzma <edk2>/BaseTools/Source/C/bin/LzmaCompress --out-dir ./out --iasl iasl
 ```
 Result: `out/pipa_uefi-r13a.img` and `out/report.txt` (sha256 of every step, comparison with our reference). Stages: `v1 -> d2 -> r13 -> r13a`
-(r13a is the image the verified audio boots use) and, **EXPERIMENTAL**, `d2 -> ps2 -> kep-ge80 -> kep-ge80-p1`.
+(r13a is the image the verified audio boots use), then `r13a -> r13a-kep-ge80 -> r13a-kep-ge80-p1` (main image) and, **EXPERIMENTAL**, `d2 -> ps2 -> kep-ge80 -> kep-ge80-p1`.
 
-**EXPERIMENTAL: the KEP fix `kep-ge80-p1` (BSOD 0xA0 fix, plan `bsod-a0-fix`) has NOT been booted on the tablet yet.** It patches a few bytes of `BdsDxe` in RAM
-(winload hook at +0x80, KEP shell code with only MEM_PROTECT). The script needs `--allow-experimental` for it. Boot it only after the static check on the
-tablet's own `winload.efi`/`ntoskrnl.exe` (`kep-sigcheck.py`, ours, not in this package) says GO. Rollback: boot r13a or D2 (the patch lives only in RAM).
+**Main image `r13a-kep-ge80-p1` (sha256 `b880763ee716449b5c47c0648d448e758543ba13405db32a3985f279bffcdf9f`) = r13a + the KEP fix for the BSOD 0xA0 at shutdown.** It patches 9 bytes of `BdsDxe` in RAM (winload hook at +0x80, KEP shell code with only MEM_PROTECT). Build: `--start r13a --base <your r13a> --target r13a-kep-ge80-p1 --lzma ...` (or from `v1`). Booted on our tablet 19.12.2026 (boot 10): clean shutdown 3 times (2 with this image), no 0xA0. Three events are a small sample. The ProfileSelect variants (`ps2`, `kep-ge80`, `kep-ge80-p1`) are EXPERIMENTAL and need `--allow-experimental` (`cd47f117` was booted once, with the D2 profile). Rollback: boot r13a or D2 (the patch lives only in RAM; `fastboot boot` only).
 
 ### What was actually tested (laptop, Windows, Python 3.12, liblzma 5.8.4 from Git for Windows; honest)
 | Run | Result |
 |---|---|
 | D2 -> ps2 -> kep-ge80 -> kep-ge80-p1 (our D2 + our prebuilt ProfileSelect DXE + SSDTs taken out of our own r13a/r13b images, all hashes pinned) | **bit-identical** to our `r13a-ps2-kep-ge80-p1` (`cd47f117...`); also ps2 -> p1 alone |
+| **r13a -> r13a-kep-ge80 -> r13a-kep-ge80-p1** (our r13a, liblzma 5.8.4, 20.12.2026, test in `uefi/patcher/tests`) | **bit-identical** to our main image `b880763e...` (acpicheck PASS at both steps). Built from OUR r13a file; from a r13a you built yourself with another LZMA encoder expect `SAME CONTENT` instead of bit-identical |
 | r13 -> r13a | same decompressed volumes as our r13a, **not** bit-identical: our r13a was compressed with edk2 `LzmaCompress`, the laptop only has liblzma (other encoder bytes). With edk2 `LzmaCompress` a bit-identical result is expected, **not tried** |
 | D2 -> ps2 | same as above (same decompressed content, other LZMA bytes) |
 | refusals (wrong base sha, tampered input, existing out dir, experimental without flag, unknown stage) | all refused, nothing written (`uefi/patcher/tests/test_refusals.py` + manual runs) |

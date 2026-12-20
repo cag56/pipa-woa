@@ -110,7 +110,7 @@ Our script asks for a typed confirmation first, and checks FS and label. A full 
 - Crash or black screen: wait 20-30 minutes (a disk check may run), then hold Power. Next boot: image **D2**, then `C:\pipa\s9\off.cmd` (ours).
 - Dirty NTFS after a crash: do not mount it from Linux read-write; boot Windows and run `chkdsk` first. Never `ntfsfix -d`.
 - The Android/Fedora partitions are untouched by this procedure as long as you only wrote the two partitions found in step 1.
-- Which UEFI image to start: `r13a` for the verified setup (patcher: BUILD-UEFI section 0b), `D2` as the fallback. The image `kep-ge80-p1` (shutdown BSOD 0xA0 fix) is **EXPERIMENTAL and NOT tested on hardware yet**: use it only after the checks described in BUILD-UEFI 0b say GO, and fall back to r13a/D2 at the first sign of trouble. Always `fastboot boot`, never flash.
+- Which UEFI image to start: `r13a-kep-ge80-p1` (main image: r13a + shutdown BSOD 0xA0 fix; booted on our tablet 19.12, clean shutdown 3 times; BUILD-UEFI 0b), `r13a` as the fallback, `D2` as the rescue. The ProfileSelect variants are EXPERIMENTAL. Always `fastboot boot`, never flash.
 
 ## 10. Not documented (honest list)
 

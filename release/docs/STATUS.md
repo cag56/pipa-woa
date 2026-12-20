@@ -18,20 +18,20 @@ Hardware: Xiaomi Pad 6 (pipa, SM8250). Windows 11 ARM64, test signing, our UEFI 
 | Item | State | Evidence |
 |---|---|---|
 | RTC (clock) | WORKS, but it is UEFI-side (PipaRtcInfoDxe + `RTCInfo.bin`), not a Windows driver | 05.12 "RTC verdict PASS" (log 1200): boot 0x5c, NTP step 0 s |
-| Wi-Fi | WORKS (partial for this release) via Qualcomm `qcwlan` + our `radio-auto` scripts; scripts and blobs are NOT in v0.1 | 16.12 boot 3 "Wi-Fi UP by radio-auto"; 05.12 autostart PASS 3/3 |
-| Bluetooth | WORKS (partial): autostart + A2DP/HFP tests; not packaged | 05.12 autostart PASS 3/3, HFP test |
+| Wi-Fi | WORKS on our tablet (partial for this release): at boot 10 (19.12) it came up by itself via Qualcomm `qcwlan` + our `radio-auto`/`netpriv` scripts, SSH worked; scripts and blobs are NOT in v0.1 | 19.12 22:08 "Wi-Fi by itself, WIFI=DONE Fails=0"; 16.12 boot 3; 05.12 autostart 3/3 |
+| Bluetooth | NOT confirmed now: radio Off at the check of 19.12; older test 05.12 autostart 3/3 and HFP passed; not packaged | 19.12 check WARN (radio Off); 05.12 |
 
 ## Update 18.12.2026 (from notes, boots 7-9 on the tablet)
 - pipapep **3.0.0.35** (key-free, signed): boot 7 audio plays clean on r13a (blocker "PEP key" closed); the package now carries it as opt-in component `pep` (owner decision 18.12.2026: option 2 below).
 - Audio **1.0.7.6** (mic code with `MicEnable` default 0): boot 8 speakers PASS (oem56); boot 9 speakers PASS and the microphone hardware self-check PASS on both channels (peak > 0, no clipping). The Windows capture endpoint (MicStage 4) and sleep are **not done**. The package now contains 1.0.7.6 (rebuilt 18.12.2026, `MANIFEST.sha256`); microphone endpoint 1.0.7.8 and pipapep .37 have not run on hardware and are NOT packaged.
-- UEFI image `kep-ge80-p1` (fix for the shutdown BSOD 0xA0): built by `uefi/patcher/`, **EXPERIMENTAL, not booted yet**.
+- UEFI image **`r13a-kep-ge80-p1`** (sha256 b880763e..., r13a + the 0xA0 fix, built by `uefi/patcher/` from r13a, bit-identical to ours): booted on the tablet 19.12 (boot 10): clean shutdown 3 times (2 with this image), no 0xA0; at the same boot audio, sensors, touch, battery and Wi-Fi/SSH checks passed (log 19.12 21:31, 21:55, 22:08). This is the recommended daily image. The ProfileSelect variants (ps2, `kep-ge80-p1`, cd47f117) stay EXPERIMENTAL (cd47f117 booted once with the D2 profile). A quiet variant (no debug text) is reviewed but NOT booted and not in v0.1.
 
 ## Open items / unclear
 - **PEP**: decided 18.12.2026 (owner): the signed key-free pipapep 3.0.0.35 is shipped inside the private package as the opt-in component `pep`; the source is in `drivers/pipapep` (3.0.0.35). The tablet's boot-5 build 3.0.0.30 had an ADSP service key compiled in and must never be shipped. Publication of anything only after a separate owner Y (see the shared-lines check in the private plan `pipapep-shared-lines-20261218`).
 - Audio INF defaults: `pipa-audio.inf` carries no `TdmClkAttr`/`TdmDataDelay` keys; the defaults are compiled in (TdmClkAttr 4, TdmDataDelay 0 per log 17.12 and the opus review "GO with defaults"). The shipped installer writes no override.
 - `flag_adsponly` (ADSP up, no TDM/amps = no sound) is deliberately not shipped, and the installer deletes it if present; `flag_norails` is kept (as in the working bundle).
 - **Vendor firmware is NOT in the package.** `adsp.*` and `aw88230_*` are Qualcomm/Xiaomi files from the device itself: the user must copy them from their own tablet into `firmware\pipa-audio\` and append their sha256 lines to `MANIFEST.sha256` BEFORE install; a package that contains them (local private build with `-IncludeVendorFirmware`) must never be handed to anyone, and they are never in git.
-- The UEFI images (D2, r13a) are required and not part of this package.
+- The UEFI images (D2, r13a, r13a-kep-ge80-p1) are required and not part of this package (you build them with `uefi/patcher/`).
 - AmpPoll boot-6 confirmation, and the diagnostics (AmpDump/AmpPoll/PbStat) are still ON by default in 1.0.7.6 (diagnostic only).
 
 ## How the PEP is supplied (owner decision 18.12.2026: option 2)
@@ -41,9 +41,9 @@ writes the risky switches RpmhMode EpssMode TsCapMode AdspMode SleepM0 SlpStats 
 
 ## Not in v0.1 (not working or not proven)
 - Sensors (pipa-sensors 1.0.3.x): installed (off) at boot 8, switched on at boot 9; accelerometer and gyroscope deliver live data, magnetometer and proximity gave none; not packaged.
-- Pen charging (pipanu 1.0.0.2-1.0.0.4, nu1665): the probe-only stages B1 (mode 0/1, no TX) passed at boot 9 (log 17.12: Nu_Err 0, no TX, hall events seen); TX / real charging (B2/B3, 1.0.0.4) has NOT run yet; not packaged.
-- Microphone: the hardware self-check (MicStage 1-3 in audio 1.0.7.6) passed at boot 9 on both channels; the Windows capture endpoint (M4, audio 1.0.7.7/1.0.7.8) is built but has NOT run on hardware and is not packaged.
-- Sleep / deep idle: the modules (SleepM0, SlpStats, SlpQuiet in pipapep 3.0.0.32-35) are in the source, off by default; no sleep result is recorded in our notes. DDR/BCM: the tablet ran `BcmMode=1` (read/log only, no writes) at boots 8-9; its decode at boot 8 was NOT normal (the DB scan stopped, fixed only in 3.0.0.37/.38, which are not packaged). The package sets `BcmMode=0`.
-- Battery calibration (pipabattcal, report-only), Type-C 15 W: built, not booted.
-- GPU, camera, torch/flashlight, keyboard, OTG: not working / out of the sprint.
+- Pen charging (pipanu, nu1665): NOT working. Boot 9 B1 (probe) passed; boot 10 B2 (TX) FAILED: the chip answered on I2C but `Nu_FwVer` read 0 (log 19.12 21:47, 22:09); the 19.12 check shows pen WARN. Not packaged.
+- Microphone: the hardware self-check (MicStage 1-3 in audio 1.0.7.6) passed at boot 9 on both channels; the Windows capture endpoint (M4, audio 1.0.7.7/1.0.7.8) is built and reviewed but has NOT run on hardware (log 20.12) and is not packaged.
+- Sleep / deep idle: not done; no sleep with this package was measured. Older measurements with other builds: 25 sleeps with 0-71 % deep-idle residency, one 73 min sleep at 70 % (11.12, pipapep 3.0.0.30); the claim that this is a "loop" is not proven (log 20.12). The modules (SleepM0, SlpStats, SlpQuiet in pipapep 3.0.0.32-35) are in the source, off by default. DDR/BCM: the tablet ran `BcmMode=1` (read/log only, no writes) at boots 8-9; fixes in 3.0.0.37-.41 are NOT packaged and not run on the tablet. The package sets `BcmMode=0`.
+- Battery: Windows and Linux percentages differ by about 14 % (owner, log 18.12 19:46); calibration (pipabattcal, report-only) is not done. Type-C 15 W: built, not booted.
+- GPU: NOT working (Basic Display only); the GPU driver has not run on the tablet. Camera, torch/flashlight, keyboard, OTG: not working / out of v0.1.
 - Auto-rotate: disabled on purpose.
