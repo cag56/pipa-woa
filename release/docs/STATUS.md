@@ -36,8 +36,8 @@ Hardware: Xiaomi Pad 6 (pipa, SM8250). Windows 11 ARM64, test signing, our UEFI 
 | DDR speed-up (BcmMode 2) | PROVEN in ONE start (boot B 20.12) | Required the owner's final Y and a confirmation in that same start; at 40.9 C: memory write about 1.6x, copy 1.16x, read within noise; screen, touch, sound OK. The permission does not survive a reboot. NOT a v0.1 feature, not enabled by the installer, no repeat start yet |
 | Pen charging | NOT working (as before) | Pen writing as before; pipanu stays out of the package |
 | GPU | NOT usable | Start 7 (20.12 21:37-21:41): install and read-only probe passed; load FAILED, Code 31, status 0xC00000BB; GPU not touched, safe state read back, screen and touch normal. Cause being analysed (laptop) |
-| Quiet UEFI image (480bc9a8) | PROVEN, 1 clean start of 3 | Start 3 (20.12): all stages OK, Wi-Fi/audio service OK; clean shutdown confirmed for 1 start of the 3 starts with this image family; NOT in v0.1 |
-| UEFI image `r13a-kep-ge80-p1` (b880763e) | PROVEN, 7 clean starts/shutdowns | 3 on 19.12 plus the starts of 20.12; no 0xA0; recommended image. The patcher reproduces it bit-identically from our r13a (LAPTOP, acpicheck PASS); a from-scratch build v1 -> r13a is NOT verified |
+| Quiet UEFI image (480bc9a8) | PARTIAL: started once, cleanly; three clean starts are required | Start 3 (20.12): all stages OK, Wi-Fi/audio service OK, clean shutdown confirmed by the owner; NOT in v0.1 |
+| UEFI image `r13a-kep-ge80-p1` (b880763e) | PROVEN, 8 clean shutdowns confirmed by the owner | 3 on 19.12, 5 on 20.12; no 0xA0; recommended image. The patcher reproduces it bit-identically from our r13a (LAPTOP, acpicheck PASS); a from-scratch build v1 -> r13a is NOT verified |
 | Sleep, Bluetooth, battery calibration, sensors packaging | PLANNED | unchanged |
 
 ## Open items / unclear
@@ -55,7 +55,7 @@ writes the risky switches RpmhMode EpssMode TsCapMode AdspMode SleepM0 SlpStats 
 
 ## Not in v0.1 (not working or not proven)
 - Sensors (pipa-sensors 1.0.3.x): installed (off) at boot 8, switched on at boot 9; accelerometer and gyroscope deliver live data, magnetometer and proximity gave none; not packaged.
-- Pen charging (pipanu, nu1665): NOT working. Boot 9 B1 (probe) passed; boot 10 B2 (TX) FAILED: the chip answered on I2C but `Nu_FwVer` read 0 (log 19.12 21:47, 22:09); the 19.12 check shows pen WARN. Not packaged.
+- Pen charging (pipanu, nu1665): NOT working. Boot 9 B1 (probe) passed; boot 10 B2 (TX) FAILED: the chip answered on I2C but `Nu_FwVer` read 0 (log 19.12 21:47, 22:09); the 19.12 check shows pen WARN. 20.12 B2 with the test driver pipanu 1.0.0.5 PASSED: firmware 0x11, CRC 0x66 (log 20.12 19:32); charging itself (B3) not attempted. Not packaged.
 - Microphone: the hardware self-check (MicStage 1-3 in audio 1.0.7.6) passed at boot 9 on both channels. The Windows capture endpoint (M4, audio 1.0.7.8) worked once in a short test on 20.12 (start 6; long recording and repeat NOT tested; off by default) but is not packaged (decision open).
 - Sleep / deep idle: not done; no sleep with this package was measured. Older measurements with other builds: 25 sleeps with 0-71 % deep-idle residency, one 73 min sleep at 70 % (11.12, pipapep 3.0.0.30); the claim that this is a "loop" is not proven (log 20.12). The modules (SleepM0, SlpStats, SlpQuiet in pipapep 3.0.0.32-35) are in the source, off by default. DDR/BCM: the tablet ran `BcmMode=1` (read/log only, no writes) at boots 8-9; 3.0.0.38 ran as a dry run and 3.0.0.40 is installed on the tablet (DDR speed-up proven in one start only, see Update 20.12.2026); both are NOT packaged. The package sets `BcmMode=0`.
 - Battery: Windows and Linux percentages differ by about 14 % (owner, log 18.12 19:46); calibration (pipabattcal, report-only) is not done. Type-C 15 W: built, not booted.
