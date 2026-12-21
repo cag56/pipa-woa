@@ -18,7 +18,7 @@ Hardware: Xiaomi Pad 6 (pipa, SM8250). Windows 11 ARM64, test signing, our UEFI 
 | Item | State | Evidence |
 |---|---|---|
 | RTC (clock) | WORKS, but it is UEFI-side (PipaRtcInfoDxe + `RTCInfo.bin`), not a Windows driver | 05.12 "RTC verdict PASS" (log 1200): boot 0x5c, NTP step 0 s |
-| Wi-Fi | WORKS on our tablet (partial for this release): at boot 10 (19.12) it came up by itself via Qualcomm `qcwlan` + our `radio-auto`/`netpriv` scripts, SSH worked; scripts and blobs are NOT in v0.1 | 19.12 22:08 "Wi-Fi by itself, WIFI=DONE Fails=0"; 16.12 boot 3; 05.12 autostart 3/3 |
+| Wi-Fi | WORKS on our tablet (partial for this release): at boot 10 (19.12) it came up by itself via Qualcomm `qcwlan` + our `radio-auto`/`netpriv` scripts, SSH worked; source scripts are in `release/wifi/` (owner decision TG 3839: Y, scripts without blobs); the Qualcomm driver/firmware, helper scripts `common.cmd`/`smmu-run.cmd`/`netpriv.ps1` and the UEFI PCIe route must be supplied by the user, nothing works without them; known gap: crash inside the Start=3 window (fix `session-radiofix` laptop-only, not tested on a tablet); `qcwlan` stays Start=4 on disk; blobs are NOT in v0.1 | 19.12 22:08 "Wi-Fi by itself, WIFI=DONE Fails=0"; 16.12 boot 3; 05.12 autostart 3/3 |
 | Bluetooth | NOT confirmed now: radio Off at the check of 19.12; older test 05.12 autostart 3/3 and HFP passed; not packaged | 19.12 check WARN (radio Off); 05.12 |
 
 ## Update 18.12.2026 (from notes, boots 7-9 on the tablet)
