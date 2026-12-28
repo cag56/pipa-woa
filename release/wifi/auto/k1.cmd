@@ -20,7 +20,7 @@ if not exist "%AO%" mkdir "%AO%"
 set "CB="
 for /f "tokens=1,2,3" %%a in ('reg query "%PFK%" /v BootId 2^>nul') do if /i "%%a"=="BootId" set "CB=%%c"
 if not defined CB echo STOP: no BootId in the registry& exit /b 3
-set "RASHA=30134840200f8b6afda5078ac9de98b770c3abbc23dde7d40474876bf6241171"
+set "RASHA=6f3d06552693e0f04460664fc5c9c2f20c183824dbe2c6e0e76a8f76ac28cbd2"
 set "XSHA=95370c71e1e1780b4463f32c9567e0aab6f3543c04a1d62d58924c9a793bf9b1"
 set "KL=%AO%\k1-%CB%.log"
 call :say "k1: install of radio-auto, BootId %CB%"

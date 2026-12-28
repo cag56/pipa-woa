@@ -1,6 +1,6 @@
-# Wi-Fi autostart scripts (source only) - DRAFT, private
+# Wi-Fi autostart scripts (source only) - DRAFT
 
-These are our own `.cmd` scripts and two scheduled-task XML files. They are the version in use on our tablet (kit `session-auto`; `radio-auto.cmd` sha256 30134840200f8b6afda5078ac9de98b770c3abbc23dde7d40474876bf6241171). **They do not contain, and cannot replace, any Wi-Fi driver, firmware, board data file or other vendor binary.** Without the items in "You must supply" below, nothing here works: the scripts refuse to run (SHA checks) and the Wi-Fi never starts.
+These are our own `.cmd` scripts and two scheduled-task XML files. They are the scripts used on our tablet with the comments cleaned for publication (and one log line); the pinned hashes were recomputed for that, so this exact text has not run on the tablet. **They do not contain, and cannot replace, any Wi-Fi driver, firmware, board data file or other vendor binary.** Without the items in "You must supply" below, nothing here works: the scripts refuse to run (SHA checks) and the Wi-Fi never starts.
 
 ## You must supply yourself (not in this repository, never will be)
 1. The Qualcomm `qcwlan` driver package for the WCN/QCA6390 Wi-Fi, installed in Windows with its service `qcwlan` (taken from your own tablet / your own legal source), plus the board data it needs.
@@ -11,7 +11,6 @@ These are our own `.cmd` scripts and two scheduled-task XML files. They are the 
 ## Pinned hashes and paths (why they only fit our tablet)
 - Paths are fixed: `C:\pipa\auto`, `C:\pipa\s9`, `C:\pipa\smmu`, `C:\pipa\ssh`. `radio-auto.cmd` exits at once if it does not run from `C:\pipa\auto\`.
 - `radio-auto.cmd` pins sha256 of `s9\common.cmd` (COMSHA), `guard-wifi.cmd` (GUASHA), `off-wifi.cmd` (OFFSHA) and `netpriv.ps1` (NETSHA). They are the hashes of OUR files; if you use your own copies you must recompute and edit these lines. Editing `radio-auto.cmd` changes its own sha, which `k1.cmd` and `net-auto.cmd` pin (RASHA); update those too. This is deliberate: a changed file stops instead of running unreviewed.
-- Comments in the scripts contain internal message ids ("TG nnnn"); they were left untouched so the pinned hashes stay valid. They are not secrets.
 
 ## Safety behaviour (what users should expect)
 - **`qcwlan` is Start=4 (disabled) on disk at all times.** The task sets Start=3 only for a few seconds under the guard (`guard-wifi.cmd`), starts the driver, then writes Start=4 again (`off-wifi.cmd`, read back twice). So after any normal start, crash or power loss the next boot loads no Wi-Fi driver before the task decides.
@@ -21,7 +20,7 @@ These are our own `.cmd` scripts and two scheduled-task XML files. They are the 
 - Windows is shut down only with `shutdown /s /t 0`.
 
 ## Known gap (not fixed in these files)
-If the crash happened inside the few seconds when Start=3, the next run takes the `OFF` / `DISABLED` / `Fails` branches and exits WITHOUT writing Start=4, so Start=3 can stay on disk and the next boot would load the driver early (source: private review `plans/wifi-like-sound-review-20261221.md` section 3, found in the simulator; whether 3 reaches the disk in that window is not proven). The rule until fixed: after any crash boot D2 and run `s9\off.cmd` first. A fix (kit `session-radiofix`: the three branches call the reviewed `off-wifi.cmd`) exists on the laptop with its simulator tests (216 + 8 crash cases + 7 install tests) but has NOT been tested on a tablet and is not in this directory.
+If the crash happened inside the few seconds when Start=3, the next run takes the `OFF` / `DISABLED` / `Fails` branches and exits WITHOUT writing Start=4, so Start=3 can stay on disk and the next boot would load the driver early (found in a simulator; whether 3 reaches the disk in that window is not proven). The rule until fixed: after any crash boot D2 and run `s9\off.cmd` first. A fix (the three branches call the reviewed `off-wifi.cmd`) exists on the laptop with its simulator tests (216 + 8 crash cases + 7 install tests) but has NOT been tested on a tablet and is not in this directory.
 
 ## Status
 - Proven on our tablet: Wi-Fi came up by itself at boot 10 on 19.12 (`WIFI=DONE`, SSH worked) - see `docs/STATUS.md`.
