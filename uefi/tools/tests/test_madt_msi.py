@@ -139,6 +139,13 @@ class TestMadtMsi(unittest.TestCase):
         self.write(make_madt(b'\x0c\x01', revision=5))
         self.assert_refused(self.base_args(), 'bad subtable at 0x2c')
 
+    # Fault in madt_msi.py subtables(): one stray byte after the last subtable
+    # raises IndexError (traceback, exit 1) instead of "bad subtable" (exit 2).
+    @unittest.expectedFailure
+    def test_one_trailing_byte(self):
+        self.write(make_madt(GICD + b'\x00', revision=5))
+        self.assert_refused(self.base_args(), 'bad subtable at 0x44')
+
     def test_empty_file(self):
         self.write(b'')
         self.assert_refused(self.base_args(),

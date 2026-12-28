@@ -54,7 +54,8 @@ class TestVregstatus(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(err, '')
         expected = (
-            'version 2, stage 7 (done), ReadyToBoot x12345678\n'
+            # 'x%d' is how many times ReadyToBoot was seen (decimal counter)
+            'version 2, stage 7 (done), ReadyToBoot x305419896\n'
             'flags: KILL_FILE, DRY_BUILD, VOTE_SENT, REDUNDANT(req_id 0), '
             'BAD_SLAVE(ldoa16 not VRM), BAD_REV, PMIC_NOT_LDO\n'
             'RPMh rev 0x1122334455667788, CmdDb rev 0xf0e0d0c0b0a0908\n'
