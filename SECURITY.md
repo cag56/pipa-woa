@@ -30,5 +30,5 @@ The analysers in `tools/analysers` produce reports with identifiers removed; att
 
 ## Safety of the code itself
 
-Nothing here is production quality. Read [docs/SAFETY.md](docs/SAFETY.md). Drivers are test-signed only; the charging
-filter changes the input current limit of a lithium battery.
+Nothing here is production quality. Read [docs/SAFETY.md](docs/SAFETY.md). Drivers are test-signed only. The charging
+filter changes the input current limit of a lithium battery, and the GPU driver changes clocks and power of the chip.

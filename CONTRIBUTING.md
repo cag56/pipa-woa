@@ -3,6 +3,9 @@
 Thanks for your interest. This is research on a single device, so contributions are most useful as **facts, evidence
 and corrections** rather than large features.
 
+The project is a first version: code and documents, without ready-made drivers or an installer. Please do not open issues
+that ask for drivers, images or release dates.
+
 ## Before you start
 
 - Read [docs/SAFETY.md](docs/SAFETY.md). Do not suggest or submit anything that flashes partitions or touches the
@@ -18,6 +21,8 @@ and corrections** rather than large features.
 - **Bug reports**: use the *Bug report* template and attach the analyser report (identifiers removed).
 - **Docs**: fix errors, unclear steps or unsupported claims. Every claim should say how it was checked (hardware log,
   maintainer observation, build only, analysis).
+- **Code from other projects**: say where it comes from and under which licence, keep its notices, and add it to
+  [THIRD_PARTY.md](THIRD_PARTY.md). Code without a clear licence cannot be accepted.
 - **Code**: small, reviewable pull requests. New driver features must ship disabled (registry switch = 0) and come with
   a host test where the logic can be tested without the device.
 
@@ -39,5 +44,5 @@ The maintainer creates tags; please add your change under *Unreleased* in the ch
 
 ## Licenses
 
-By contributing you agree that your contribution is licensed under the license of the part you change (MIT for code,
-CC BY 4.0 for docs, MS-PL for `drivers/pipadod`, BSD-2-Clause-Patent for `tools/gpuprobe`).
+By contributing you agree that your contribution is licensed under the licence of the part you change. Each part has its own
+`LICENSE` file; the list is in [THIRD_PARTY.md](THIRD_PARTY.md). Documents are under CC BY 4.0.

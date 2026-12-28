@@ -5,13 +5,32 @@ body:
   - type: markdown
     attributes:
       value: |
+        There are no ready-made drivers or installers yet. This form is for things you built yourself from this repository.
         Read [SECURITY.md](../blob/main/SECURITY.md) first. Remove serial numbers, MAC and IP addresses, network names,
         keys and BootId values from everything you paste. Do not attach Qualcomm, Xiaomi or Microsoft binaries.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Part
+      options:
+        - Building from source
+        - Documentation
+        - Touch or pen
+        - Sound or microphone
+        - Sensors or rotation
+        - GPU or display
+        - Wi-Fi or Bluetooth
+        - Charging or battery
+        - Power, sleep or shutdown
+        - UEFI or ACPI
+        - Other
+    validations:
+      required: true
   - type: input
     id: uefi
     attributes:
       label: UEFI image
-      description: Image name and the first 12 characters of its SHA-256 (for example D2 or win-r13)
+      description: Image name and the first 12 characters of its SHA-256 (for example D2 or win-r13), or "build only"
     validations:
       required: true
   - type: input
@@ -25,8 +44,8 @@ body:
     id: drivers
     attributes:
       label: Driver versions
-      description: Our drivers (pipapep, pipaprobe, pipabl, pipachg, ...) and Qualcomm drivers, with versions
-      placeholder: "pipapep 3.0.0.27, pipachg 1.0.0.6, qcwlan6800 1.0.2160"
+      description: Our drivers (pipapep, pipaprobe, pipa-audio, pipa-sensors, GPU driver, ...) and Qualcomm drivers, with versions
+      placeholder: "pipapep 3.0.0.46, pipa-audio 1.0.8.0, GPU driver not running"
     validations:
       required: true
   - type: textarea
