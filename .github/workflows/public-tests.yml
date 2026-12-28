@@ -1,0 +1,89 @@
+name: public-tests
+
+# Tests of the open code that the other workflows do not run: secret scan, GPU driver start gate and vsync, profile parser,
+# installer check, GPU probe and display scaler. Free standard runners; no secrets, no firmware, nothing is uploaded.
+
+on:
+  workflow_dispatch:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks, the history and the files
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git . --no-banner --redact
+          "$RUNNER_TEMP/gitleaks" dir . --no-banner --redact
+
+  host-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # every part runs to its end, so that one red part does not hide another
+      - name: GPU driver, start gate and vsync
+        run: CC=clang python3 -I gpu/files/kmd/tests/run_host.py ours
+      - name: D3D11 process policy
+        if: ${{ !cancelled() }}
+        run: |
+          clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined gpu/files/d3d11-dxvk/tests/test_pipa_policy.c -o "$RUNNER_TEMP/policy"
+          "$RUNNER_TEMP/policy"
+      - name: UEFI profile parser
+        if: ${{ !cancelled() }}
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror uefi/PipaRtcPkg/PipaProfileSelectDxe/test_parse.c -o "$RUNNER_TEMP/parse"
+          "$RUNNER_TEMP/parse"
+      - name: Temperature script checks
+        if: ${{ !cancelled() }}
+        run: python3 -I tools/windows/wintemp/test-stub.py
+
+  arm64-tests:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: GPU probe host tests
+        run: |
+          bash tools/gpuprobe/gpuprobe/tests/run.sh
+          # run.sh records the exit codes in its logs and does not fail by itself
+          cd tools/gpuprobe/gpuprobe/tests/out
+          cat ./*.txt
+          [ "$(grep -hx 'rc=0' ./*.txt | wc -l)" -eq 3 ] && ! grep -qhx 'rc=[1-9][0-9]*' ./*.txt
+      - name: Display scaler, NEON and scalar
+        if: ${{ !cancelled() }}
+        run: bash drivers/pipadod/tools/scaletest/run.sh "$RUNNER_TEMP/scale"
+
+  installer-check:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: check-host.ps1 tests (Windows PowerShell 5.1)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/installer/test-check-host.ps1
