@@ -112,8 +112,7 @@ Each point below is backed by a log or report from this project; where something
   [msi-gic-frame](docs/findings/msi-gic-frame.md)
 - **Clean shutdown and restart.** Windows' kernel reset path clashed with the hypervisor and ended every shutdown in a
   blue screen (0xA0). A changed boot-time patch in our UEFI image fixed it (2026-12-19).
-- **Own PEP with switchable modules.** A small PEP of our own;
-  every new module (RPMh read, TSENS cap, EPSS) ships disabled and is turned on one switch per boot.
+- **Own PEP with switchable modules.** A small PEP of our own; every new module (RPMh read, TSENS cap, EPSS) ships disabled and is turned on one switch per boot.
   [pep](docs/findings/pep.md)
 - **Modern Standby** enters and resumes on the daily image. Deep platform idle (DRIPS) has not
   been reached, and sleep with Wi-Fi is not tested.
@@ -147,7 +146,7 @@ cannot afford to lose. Read [docs/SAFETY.md](docs/SAFETY.md).
 
 For one session, after it is started by hand. See [the status](#status) and [the report](docs/boot-reports/gpu.md). It is
 not a driver to install and forget: it does not start by itself, has not been tested through sleep, and only listed programs
-may use it. Earlier versions of this page said that no GPU driver was possible yet; that changed on 2026-12-22.
+may use it.
 
 ### Can I play games on it?
 
