@@ -16,6 +16,8 @@ Run inside Windows 11 ARM64 on the tablet, from `cmd` or Windows PowerShell 5.1 
 
 Note: the `.ps1` files are stored with LF line endings here; Windows PowerShell accepts them, but the maintainer's boot kits convert every payload to ASCII + CRLF and check it with `host/payload-lint.sh` before it is copied to the Windows disk.
 
+`installer/check-host.ps1` is the first, harmless part of a future installer: it checks that a PC is ready and installs nothing. See `installer/README.md`.
+
 ## Linux host side (`host/`)
 
 | Tool | What it does | Writes? |
