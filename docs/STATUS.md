@@ -12,7 +12,7 @@ In Windows, on one tablet. The date in each line is the day of the test that sho
 | **Speakers** | 2026-12-17 | All four, clean up to 100 % by ear, with test tone and music. Still clean on 2026-12-28. [Report](boot-reports/sound.md) |
 | **Microphone** | 2026-12-20 | One short test: a 10-second recording was audible and normal. Off by default. [Report](boot-reports/microphone.md) |
 | Touch | 2026-12-28 | Multi-touch; the touch keyboard opens on a tap |
-| Wi-Fi | 2026-12-28 | Wi-Fi client and mobile hotspot: works (checked by the owner). The client starts by itself. Needs our UEFI image and a Qualcomm driver that is not included |
+| Wi-Fi | 2026-12-29 | Wi-Fi client and mobile hotspot: works (checked by the owner on 2026-12-28). Since 2026-12-29 the Wi-Fi driver is set to start together with Windows: the first of five planned checks passed, SSH answered about 70 s after the start instead of about 114 s. Needs our UEFI image and a Qualcomm driver that is not included |
 | Bluetooth headphones (A2DP) | 2026-12-04 | More than 60 minutes together with Wi-Fi. The radio starts by itself, last checked on 2026-12-26 |
 | Automatic rotation | 2026-12-28 | **Only while the GPU driver runs**; without it, no. [Report](boot-reports/sensors.md) |
 | Light sensor | 2026-12-26 | One test: 135 readings from 0 to 4361 lux |
@@ -37,7 +37,7 @@ In Windows, on one tablet. The date in each line is the day of the test that sho
 
 ## Not yet
 
-- Video decoding in hardware: only a first read-only probe has run (2026-12-28). Video in Edge plays, decoded by the processor
+- Video decoding in hardware: no video is decoded yet. On 2026-12-29 the video block (Venus) answered in Windows for the first time: its version register read `6010000A`, and after the read everything was put back as it was. Video in Edge plays, decoded by the processor
 - Cameras and flashlight: drivers built, not shown to work
 - Automatic brightness
 - Bluetooth headset microphone
