@@ -25,9 +25,11 @@ inactive slot and `userdata` are never touched, so the Android side stays intact
 
 ## Where do I get the drivers?
 
-Our drivers build from source in this repository. The Qualcomm platform and Wi-Fi drivers, the UEFI base image and the
-firmware (Wi-Fi/BT board data, DSP firmware, calibration, GPU microcode) come from your own device or the sources listed
-in [docs/BUILDING.md](BUILDING.md#6-third-party-pieces-you-need-for-a-working-system); none of it is in this repository.
+Our drivers build from source in this repository. The Qualcomm platform and Wi-Fi drivers and the firmware (Wi-Fi/BT
+board data, DSP firmware, calibration, GPU microcode) come from your own device or the sources listed in
+[docs/BUILDING.md](BUILDING.md#6-third-party-pieces-you-need-for-a-working-system); the UEFI base image is a community
+Mu-Silicium build you obtain from its publisher ([docs/BUILDING.md](BUILDING.md#4-uefi-modules-uefi)). None of it is in
+this repository.
 
 ## What works with the GPU today?
 
