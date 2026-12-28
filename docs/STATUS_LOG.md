@@ -150,7 +150,7 @@ Where an older claim was later withdrawn by the independent review of 2026-12-02
 
 - **[maintainer]** Boot 5: with TDM data delay 0 both sides crackle at 10 %.
 - **[maintainer]** Boot 6: **`pipa-audio` 1.0.6.6 (TDM clock attribute 4 instead of 1) is clean at all levels up to 100 %, both sides.** See [boot-reports/sound.md](boot-reports/sound.md).
-- **[hw]** Boot 7: `pipapep` 3.0.0.35 runs with clean music; the clock equals real time at start. Every shutdown now ends in bugcheck 0xA0.
+- **[hw]** Boot 7: `pipapep` 3.0.0.35 runs with clean music; the clock equals real time at start. (The clock chip had lost its count on 2026-12-06; the offset file was rewritten before this boot.) Every shutdown now ends in bugcheck 0xA0.
 - **[hw]** Boot 8: `pipa-audio` 1.0.7.6 and `pipa-sensors` installed. **[maintainer]** The touch keyboard appears when a text field is tapped, after a Windows setting was changed.
 - **[hw]** Boot 9: **accelerometer and gyroscope deliver live data**; magnetometer and proximity give none. The microphone passes an internal hardware check on both channels. The first pen-charging stage passes (hall sensor events, no power switched on).
 - **[hw]** Windows reports the ordinary display as type "other", not as a built-in panel; automatic rotation is not available with it.

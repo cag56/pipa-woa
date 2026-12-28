@@ -7,14 +7,15 @@ history is in [docs/STATUS_LOG.md](docs/STATUS_LOG.md).
 
 ## [Unreleased]
 
-First public version: code and documents. No ready-made drivers and no installer.
+This version: code and documents. No ready-made drivers and no installer.
 
 ### Added
 
-- **Sound**: `pipa-audio`, derived from `woa-pipa-v2` and `windows_oem_xiaomi_elish`. Four speakers, clean at all levels.
+- **Sound**: `pipa-audio` (origin in [THIRD_PARTY.md](THIRD_PARTY.md)). Four speakers, clean at all levels.
 - **Pen**: Xiaomi Smart Pen 2 in `pipaprobe`, with pressure and buttons.
 - **Sensors**: `pipa-sensors`: accelerometer, gyroscope, light sensor.
-- **GPU (experimental, started by hand)**: Adreno 650 driver from the SharkyWoA line, Direct3D 11 through DXVK and Turnip.
+- **GPU (experimental, started by hand)**: Adreno 650 driver with Direct3D 11 (origin in
+  [THIRD_PARTY.md](THIRD_PARTY.md)).
   Best run 73 minutes on 2026-12-28.
 - **Automatic rotation**, only while the GPU driver runs.
 - **Microphone (one short test)**: off by default.

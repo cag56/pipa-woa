@@ -12,7 +12,6 @@ Start with the [project README](../README.md), then read [SAFETY.md](SAFETY.md) 
 | [../CHANGELOG.md](../CHANGELOG.md) | Release history in Keep a Changelog format |
 | [boot-reports/](boot-reports/README.md) | Test reports, by topic and by boot, with evidence |
 | [../THIRD_PARTY.md](../THIRD_PARTY.md) | Where every part comes from, and its licence |
-| [RELATED.md](RELATED.md) | Other Windows projects for this and similar devices |
 | [findings/](findings/) | Technical write-ups: SMMU under the hypervisor, BDF-to-SID table, PEP, charging, Wi-Fi, Bluetooth, CPU frequencies |
 
 Other entry points: [drivers/](../drivers/README.md) (one README per driver, same layout),

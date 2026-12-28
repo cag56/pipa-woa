@@ -60,7 +60,7 @@ own loader, `pipadsp`, one read-only step at a time. On 11 December it wrote its
 12 December the attempt to start the DSP stopped at the driver's own gate, because a registry write had failed early in
 the start.
 
-On 14 December the direction changed. Other projects had already solved much of this: instead of finishing our own loader,
+On 14 December the direction changed. Instead of finishing our own loader,
 we took the audio driver of `woa-pipa-v2` and adapted it.
 
 ## 16 to 19 December: pen, sound, sensors
@@ -89,7 +89,7 @@ The GPU driver failed to load that evening.
 **21 December.** A start value in the registry had stopped the driver. With that fixed, the GPU's power controller ran
 under Windows for the first time that night, and then the GPU core had power.
 
-**22 December.** The step that had stopped other attempts, leaving the GPU's secure mode, worked with the signed shader from the
+**22 December.** The hardest step, leaving the GPU's secure mode, worked with the signed shader from the
 tablet's own firmware. By noon the first Vulkan and Direct3D 11 programs had run on the GPU, with correct results. In
 the evening the GPU drew the Windows desktop for about a minute, until the picture was turned and froze. A watchdog gave
 the screen back to the old driver without a restart.
@@ -97,8 +97,8 @@ the screen back to the old driver without a restart.
 **23 and 24 December.** Fifteen minutes of desktop, many stops by our own limits, and then a full pass with the GPU also
 copying the frames. The panel turned out to run at 120 Hz already.
 
-**24 December, afternoon.** Another change of direction. The GPU work published by nishant713 and JopangJovan, based on
-SharkyWoA's driver, was further along than ours. We made it the main path and kept our first driver as a reserve.
+**24 December, afternoon.** Another change of direction. We moved to the GPU driver published by nishant713 and
+JopangJovan, which is based on SharkyWoA's, and adapted it to this tablet. Our earlier driver stayed as a reserve.
 
 **25 December.** The new driver passed its first tests, then 30 minutes of desktop with all four orientations. The
 Windows brightness slider changed the real backlight for the first time.

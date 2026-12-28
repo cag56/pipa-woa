@@ -3,14 +3,14 @@
 Windows 11 for ARM on the Xiaomi Pad 6 (`pipa`, Snapdragon 870 / SM8250), with our own UEFI modules, ACPI tables and
 drivers. Windows is started from a computer with `fastboot boot`: the start image lives in memory and is never flashed.
 
-Touch, pen, sound, Wi-Fi, Bluetooth headphones, charging and the motion sensors work. The GPU draws the Windows desktop
-too, but it has to be started by hand and is not ready for daily use.
+Pen, speakers, touch, Wi-Fi, Bluetooth headphones and charging work, and the microphone has passed a short test. The GPU
+draws the Windows desktop too, but it has to be started by hand and is not ready for daily use.
 
 > **This is a first version: code and documents only.** There are no ready-made drivers, no start image and no installer
 > yet. It is experimental work on a single tablet, without any promise of support. It can make your tablet unusable or
 > destroy your data. Read [the risks](#risks) first.
 
-**Read on:** [Status](#status) · [What does not work](#what-does-not-work) · [Build](#how-to-build) · [Risks](#risks) ·
+**Read on:** [Status](#status) · [Not yet](#not-yet) · [Build](#how-to-build) · [Risks](#risks) ·
 [Journey](docs/JOURNEY.md) · [Roadmap](docs/ROADMAP.md) · [FAQ](#faq) · [Thanks](#thanks) · [All documents](docs/README.md)
 
 ## Photos
@@ -26,32 +26,51 @@ Photos will be added here. Planned:
 
 ## Status
 
-As of **2026-12-28**, on one tablet. "Works" means it was seen working on the tablet more than once, or checked by a log.
-"Partly" means it works with a limit that matters, or was seen only once. The date is the last check or the test behind the
-line.
+In Windows, on one tablet, as of **2026-12-28**. The date is the day of the test that shows it.
 
-| Part | State | Date | Details |
-|---|---|---|---|
-| Start and shutdown | **Works** | 2026-12-28 | Every start needs a computer and `fastboot boot`. Shutdown without a blue screen since 2026-12-19 |
-| Touch | **Works** | 2026-12-28 | Multi-touch, own driver `pipaprobe`. The touch keyboard opens on a tap |
-| Pen (Xiaomi Smart Pen 2) | **Works** | 2026-12-16 | Drawing, pressure, buttons. No pen charging, palm rejection off. [Report](docs/boot-reports/pen.md) |
-| Speakers | **Works** | 2026-12-28 | Four speakers, clean at all levels. [Report](docs/boot-reports/sound.md) |
-| Wi-Fi | **Works** | 2026-12-28 | Starts by itself. Needs our UEFI image and a Qualcomm driver that is not included. Sleep with Wi-Fi not tested |
-| Bluetooth | **Works** | 2026-12-26 | Headphones (A2DP), last heard on 2026-12-05; the radio starts by itself. No headset microphone |
-| Charging | **Works** | 2026-12-05 | 5 V only: about 14 W from the charger, 9.8 W measured into the battery. [Report](docs/boot-reports/a3.md) |
-| Battery readings | **Works** | 2026-12-28 | Level, voltage, current, temperature |
-| Processor speed | **Works** | 2026-12-04 | All cores reach their maximum, with a temperature limiter. Own power plugin `pipapep` |
-| USB (host) | **Works** | 2026-11-30 | Hub, keyboard, storage, phone tethering |
-| Buttons | **Works** | 2026-12-03 | Power and volume |
-| Clock without network | **Works** | 2026-12-17 | Correct at start. After a full discharge the offset must be written again by hand |
-| Brightness | **Partly** | 2026-12-25 | Own driver `pipabl`, set by a script. The Windows slider works only with the GPU driver |
-| Accelerometer, gyroscope | **Works** | 2026-12-25 | Live data. [Report](docs/boot-reports/sensors.md) |
-| Light sensor | **Partly** | 2026-12-26 | Readings in one test. Automatic brightness not tried |
-| Automatic rotation | **Partly** | 2026-12-28 | **Only with the GPU driver**, checked by the maintainer. Without the GPU driver: no |
-| Microphone | **Partly** | 2026-12-20 | One 10-second recording was normal. Off by default since then. [Report](docs/boot-reports/microphone.md) |
-| GPU (Adreno 650) | **Partly** | 2026-12-28 | **Started by hand, not for daily use.** Best run: 73 minutes, 20,501 frames, no hang. [Report](docs/boot-reports/gpu.md) |
-| Fast memory (2736 MHz) | **Partly** | 2026-12-28 | Longest runs 47 minutes, and 26 minutes together with the GPU. Switched on by hand, ends with the session |
-| Sleep | **Partly** | 2026-12-11 | Goes to sleep and wakes up, but uses far too much power: no real deep sleep |
+### Works
+
+| Part | Date | What was seen |
+|---|---|---|
+| **Pen** (Xiaomi Smart Pen 2) | 2026-12-16 | Draws, with pressure and buttons. Palm rejection is off. [Report](docs/boot-reports/pen.md) |
+| **Speakers** | 2026-12-17 | All four, clean up to 100 % by ear, with test tone and music. Still clean on 2026-12-28. [Report](docs/boot-reports/sound.md) |
+| **Microphone** | 2026-12-20 | One short test: a 10-second recording was audible and normal. Off by default. [Report](docs/boot-reports/microphone.md) |
+| Touch | 2026-12-28 | Multi-touch; the touch keyboard opens on a tap |
+| Wi-Fi | 2026-12-28 | Starts by itself. Needs our UEFI image and a Qualcomm driver that is not included |
+| Bluetooth headphones (A2DP) | 2026-12-04 | More than 60 minutes together with Wi-Fi. The radio starts by itself, last checked on 2026-12-26 |
+| Automatic rotation | 2026-12-28 | **Only while the GPU driver runs**; without it, no. [Report](docs/boot-reports/sensors.md) |
+| Light sensor | 2026-12-26 | One test: 135 readings from 0 to 4361 lux |
+| Accelerometer, gyroscope | 2026-12-25 | Live data |
+| Windows brightness slider | 2026-12-25 | **Only with the GPU driver**, tried in one session. Otherwise a script sets the brightness |
+| Charging | 2026-12-05 | 5 V, input limit about 14 W; 9.8 W measured into the battery for 10 minutes. [Report](docs/boot-reports/a3.md) |
+| Battery readings | 2026-12-28 | Level and temperature; voltage and current were checked on 2026-12-05 |
+| Clock without a network | 2026-12-17 | Correct at start. If the clock chip loses its count, a file must be rewritten by hand; this happened once, on 2026-12-06 |
+| Power and volume buttons | 2026-12-03 | Checked by the maintainer |
+| USB host | 2026-12-17 | Keyboard (2026-12-17), phone tethering (2026-11-29), hub (November). Storage: the driver is there, but we have no dated test |
+| GPU: desktop, Explorer, Edge, one x64 test program | 2026-12-28 | **Started by hand for one session, not for daily use.** [Report](docs/boot-reports/gpu.md) |
+| Processor speed | 2026-12-04 | All cores reach their maximum, with a temperature limiter |
+| Shutdown and restart | 2026-12-28 | Without a blue screen since 2026-12-19. Every start needs a computer and `fastboot boot` |
+
+### Partly
+
+| Part | Date | What is missing |
+|---|---|---|
+| Pen charging | 2026-12-20 | Works in Linux on this tablet (2026-12-16). In Windows the charger chip answers; charging itself is not tested yet |
+| Sleep | 2026-12-11 | Goes to sleep and wakes up; deep idle is not reached. Sleep with Wi-Fi is not tested |
+| Fast memory (2736 MHz) | 2026-12-28 | Switched on by hand, ends with the session. 26 minutes together with the GPU |
+
+### Not yet
+
+- Video decoding in hardware: prepared, never run
+- Cameras and flashlight: drivers built, not shown to work
+- Automatic brightness
+- Bluetooth headset microphone
+- Fast charging (9 V): not planned
+- The GPU starting by itself
+- Direct3D 12, Direct3D 9, OpenGL and games on the GPU: no ordinary program has used them on the tablet
+- Magnetometer and proximity sensor: no data
+- Keyboard cover
+- Starting without a computer
 
 ### The GPU in one paragraph
 
@@ -59,17 +78,6 @@ On 2026-12-28 the GPU drew the Windows desktop, the Start menu, the touch keyboa
 for 73 minutes: 20,501 frames, no hang, up to 670 MHz, with memory at 2736 MHz for the last 26 minutes. Only programs on a
 list may use it. After a restart Windows is back on the ordinary, unaccelerated display. The
 patches in [gpu/](gpu/) are those of that run. Newer builds exist but have never run on the tablet.
-
-## What does not work
-
-- **Video decoding in hardware**: only prepared; no such driver has run.
-- **Cameras and flashlight**: drivers were built, none has been shown to work on the tablet.
-- **Magnetometer and proximity sensor**: no data.
-- **Direct3D 12, Direct3D 9, OpenGL and games** on the GPU: files exist, but no ordinary program has used them on the tablet.
-- **Fast charging at 9 V**: not supported and not planned.
-- **Charging the pen, headset microphones, the keyboard cover.**
-- **Deep sleep.**
-- **Starting without a computer.**
 
 ## How to build
 
@@ -92,7 +100,7 @@ versions. You will **not** get a working Windows tablet from that alone. You wou
 
 ---
 
-## What makes this port different
+## How the main parts work
 
 Each point below is backed by a log or report from this project; where something is not proven yet, it says so.
 
@@ -107,7 +115,7 @@ Each point below is backed by a log or report from this project; where something
   [msi-gic-frame](docs/findings/msi-gic-frame.md)
 - **Clean shutdown and restart.** Windows' kernel reset path clashed with the hypervisor and ended every shutdown in a
   blue screen (0xA0). A changed boot-time patch in our UEFI image fixed it (2026-12-19).
-- **Own PEP with switchable modules.** Instead of the Qualcomm PEP (not usable on this device), a small PEP of our own;
+- **Own PEP with switchable modules.** A small PEP of our own;
   every new module (RPMh read, TSENS cap, EPSS) ships disabled and is turned on one switch per boot.
   [pep](docs/findings/pep.md)
 - **Modern Standby** enters and resumes on the daily image. Deep platform idle (DRIPS) has not
@@ -194,7 +202,7 @@ scripts). They are explained in [docs/README.md](docs/README.md#jargon).
 ```mermaid
 flowchart TD
     FB["fastboot boot (image in RAM, nothing flashed)"] --> UEFI
-    subgraph UEFI["UEFI: Mu-Silicium base + our DXE modules"]
+    subgraph UEFI["UEFI: community base image + our DXE modules"]
         RTC["PipaRtcInfoDxe / PipaRtcTimeDxe<br/>RTC time"]
         VREG["PipaVregDxe<br/>RPMh vote for the Wi-Fi/BT rail"]
         PCIE["PipaPcieDxe (r13)<br/>PCIe0 link, SMMU routing,<br/>BDF→SID table, SSDT PIPAPCI0"]
@@ -231,7 +239,7 @@ flowchart TD
 | [.github/](.github/) | CI workflows, issue and pull request templates | MIT |
 | [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) | release history, how to contribute, what never to post | MIT |
 | [drivers/](drivers/) | Our Windows drivers: `pipaprobe` (touch, pen), `pipapep` (power), `pipabl` (backlight), `pipachg` (charging), `pipasmmu`, `pipaaw`, `pipadsp`, INF-only USB packages | MIT |
-| [drivers/pipa-audio](drivers/pipa-audio/), [drivers/pipa-sensors](drivers/pipa-sensors/), [drivers/pipa-common](drivers/pipa-common/) | Sound and sensors, derived from elish and woa-pipa-v2 | BSD-2-Clause-Patent |
+| [drivers/pipa-audio](drivers/pipa-audio/), [drivers/pipa-sensors](drivers/pipa-sensors/), [drivers/pipa-common](drivers/pipa-common/) | Sound and sensors; origin in [THIRD_PARTY.md](THIRD_PARTY.md) | BSD-2-Clause-Patent |
 | [gpu/](gpu/) | GPU: our patches, build scripts, and a script that fetches the public base | AGPL-3.0-or-later |
 | [drivers/pipadod](drivers/pipadod/) | display-only WDDM driver, fork of the Microsoft KMDOD sample | MS-PL |
 | [uefi/](uefi/) | our DXE modules (`PipaRtcPkg`), image patch tools, tests | MIT |
@@ -255,7 +263,7 @@ notices stay with it; the exact list is in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 | Project | What we owe to it |
 |---|---|
-| [nishant713/woa-pipa-v2](https://github.com/nishant713/woa-pipa-v2) | The first public Windows work on this tablet, the audio driver we adapted, and the Adreno 650 work our GPU driver builds on |
+| [nishant713/woa-pipa-v2](https://github.com/nishant713/woa-pipa-v2) | Public Windows work on this tablet, the audio driver we adapted, and the Adreno 650 work our GPU driver builds on |
 | [lgs3137/windows_oem_xiaomi_elish](https://github.com/lgs3137/windows_oem_xiaomi_elish) | Audio and sensor drivers for the Xiaomi Pad 5 Pro, the origin of ours, and the base of our first GPU driver |
 | [SharkyWoA](https://github.com/SharkyWoA) | The Adreno 740 driver for Windows (kernel driver, Mesa, DXVK and VKD3D parts), from which our GPU driver descends |
 | [JopangJovan/windows_oem_xiaomi_umi](https://github.com/JopangJovan/windows_oem_xiaomi_umi) | The Adreno 650 version for the Xiaomi Mi 10, and a reference for audio and sensors |
@@ -298,7 +306,7 @@ notices stay with it; the exact list is in [THIRD_PARTY.md](THIRD_PARTY.md).
 [scx110a/xiaomi-elish-driver-pack](https://github.com/scx110a/xiaomi-elish-driver-pack),
 woa-alioth by bubblegg and instantnoodle-woa by Evsio0n.
 
-More about these projects: [docs/RELATED.md](docs/RELATED.md). If you are missing here, or would like to be named differently, please open an issue.
+If you are missing here, or would like to be named differently, please open an issue.
 
 ## How to follow
 
@@ -314,7 +322,7 @@ The full list, part by part, is in [THIRD_PARTY.md](THIRD_PARTY.md).
 | Part | License |
 |---|---|
 | Code (drivers/, uefi/, acpi/, tools/), except the rows below | MIT, Copyright (c) 2026 cag56. See [LICENSE](LICENSE) |
-| [drivers/pipa-audio](drivers/pipa-audio/), [drivers/pipa-sensors](drivers/pipa-sensors/), [drivers/pipa-common](drivers/pipa-common/) | BSD-2-Clause-Patent (derived from windows_oem_xiaomi_elish and woa-pipa-v2) |
+| [drivers/pipa-audio](drivers/pipa-audio/), [drivers/pipa-sensors](drivers/pipa-sensors/), [drivers/pipa-common](drivers/pipa-common/) | BSD-2-Clause-Patent (derived work, origin in [THIRD_PARTY.md](THIRD_PARTY.md)) |
 | [gpu/](gpu/) | AGPL-3.0-or-later |
 | Documentation (docs/) | CC BY 4.0. See [docs/LICENSE](docs/LICENSE) |
 | [drivers/pipadod](drivers/pipadod/) | MS-PL (derived from the Microsoft KMDOD sample). See [drivers/pipadod/LICENSE](drivers/pipadod/LICENSE) and `NOTICE` |

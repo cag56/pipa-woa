@@ -32,6 +32,6 @@ The pen charges wirelessly on the edge of the tablet through a separate chip (NU
 | 2026-12-20 | The same with the check command Linux sends first | Pass: checksum 0x66, version 0x11 after 325 ms **[log]** |
 | - | Switch the charging coil on | **Never attempted** |
 
-Charge the pen in Android.
+In Linux on this tablet the pen charges: from 3 % to 92 % on 2026-12-16 **[log]**. Charge it there or in Android.
 
 Related: [status log](../STATUS_LOG.md), [drivers/pipaprobe](../../drivers/pipaprobe/).
