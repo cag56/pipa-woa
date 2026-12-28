@@ -16,6 +16,8 @@ on:
       - 'uefi/tools/tests/**'
       - 'tools/host/tests/**'
       - 'drivers/pipadod/tools/tests/**'
+      - 'uefi/patcher/pipa_uefi_patch.py'
+      - 'uefi/patcher/chain.json'
       - 'uefi/patcher/tests/test_refusals.py'
       - '.github/workflows/host-tests.yml'
   pull_request:
@@ -29,6 +31,8 @@ on:
       - 'uefi/tools/tests/**'
       - 'tools/host/tests/**'
       - 'drivers/pipadod/tools/tests/**'
+      - 'uefi/patcher/pipa_uefi_patch.py'
+      - 'uefi/patcher/chain.json'
       - 'uefi/patcher/tests/test_refusals.py'
       - '.github/workflows/host-tests.yml'
 
