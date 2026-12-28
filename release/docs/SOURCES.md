@@ -25,7 +25,7 @@ The release package is private; if it is ever made public, every row marked unkn
 | **ios-umi** (qcom-toolbox) | github.com/qcom-toolbox/ios-umi | Reference for SM8250 (Mi 10) bring-up | unknown |
 | **QualcommPEP** (NikkaGames) | github.com/NikkaGames/QualcommPEP | Reference for PEP structure; our `pipapep` is a separate implementation and is NOT in v0.1 | MIT file present in the v2 copy; upstream not checked |
 | xiaomi-pipa-firmware (pipa-mainline) | github.com/pipa-mainline/xiaomi-pipa-firmware | Reference for the firmware set (kept in a local third-party folder, not in git) | unknown; vendor blobs |
-| Others in the private index (`plans/third-party-index.md`): UsbNabu, nabu-charger, NabuPen-Windows, alioth-woa-drivers, NabuPrimeCore, woa-pipa (DevEslam1), renegade-apollo, device_xiaomi_pipa (LineageOS), xiaomi-elish-driver-pack, libssc, hexagonrpc, Mu-Silicium, windows_silicon_qcom_kona, Project-Aloha nabu, MiPad5-Drivers, mesa, Xiaomi-fix-battery-one-percent, hackios umi, windows-driver-samples | see the index | Read-only references; nothing from them is in the v0.1 package | not checked, per project |
+| Others: UsbNabu, nabu-charger, NabuPen-Windows, alioth-woa-drivers, NabuPrimeCore, woa-pipa (DevEslam1), renegade-apollo, device_xiaomi_pipa (LineageOS), xiaomi-elish-driver-pack, libssc, hexagonrpc, Mu-Silicium, windows_silicon_qcom_kona, Project-Aloha nabu, MiPad5-Drivers, mesa, Xiaomi-fix-battery-one-percent, hackios umi, windows-driver-samples | see the index | Read-only references; nothing from them is in the v0.1 package | not checked, per project |
 | Mu-Silicium | github.com/Project-Silicium/Mu-Silicium | UEFI base our images are built on (images not in this package) | not checked |
 
 ## Vendor files (never in git)

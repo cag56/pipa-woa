@@ -11,13 +11,11 @@ Requirements: Visual Studio 2022 with the ARM64 build tools, Windows Driver Kit 
 helper checks.
 
 ```bat
-msbuild drivers\pipabl\pipabl.vcxproj     /p:Configuration=Release /p:Platform=ARM64 /p:SignMode=Off
-msbuild drivers\pipaaw\pipaaw.vcxproj     /p:Configuration=Release /p:Platform=ARM64 /p:SignMode=Off
-msbuild drivers\pipasmmu\pipasmmu.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:SignMode=Off
-msbuild drivers\pipadsp\pipadsp.vcxproj   /p:Configuration=Release /p:Platform=ARM64 /p:SignMode=Off
+msbuild drivers\pipabl\pipabl.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:SignMode=Off
 ```
 
-`pipachg`, `pipaprobe` and `pipapep` build the same way from their own folders.
+The same command, with the name changed in both places, builds `pipaprobe`, `pipapep`, `pipachg`, `pipasmmu`, `pipaaw`, `pipadsp`,
+`pipa-audio` and `pipa-sensors`. The sensors also need the small device tool [tools/pipa-rootdev](../tools/pipa-rootdev/).
 
 Then create a catalog for each package with `Inf2Cat /driver:<folder> /os:10_CO_ARM64`, and sign the `.sys` and `.cat` with a
 test certificate **that you make yourself**. This repository offers none, and you should not install anybody else's
@@ -32,9 +30,17 @@ built drivers.
 The INF-only packages in `drivers/inf-only/` contain no code: they bind inbox Windows drivers (USB hub, HID, storage,
 RNDIS/NCM) to device IDs that the stock image does not index. They only need `Inf2Cat` and a test signature.
 
-Host tests (Linux, no hardware): `bash drivers/pipasmmu/tests/run.sh`, `python3 -I drivers/pipadsp/test/dspmut.py`.
+Host tests run on Linux without the tablet:
 
-`pipapep` (PEP) and `pipaprobe` (touch/pen) sources are in `drivers/pipapep` and `drivers/pipaprobe`.
+```sh
+bash drivers/pipaprobe/tests/run.sh
+bash drivers/pipapep/test/run.sh
+bash drivers/pipachg/test/run.sh
+bash drivers/pipasmmu/tests/run.sh
+bash drivers/pipa-audio/tests/run.sh
+bash drivers/pipa-sensors/tests/run.sh
+python3 -I drivers/pipadsp/test/dspmut.py
+```
 
 ## 2. Sound and sensors
 

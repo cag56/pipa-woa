@@ -44,7 +44,7 @@ In Windows, on one tablet, as of **2026-12-28**. The date is the day of the test
 | Windows brightness slider | 2026-12-25 | **Only with the GPU driver**, tried in one session. Otherwise a script sets the brightness |
 | Charging | 2026-12-05 | 5 V, input limit about 14 W; 9.8 W measured into the battery for 10 minutes. [Report](docs/boot-reports/a3.md) |
 | Battery readings | 2026-12-28 | Level and temperature; voltage and current were checked on 2026-12-05 |
-| Clock without a network | 2026-12-17 | Correct at start. If the clock chip loses its count, a file must be rewritten by hand; this happened once, on 2026-12-06 |
+| Clock without a network | 2026-12-17 | Correct at start. If the clock chip loses its count, a file must be rewritten by hand (last needed after 2026-12-06) |
 | Power and volume buttons | 2026-12-03 | Checked by the maintainer |
 | USB host | 2026-12-17 | Keyboard (2026-12-17), phone tethering (2026-11-29), hub (November). Storage: the driver is there, but we have no dated test |
 | GPU: desktop, Explorer, Edge, one x64 test program | 2026-12-28 | **Started by hand for one session, not for daily use.** [Report](docs/boot-reports/gpu.md) |
@@ -76,13 +76,13 @@ In Windows, on one tablet, as of **2026-12-28**. The date is the day of the test
 
 On 2026-12-28 the GPU drew the Windows desktop, the Start menu, the touch keyboard, Explorer, Edge and one x64 test program
 for 73 minutes: 20,501 frames, no hang, up to 670 MHz, with memory at 2736 MHz for the last 26 minutes. Only programs on a
-list may use it. After a restart Windows is back on the ordinary, unaccelerated display. The
-patches in [gpu/](gpu/) are those of that run. Newer builds exist but have never run on the tablet.
+list may use it. After a restart Windows is back on the ordinary, unaccelerated display.
+The patches in [gpu/](gpu/) are those of that run. Newer builds exist but have never run on the tablet.
 
 ## How to build
 
-You can build our drivers and UEFI modules from this repository, and the GPU driver from our patches and a public base; [docs/BUILDING.md](docs/BUILDING.md) has the steps and
-versions. You will **not** get a working Windows tablet from that alone. You would also need:
+You can build our drivers and UEFI modules from this repository, and the GPU driver from our patches and a public base.
+[docs/BUILDING.md](docs/BUILDING.md) has the steps and versions. You will **not** get a working Windows tablet from that alone. You would also need:
 
 - Windows 11 ARM64 in test-signing mode, and a test certificate that you make yourself (this repository offers none);
 - a UEFI base image for this tablet, which is not included;
