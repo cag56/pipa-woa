@@ -61,7 +61,15 @@ The submodules of DXVK are pinned in `build/build-libraries.sh`.
 
 ## What was proven, 28 Dec 2026
 
-@@PROOF@@
+- **Source.** `fetch-source.sh`, run from a clean clone of this repository, takes the base from its public address and gives exactly the
+  tree the driver of 28 Dec 2026 was built from. Compared: the git tree hashes, for the kernel driver (`d445142e...`), for the D3D11
+  library, for the Vulkan library and for the shared patches. The script stops on any difference.
+- **Kernel driver.** `build-kernel.sh` on that source gives `Adreno650.sys` with sha256 `57562aad...`. It is byte for byte the driver file
+  that ran on the tablet on 28 Dec 2026, apart from the test signature and the checksum field that signing changes. The INF is equal too.
+- **Host tests.** The 19 host tests of the kernel driver pass on that source.
+- **Libraries.** The rebuild of the two libraries (D3D11, Vulkan) from the fetched source has **not been confirmed yet**; only their source
+  trees are. `build-libraries.sh` compares its result with the sha256 of the files that ran and says SAME or DIFFERENT.
+- **Not checked.** The builds used compilers that were already on the build computer; a fresh download with `toolchain.py` was not repeated.
 
 ## State
 
