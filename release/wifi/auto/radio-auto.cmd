@@ -1,7 +1,7 @@
 @echo off
 rem radio-auto.cmd - task \pipa\radio-auto (SYSTEM, start of Windows plus 20 s). Plan: research/big-20261203/wifi-sleep-autostart-plan.md parts 3 to 5.
 rem Order: switches OFF and DISABLED, Fails, clean end of the last boot with autostart, then the BT branch, then the Wi-Fi branch.
-rem Owner decision TG 2370: the consent word for the Wi-Fi branch is permanent, ONLY with: SMMU RESULT=OK and BDF_OK of THIS boot,
+rem The consent word for the Wi-Fi branch is permanent, ONLY with: SMMU RESULT=OK and BDF_OK of THIS boot,
 rem   an unclean last boot with autostart (41, 6008, 1001, WHEA, new dump, no 6006 after it) turns the autostart off as the file DISABLED until rearm,
 rem   C:\pipa\auto\OFF = all off (BT and Wi-Fi), C:\pipa\auto\WIFI_OFF = Wi-Fi only off, Start=4 on disk always (guard and off-wifi.cmd of s9).
 rem Modes: no argument = the task run. sigs = save the baseline of events and dumps now (k1 and rearm).
@@ -75,7 +75,7 @@ rem ---- BT branch, plan 4.3
 call :bt
 call :log "BT=%BTR% after %BTN% polls"
 
-rem ---- BTAG: HFP off for all BT devices (owner TG 2481), check every run
+rem ---- BTAG: HFP off for all BT devices, check every run
 call :btag
 
 rem ---- Wi-Fi branch, plan 3.2 to 3.4
@@ -175,7 +175,7 @@ rem disable WHY : the file DISABLED, only rearm.cmd of the owner removes it
 >"%A%\DISABLED" echo BOOTID=%CB%
 >>"%A%\DISABLED" echo WHY=%~1
 >>"%A%\DISABLED" echo The owner decides. rearm.cmd REARM or delete this file.
-rem TG 2532: DISABLED also takes back wifi-arm: WIFI_OFF again (copy of wifi-arm, else a new file); Wi-Fi only after rearm and a new wifi-arm
+rem DISABLED also takes back wifi-arm: WIFI_OFF again (copy of wifi-arm, else a new file); Wi-Fi only after rearm and a new wifi-arm
 if not exist "%A%\WIFI_OFF" if exist "%AO%\wifi_off.bak" copy /y "%AO%\wifi_off.bak" "%A%\WIFI_OFF" >nul
 if not exist "%A%\WIFI_OFF" >"%A%\WIFI_OFF" echo The Wi-Fi branch of radio-auto is off again: DISABLED. wifi-arm only after rearm.
 if not exist "%A%\WIFI_OFF" call :log "DISABLED: WIFI_OFF could not be written back"
@@ -324,7 +324,7 @@ findstr /i /c:"UART_H4" "%~1" >nul
 if not errorlevel 1 set "CH=1"
 exit /b 0
 
-rem ================= BTAG (owner TG 2481) =================
+rem ================= BTAG =================
 rem HFP is off for ALL BT devices through the service Bluetooth Audio Gateway BTAGService Start=4 (k1 sets it once, with a backup).
 rem Every run only checks it and logs BTAG=. Windows Update may set it back: then Disabled again, but never with the file HFP_KEEP (hfp-on.cmd).
 :btag
@@ -426,7 +426,7 @@ if not "%OS%"=="BEGIN" set "WR= BEGIN_not_written" & exit /b 0
 call :fails 1 WIFI
 if errorlevel 1 set "WHY=Fails could not be written" & goto :wfail
 set "WIFR=FAIL"
-call "%C%" say "radio-auto: BEGIN and Fails=1, G5 smmu-run readmin with the consent word of TG 2370"
+call "%C%" say "radio-auto: BEGIN and Fails=1, G5 smmu-run readmin with the consent word (permanent, see radio-auto.cmd)"
 call "%SR%" readmin %AWORD%
 set "RC=%errorlevel%"
 if not "%RC%"=="0" set "WHY=readmin exit code %RC%" & goto :wfail

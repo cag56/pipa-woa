@@ -1,9 +1,9 @@
 @echo off
-rem k3.cmd - starts after k1 (r13 or D2, TG 2521): read what the task did in THIS boot, by hand nothing else. Reads only, writes out\cold-BOOTID.st and out\cold.txt.
+rem k3.cmd - starts after k1 (r13 or D2): read what the task did in THIS boot, by hand nothing else. Reads only, writes out\cold-BOOTID.st and out\cold.txt.
 rem PASS = task ran in this boot, BT OK or CHILD, radio child there now, Wi-Fi SKIP with WIFI_OFF (and G1 only on D2), Start=4, Fails 0, no DISABLED, bt-coldfix disabled,
 rem   no WHEA-Logger and no 41, 6008, 1001 event logged in this boot (out\ev-BOOTID.txt). No WHEA allowlist.
-rem   Armed (no WIFI_OFF, wifi-arm TG 2521): Wi-Fi must be ON (task WIFI=DONE); PASSIVE, SKIP or FAIL = FAIL with the reason (G code) of last.st.
-rem   BTAG (TG 2481): BTAGService Start 4 and STOPPED (with HFP_KEEP only shown). Then the owner answers: headphones, sound and volume at once? Y N S.
+rem   Armed (no WIFI_OFF, wifi-arm): Wi-Fi must be ON (task WIFI=DONE); PASSIVE, SKIP or FAIL = FAIL with the reason (G code) of last.st.
+rem   BTAG: BTAGService Start 4 and STOPPED (with HFP_KEEP only shown). Then the owner answers: headphones, sound and volume at once? Y N S.
 rem Exit: 0 PASS. 3 place or admin. 10 install start, k3 is for the next starts. 14 not ready, the task still runs. 15 FAIL.
 setlocal EnableExtensions DisableDelayedExpansion
 set "A=C:\pipa\auto"
@@ -72,7 +72,7 @@ for /f "tokens=1,2,3" %%a in ('reg query "HKLM\SYSTEM\CurrentControlSet\Services
 for /f "tokens=1,2 delims=: " %%a in ('sc query BTAGService 2^>nul') do if /i "%%a"=="STATE" set "BQS=%%b"
 if not exist "%A%\HFP_KEEP" if defined BQ if /i not "%BQ%"=="0x4" set "BAD=%BAD% BTAG_Start_%BQ%"
 if not exist "%A%\HFP_KEEP" if defined BQ if not "%BQS%"=="1" set "BAD=%BAD% BTAG_state_%BQS%"
-rem HFP test (owner TG 2484): before k3 the owner put back the Hands-free box of his headphones by hand, so only BTAGService Disabled is tested.
+rem HFP test: before k3 the owner put back the Hands-free box of his headphones by hand, so only BTAGService Disabled is tested.
 rem Time from the key press to a NEW connected AudioEndpoint (pnputil, no WMI), 1 s steps up to 120 s, then the owner: volume slider at once? Y N.
 set "EPS=SKIP"
 set "SLD=-"

@@ -1,5 +1,5 @@
 @echo off
-rem hfp-on.cmd - owner TG 2481: HFP back for all BT devices. BTAGService Start=3 (Manual), file HFP_KEEP so that radio-auto does not disable it again.
+rem hfp-on.cmd - HFP back for all BT devices. BTAGService Start=3 (Manual), file HFP_KEEP so that radio-auto does not disable it again.
 rem Undo: hfp-off. Exit: 0 done. 3 place or admin. 15 Start is not 3.
 setlocal EnableExtensions DisableDelayedExpansion
 set "A=C:\pipa\auto"

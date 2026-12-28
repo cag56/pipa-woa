@@ -16,7 +16,12 @@ sed -n '/^static VOID PrbPenLift(/,/^}/p;/^static BOOLEAN PrbDockSuppress(/,/^}/
 cc -std=c11 -I"$O" -Wall -Wextra -Werror -o "$O/frame_test" "$D/frame_test.c"
 n=$(grep -c 'PrbPenFrame(c, buf)' "$D/../probe.c"); g=$(grep -c 'if (c->PenOn || c->PenWatch) PrbPenFrame(c, buf);' "$D/../probe.c")
 [ "$n" = 1 ] && [ "$g" = 1 ] || { echo "FAIL: PrbPenFrame call is not guarded by PenOn || PenWatch ($n/$g)"; exit 1; }
-! grep -q 'L"PenEnable"' "$D/../probe.c" || { echo "FAIL: driver still reads PenEnable"; exit 1; }
+# pen-sprint: PenEnable is the main switch: read once, through PenModeEffective, default PEN_ENABLE_DEF (=1)
+[ "$(grep -c 'L"PenEnable"' "$D/../probe.c")" = 1 ] && grep -q 'c->PenEnable = PrbReadParam(L"PenEnable", PEN_ENABLE_DEF);' "$D/../probe.c" \
+  && grep -q 'c->PenMode = PenModeEffective(c->PenEnable, PrbReadParam(L"PenMode", 0));' "$D/../probe.c" \
+  || { echo "FAIL: PenEnable is not the master switch over PenMode"; exit 1; }
+grep -q '^HKR,Parameters,PenEnable,0x00010001,1$' "$D/../pipaprobe.inf" && grep -q '^HKR,Parameters,PenMode,0x00010001,1$' "$D/../pipaprobe.inf" \
+  || { echo "FAIL: INF pen defaults (PenEnable=1, PenMode=1, overwrite)"; exit 1; }
 # D2-2: Hall is read-only: TLMM WEST is mapped PAGE_READONLY only and there is no WRITE_REGISTER through c->Hall
 grep -q 'TLMM_WEST + 136 \* 0x1000);' "$D/../probe.c" && grep -q 'MmMapIoSpaceEx(pa, 3 \* 0x1000, PAGE_READONLY | PAGE_NOCACHE)' "$D/../probe.c" \
   || { echo "FAIL: Hall mapping is not the reviewed read-only one"; exit 1; }
@@ -30,6 +35,21 @@ awk '/if \(c->PenMode != PEN_MODE_OFF\) \{/{f=1} f&&/^    \}/{f=0} /L"Pen(Dock|B
 # U1: PenHall defaults to 0 both in the driver (only value 1 enables it) and in the INF
 grep -q 'c->HallEn = (PrbReadParam(L"PenHall", 0) == 1) ? TRUE : FALSE;' "$D/../probe.c" && grep -q '^HKR,Parameters,PenHall,0x00010003,0$' "$D/../pipaprobe.inf" \
   || { echo "FAIL: PenHall default is not 0"; exit 1; }
+# 1.0.0.54: touch - the real PrbReportOnce / PrbWdLiftAll / PrbWdResetTouch / PrbIdleWait; for 1.0.0.53 the stand-in of the last one is two old lines
+if [ -f "$D/../touch.h" ]; then echo "#include \"$D/../touch.h\"" > "$O/touch_h.inc"; else : > "$O/touch_h.inc"; fi
+{ echo '#define RID_FINGER 0x01'; sed -n '/^#pragma pack(push/,/^#pragma pack(pop/p' "$D/../probe.c"; } > "$O/touch_rpt.inc"
+{ sed -n '/^static BOOLEAN PrbWdLiftAll(/,/^}/p;/^static VOID PrbWdResetTouch(/,/^}/p;/^static VOID PrbReportOnce(/,/^}/p' "$D/../probe.c"
+  if grep -q '^static VOID PrbIdleWait(' "$D/../probe.c"; then sed -n '/^static VOID PrbIdleWait(/,/^}/p' "$D/../probe.c"
+  else echo 'static VOID PrbIdleWait(PRB_CTX *c, BOOLEAN irqMode) { LARGE_INTEGER due;'
+    sed -n '/^        due.QuadPart = irqMode ? -10000 : -100000;/,/^        KeWaitForSingleObject/p' "$D/../probe.c"; echo '}'; fi; } > "$O/touch_code.inc"
+cc -std=c11 -I"$O" -Wall -Wextra -Werror -Wno-unused -Wno-unused-parameter -o "$O/touch_test" "$D/touch_test.c"
+# the new names are read in one place each, value absent = 1.0.0.53; the thread waits only through PrbIdleWait
+if [ -f "$D/../touch.h" ]; then
+  grep -q 'c->OffPollMs = TchOffPoll(PrbReadParam(L"OffPollMs", 0));' "$D/../probe.c" && grep -q 'c->PalmOn = (PrbReadParam(L"PalmReject", 0) == 1) ? 1UL : 0UL;' "$D/../probe.c" \
+    && [ "$(grep -c '^        PrbIdleWait(c, irqMode);' "$D/../probe.c")" = 1 ] && grep -q '^HKR,Parameters,OffPollMs,0x00010003,50' "$D/../pipaprobe.inf" \
+    && grep -q '^HKR,Parameters,PalmReject,0x00010003,1' "$D/../pipaprobe.inf" || { echo "FAIL: OffPollMs / PalmReject wiring"; exit 1; }
+fi
+"$O/touch_test"
 "$O/pen_test"
 "$O/frame_test"
 exec "$O/cmd_test"

@@ -1,12 +1,13 @@
 name: build-drivers
 
 # Builds the published Windows drivers (ARM64, Release, unsigned) and creates catalogs with Inf2Cat.
-# Nothing is signed here; test-signing is done locally by whoever installs the drivers.
+# A run only proves that the code builds and that the host tests pass: nothing is signed and nothing is uploaded.
+# Test-signing is done locally by whoever installs the drivers.
 
 on:
   workflow_dispatch:
   push:
-    paths: [ 'drivers/**', '.github/workflows/drivers.yml' ]
+    paths: [ 'drivers/**', 'tools/pipa-rootdev/**', '.github/workflows/drivers.yml' ]
 
 permissions:
   contents: read
@@ -17,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        drv: [ pipabl, pipaaw, pipasmmu, pipadsp, pipapep, pipaprobe ]
+        drv: [ pipabl, pipaaw, pipasmmu, pipadsp, pipapep, pipaprobe, pipachg, pipa-audio, pipa-sensors ]
     steps:
       - uses: actions/checkout@v4
 
@@ -53,26 +54,39 @@ jobs:
           $sys = Get-ChildItem -Recurse drivers\$d -Filter "$d.sys" | Select-Object -First 1
           if (-not $sys) { throw "$d.sys not built" }
           Copy-Item $sys.FullName out\$d\
-          Get-ChildItem drivers\$d -Filter *.inf | Copy-Item -Destination out\$d\
+          Get-ChildItem drivers\$d, drivers\$d\pkg -Filter *.inf -ErrorAction SilentlyContinue | Copy-Item -Destination out\$d\
           if (Get-ChildItem out\$d -Filter *.inf) {
             $i2c = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter Inf2Cat.exe |
                    Where-Object { $_.FullName -match '\\x86\\' } | Select-Object -First 1
             & $i2c.FullName /driver:"$PWD\out\$d" /os:10_CO_ARM64 /uselocaltime
             if ($LASTEXITCODE -ne 0) { throw "Inf2Cat exit $LASTEXITCODE" }
           }
+          Get-FileHash out\$d\* -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" }
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.drv }}-arm64-unsigned
-          path: out/**
-          if-no-files-found: error
+      - name: pipa-audio and pipa-sensors - exactly one SMC
+        if: matrix.drv == 'pipa-audio' || matrix.drv == 'pipa-sensors'
+        shell: pwsh
+        run: |
+          $b = [IO.File]::ReadAllBytes("$PWD\out\${{ matrix.drv }}\${{ matrix.drv }}.sys"); $n = 0
+          for ($i = 0; $i -le $b.Length - 4; $i += 4) { if ($b[$i] -eq 3 -and $b[$i+1] -eq 0 -and $b[$i+2] -eq 0 -and $b[$i+3] -eq 0xD4) { $n++ } }
+          if ($n -ne 1) { throw "smc instructions: $n" }
+
+  rootdev:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build pipa-rootdev (ARM64)
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsamd64_arm64.bat" || exit /b 1
+          cl /nologo /W4 /O2 /MT tools\pipa-rootdev\pipa-rootdev.c setupapi.lib || exit /b 1
 
   host-tests:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install cross toolchain and QEMU user mode
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
       - name: pipasmmu host tests
         run: bash drivers/pipasmmu/tests/run.sh
       - name: pipadsp host tests and mutants
@@ -85,3 +99,14 @@ jobs:
         run: bash drivers/pipaprobe/tests/run.sh "$RUNNER_TEMP"
       - name: pipaprobe mutation check (every mutant must be killed)
         run: bash drivers/pipaprobe/tests/mutate.sh
+      - name: pipabl host test
+        run: cc -std=gnu11 -w -Idrivers/pipabl/test/fake -Idrivers/pipabl -o "$RUNNER_TEMP/bl" drivers/pipabl/test/test_dispoff.c && "$RUNNER_TEMP/bl"
+      - name: pipachg host tests
+        run: bash drivers/pipachg/test/run.sh
+      - name: pipa-audio and pipa-common host tests
+        run: bash drivers/pipa-audio/tests/run.sh
+      - name: pipa-sensors host tests and mutants
+        run: |
+          bash drivers/pipa-sensors/tests/run.sh
+          bash drivers/pipa-sensors/tests/mutate.sh
+          cc -w -o "$RUNNER_TEMP/sns" drivers/pipa-sensors/tests/sensors_host_test.c && "$RUNNER_TEMP/sns"

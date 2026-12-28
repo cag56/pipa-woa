@@ -1,7 +1,7 @@
 /*
  * pipabl.c -- KMDF driver: screen backlight (Kinetic KTZ8866 @ 0x11) on Xiaomi Pad 6 "pipa" (SM8250), Windows 11 ARM64.
  *
- * Binds to ACPI\PIPA0005 (\_SB.PBL0, ../../acpi/pbl0.asl, _CRS = QUP1 SE3 window 0x00A8C000/0x4000).
+ * Binds to ACPI\PIPA0005 (\_SB.PBL0, pbl0.asl, _CRS = QUP1 SE3 window 0x00A8C000/0x4000).
  * Talks I2C by driving the GENI serial engine of Linux "i2c11" DIRECTLY (FIFO mode, polling), the same way the
  * project's touch driver drives SPI on SE4.  No qci2c / SpbCx / PEP.
  *
@@ -28,6 +28,12 @@
  *   - GCC vote register: only OR (bits 18-21, 25); never cleared (other wrap1 users / touch use the same register).
  *   - SE registers are touched only after the s3/core/core2x CBCRs report CLK_OFF == 0 (reading an unclocked SE can hang).
  *   - Level < MinLevel (default 200) refused unless PIPABL_SETF_BELOWMIN.
+ *   - 1.0.0.3: the clocks are looked at before EVERY transfer, not only at start (the display callback runs around standby).
+ *   - 1.0.0.3: a dark backlight is the exception: only "display off" and SET_POWER(0) make it, and "display on", driver start,
+ *     driver stop and SET_POWER(1) end it, with three tries (stop: ten); then again every 2 s until it is lit.
+ *   - 1.0.0.3: 0x08 is written only while its other bits read 0x1F, so only 0x1F and 0x5F can go out.  Anything else means a bad read
+ *     or a chip that lost its set-up; then nothing is written and the light stays off: OVP and current would be the chip's own
+ *     defaults, and those registers are not ours.  A driver start or stop cannot help there, UEFI does (full power-off).
  *
  * Registry, HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\PIPA0005\0\Device Parameters  (INF sets defaults):
  *   BlMode     0 = read-only snapshot (GCC/TLMM; SE only if already clocked)   1 = + clock vote + SE init + I2C READS
@@ -39,6 +45,14 @@
  *   BootLevel  0xFFFFFFFF = keep what UEFI set; else apply at every start (written by brightness.ps1 -Save)
  *   BlinkTest  1 = after start dip the backlight twice (visible proof that writes work), then restore (INF default 0)
  *   DispOffCtl 1 = follow GUID_CONSOLE_DISPLAY_STATE: display "off" -> BL_EN=0, "on" -> restore (default 0)
+ *              read at driver start only; counters Bl_DispOffN / OnN / ErrN / Last (last state Windows told),
+ *              Bl_DarkMaxMs = longest display off that ended with light,
+ *              Bl_LightLate = lit only by the 2 s timer, Bl_StopLit = 1 or 0xE000 | error if a stop had to light it
+ *   SliderCtl  1 = follow the brightness slider of Windows: the GPU driver sends \Callback\PipaDisplayPower,
+ *              Argument1 = 8..2047, Argument2 = 4; spread over MinLevel..MaxLevel, never outside (default 0, read at driver start only).
+ *              Writes 0x04 and 0x05 only: it changes the level, it never lights or darkens and never saves BootLevel.
+ *              Counters Bl_SliderN / BadN / ErrN / Last (last level written), Bl_SliderReg = status of the registration,
+ *              Bl_SliderSeen = 1 once any message has arrived since the driver was loaded, good or bad (0 = the sender is silent, or uses another object)
  *   PinMux     1 = if GPIO60/61 are not on function qup11, mux them (0x004: f1, 2 mA, no pull) (default 1)
  * Diagnostics are written back to the same key as Bl_* values (they can be read offline from Linux with hivex tools).
  */
@@ -46,7 +60,7 @@
 #include <wdf.h>
 #include "pipabl_ioctl.h"
 
-#define BL_VER          1UL
+#define BL_VER          5UL             /* 1 = 1.0.0.0 to 1.0.0.2, 3 = 1.0.0.3 */
 #define BL_TAG          'lBpP'
 
 /* ---- physical addresses ---- */
@@ -141,6 +155,8 @@
 #define KTZ_BRT_MSB     0x05
 #define KTZ_BL_EN       0x08
 #define KTZ_BL_EN_BIT   0x40
+#define KTZ_SINKS       0x1F            /* the other bits of 0x08: 5 LED sinks; UEFI writes 0x5F, read as 0x5F on 30.11.2026 */
+#define KTZ_LIT         (KTZ_BL_EN_BIT | KTZ_SINKS)
 #define KTZ_REG_LAST    0x15
 
 /* errors (PIPABL_INFO.LastError, Bl_Err) */
@@ -159,14 +175,34 @@
 #define BL_E_IFDIS      14
 #define BL_E_SRCCLK     15
 #define BL_E_BUSY       16
+#define BL_E_NOTLIT     17              /* BL_EN written without an error, but it reads 0 */
+#define BL_E_SINKS      18              /* 0x08: the bits other than BL_EN do not read 0x1F; nothing was written */
+
+#define BL_RETRY_MS     2000
+
+/* what the GPU driver sends with \Callback\PipaDisplayPower */
+#define BL_SLIDER_MIN   8u
+#define BL_SLIDER_MAX   PIPABL_MAX_LEVEL
+#define BL_SLIDER_KIND  4u
 
 typedef struct _BL_CTX {
     WDFDEVICE   Device;
     WDFWAITLOCK Lock;
     PUCHAR Se, G52, G18, G23, Qup, P60, P61, P130, P131, P139;
-    ULONG  Mode, BusKHz, MinLevel, MaxLevel, BootLevel, Blink, DispOffCtl, PinMux;
+    ULONG  Mode, BusKHz, MinLevel, MaxLevel, BootLevel, Blink, DispOffCtl, SliderCtl, PinMux;
     ULONG  State, Level, SavedLevel, LastErr, Xfers, Errs, SclHz, ClkSel, SrcHz;
+    ULONG  SerClk, SclCnt, SeAgain;                 /* what BlSeInit wrote; how often it had to be done again */
+    ULONG  OffN, OnN, DispErr, DispLast, LightLate, DarkMaxMs;
+    ULONGLONG DarkAt;                               /* interrupt time of the last display off; it counts standby too */
+    BOOLEAN WantLit, Stopping;                      /* it should be lit but is not: Timer tries again; Stopping: no more timer */
+    WDFTIMER Timer;
     PVOID  PwrHandle;
+    PCALLBACK_OBJECT SliderObj;
+    PVOID  SliderHandle;
+    WDFWORKITEM SliderWork;
+    volatile LONG SliderWant, SliderBad, SliderSeen; /* set at up to DISPATCH_LEVEL: only Interlocked; Want 0 = nothing new */
+    ULONG  SliderN, SliderErr, SliderLast;          /* under Lock */
+    BOOLEAN SeenSaved, Fresh;                       /* Bl_SliderSeen is in the registry; Fresh: PrepareHardware ran, nobody listens yet */
 } BL_CTX;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(BL_CTX, BlCtx)
 
@@ -175,9 +211,14 @@ EVT_WDF_DRIVER_DEVICE_ADD BlEvtDeviceAdd;
 EVT_WDF_DEVICE_PREPARE_HARDWARE BlEvtPrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE BlEvtReleaseHardware;
 EVT_WDF_DEVICE_SELF_MANAGED_IO_INIT BlEvtSelfManagedIoInit;
+EVT_WDF_DEVICE_SELF_MANAGED_IO_SUSPEND BlEvtSelfManagedIoSuspend;
+EVT_WDF_DEVICE_SELF_MANAGED_IO_RESTART BlEvtSelfManagedIoRestart;
 EVT_WDF_DEVICE_D0_ENTRY BlEvtD0Entry;
 EVT_WDF_DEVICE_SELF_MANAGED_IO_CLEANUP BlEvtSelfManagedIoCleanup;
 EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL BlEvtIoDeviceControl;
+EVT_WDF_TIMER BlEvtTimer;
+EVT_WDF_WORKITEM BlEvtSliderWork;
+CALLBACK_FUNCTION BlSliderCb;
 POWER_SETTING_CALLBACK BlDisplayStateCb;
 
 static const GUID GUID_DEVINTERFACE_PIPABL = PIPABL_IFACE_GUID_INIT;
@@ -380,12 +421,36 @@ static ULONG I2cRx(BL_CTX *c, UCHAR *Buf, ULONG Len)
     return (got == Len) ? 0 : BL_E_RXEMPTY;
 }
 
+static ULONG BlSeInit(BL_CTX *c, WDFKEY Key);
+static VOID BlSaveCounters(BL_CTX *c);
+
+static ULONG BlSeAgain(BL_CTX *c)                             /* votes + SE setup, the same writes as at driver start */
+{
+    ULONG e;
+    if (!BlClocksOn(c)) return BL_E_CLOCK;
+    c->State &= ~PIPABL_ST_SE_READY;
+    e = BlSeInit(c, NULL);
+    c->State |= PIPABL_ST_SE_READY;                           /* also after an error: the next transfer tries again */
+    c->SeAgain++;
+    return e;
+}
+
+/* Before every transfer: reading an SE without its clock can hang the SoC, and after standby nobody promises that the clock
+ * votes and the SE setup are still there.  Nothing is written while they are. */
+static ULONG BlAwake(BL_CTX *c)
+{
+    if ((Rd(c->G52, GCC_VOTE) & VOTE_WRAP1_S3) == VOTE_WRAP1_S3 && BlClocksAreOn(c) &&
+        Rd(c->Se, GENI_SER_M_CLK_CFG) == c->SerClk && Rd(c->Se, SE_I2C_SCL_COUNTERS) == c->SclCnt) return 0;
+    return BlSeAgain(c);
+}
+
 static ULONG KtzRead(BL_CTX *c, UCHAR Reg, UCHAR *Val)       /* write reg (no STOP) + repeated START read */
 {
     ULONG e;
     if (!(c->State & PIPABL_ST_SE_READY)) return BL_E_NOTREADY;
     if (Reg > 0x17) return BL_E_BADREG;
-    e = I2cTx(c, &Reg, 1, TRUE);
+    e = BlAwake(c);
+    if (!e) e = I2cTx(c, &Reg, 1, TRUE);
     if (!e) e = I2cRx(c, Val, 1);
     c->Xfers++;
     if (e) { c->Errs++; c->LastErr = e; }
@@ -400,7 +465,8 @@ static ULONG KtzWrite(BL_CTX *c, UCHAR Reg, UCHAR Val)
     if (!(c->State & PIPABL_ST_WRITES)) return BL_E_DENIED;
     if (Reg != KTZ_BRT_LSB && Reg != KTZ_BRT_MSB && Reg != KTZ_BL_EN) return BL_E_DENIED;   /* hard whitelist */
     b[0] = Reg; b[1] = Val;
-    e = I2cTx(c, b, 2, FALSE);
+    e = BlAwake(c);
+    if (!e) e = I2cTx(c, b, 2, FALSE);
     c->Xfers++;
     if (e) { c->Errs++; c->LastErr = e; }
     return e;
@@ -425,13 +491,59 @@ static ULONG KtzSetLevel(BL_CTX *c, ULONG Level)              /* LSB first, then
     return e;
 }
 
-static ULONG KtzSetEnable(BL_CTX *c, BOOLEAN On)              /* BL_EN bit6 RMW, keep sink bits (ktz8866.c:76-82) */
+static ULONG KtzReadEnable(BL_CTX *c, UCHAR *Val)             /* 0x08; an error unless the sink bits are what UEFI set */
+{
+    ULONG e = KtzRead(c, KTZ_BL_EN, Val);
+    if (!e && (*Val & ~KTZ_BL_EN_BIT) != KTZ_SINKS) { c->Errs++; e = c->LastErr = BL_E_SINKS; }
+    return e;
+}
+
+static ULONG KtzSetEnable(BL_CTX *c, BOOLEAN On)              /* only BL_EN bit6 changes: 0x5F or 0x1F (ktz8866.c:76-82) */
 {
     UCHAR v = 0;
-    ULONG e = KtzRead(c, KTZ_BL_EN, &v);
-    if (e) return e;
-    v = On ? (UCHAR)(v | KTZ_BL_EN_BIT) : (UCHAR)(v & ~KTZ_BL_EN_BIT);
-    return KtzWrite(c, KTZ_BL_EN, v);
+    ULONG e = KtzReadEnable(c, &v);
+    return e ? e : KtzWrite(c, KTZ_BL_EN, On ? KTZ_LIT : KTZ_SINKS);
+}
+
+/* Light the backlight again and look; the SE is set up anew before every try but the first.  Level 0 = never read: the chip keeps its
+ * own.  0x08 comes first: a chip that lost its set-up gets no write at all. */
+static ULONG KtzLight(BL_CTX *c, ULONG Tries)
+{
+    ULONG e = 0, n;
+    UCHAR v;
+    for (n = 0; n < Tries; n++) {
+        if (n) { SleepMs(20 * n); (VOID)BlSeAgain(c); }
+        e = KtzReadEnable(c, &v);
+        if (!e && c->Level) e = KtzSetLevel(c, c->Level);               /* re-arm code, then BL_EN (datasheet p.17) */
+        if (!e) e = KtzWrite(c, KTZ_BL_EN, KTZ_LIT);
+        if (!e) e = KtzReadEnable(c, &v);
+        if (!e && v == KTZ_LIT) { c->State = (c->State | PIPABL_ST_BL_EN) & ~PIPABL_ST_BLANKED; c->WantLit = FALSE; return 0; }
+        if (!e) e = c->LastErr = BL_E_NOTLIT;
+        if (e == BL_E_DENIED || e == BL_E_NOTREADY) return e;           /* BlMode < 2 or no SE: this driver never made it dark */
+    }
+    c->State |= PIPABL_ST_BLANKED;
+    c->WantLit = TRUE;
+    return e;
+}
+
+/* Everywhere but at driver stop.  Lock held.  Not lit: BlEvtTimer tries again until it is, or until somebody wants it dark. */
+static ULONG BlLight(BL_CTX *c)
+{
+    ULONG e = KtzLight(c, 3);
+    if (c->WantLit && !c->Stopping) (VOID)WdfTimerStart(c->Timer, WDF_REL_TIMEOUT_IN_MS(BL_RETRY_MS));
+    return e;
+}
+
+static ULONG BlDark(BL_CTX *c)
+{
+    ULONG e;
+    if (!(c->State & PIPABL_ST_SE_READY)) return BL_E_NOTREADY;
+    if (!(c->State & PIPABL_ST_WRITES)) return BL_E_DENIED;
+    c->WantLit = FALSE;
+    c->State |= PIPABL_ST_BLANKED;                            /* first: a write that went out but came back as an error is dark too */
+    e = KtzSetEnable(c, FALSE);
+    if (!e) c->State &= ~PIPABL_ST_BL_EN;
+    return e;
 }
 
 /* SE init: qcom-geni-se.c geni_se_init()/io_init()/io_set_mode()/select_fifo_mode() + i2c conf; FIFO only */
@@ -491,6 +603,8 @@ static ULONG BlSeInit(BL_CTX *c, WDFKEY Key)
     Wr(se, SE_GENI_CLK_SEL, c->ClkSel & 7);
     Wr(se, GENI_SER_M_CLK_CFG, (div << 4) | 1);                         /* CLK_DIV_SHFT 4 | SER_CLK_EN */
     Wr(se, SE_I2C_SCL_COUNTERS, (th << 20) | (tl << 10) | tc);
+    c->SerClk = Rd(se, GENI_SER_M_CLK_CFG);
+    c->SclCnt = Rd(se, SE_I2C_SCL_COUNTERS);
     Put(Key, L"Bl_SclHz", c->SclHz);
     Put(Key, L"Bl_SeMClk", Rd(se, GENI_SER_M_CLK_CFG));
     Put(Key, L"Bl_SeScl", Rd(se, SE_I2C_SCL_COUNTERS));
@@ -506,6 +620,7 @@ NTSTATUS BlEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST T
     ULONG i, n, e;
     UNREFERENCED_PARAMETER(Raw);
 
+    c->Stopping = FALSE;  c->WantLit = FALSE;  c->Fresh = TRUE;  c->DispLast = 0xFFFFFFFFUL;
     (VOID)WdfDeviceOpenRegistryKey(Device, PLUGPLAY_REGKEY_DEVICE, KEY_READ | KEY_SET_VALUE, WDF_NO_OBJECT_ATTRIBUTES, &key);
     c->Mode       = Get(key, L"BlMode", 1);
     c->BusKHz     = Get(key, L"BusKHz", 100);
@@ -513,6 +628,7 @@ NTSTATUS BlEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST T
     c->BootLevel  = Get(key, L"BootLevel", 0xFFFFFFFFUL);
     c->Blink      = Get(key, L"BlinkTest", 0);
     c->DispOffCtl = Get(key, L"DispOffCtl", 0);
+    c->SliderCtl  = Get(key, L"SliderCtl", 0);
     c->PinMux     = Get(key, L"PinMux", 1);
     c->MaxLevel   = Get(key, L"MaxLevel", 1228);
     if (c->MaxLevel < 1 || c->MaxLevel > PIPABL_MAX_LEVEL) c->MaxLevel = 1228;   /* invalid -> default (60 % of 2047) */
@@ -577,7 +693,7 @@ NTSTATUS BlEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST T
                 if (((v >> 3) & 7) == 4) c->State |= PIPABL_ST_CHIP_OK;  /* Table 6: bits 5:3 = 100b */
             }
         }
-        if (!KtzRead(c, KTZ_BL_EN, &v) && (v & KTZ_BL_EN_BIT)) c->State |= PIPABL_ST_BL_EN;
+        if (!KtzRead(c, KTZ_BL_EN, &v) && v == KTZ_LIT) c->State |= PIPABL_ST_BL_EN;
         (VOID)KtzGetLevel(c, &c->SavedLevel);
         Put(key, L"Bl_LevelBoot", c->SavedLevel);
     }
@@ -592,20 +708,103 @@ out:
     return STATUS_SUCCESS;                                              /* always start: IOCTL GET_INFO reports state */
 }
 
+/* ------------------------------------------------------------------ brightness slider of Windows */
+/* Runs at the sender's IRQL, up to DISPATCH_LEVEL, in the sender's thread: only takes note.  Anything a kernel driver may send
+ * under this name comes here, so both arguments are looked at whole, before they are cut to 32 bits. */
+VOID BlSliderCb(PVOID Context, PVOID Argument1, PVOID Argument2)
+{
+    BL_CTX *c = (BL_CTX *)Context;
+    ULONG_PTR lv = (ULONG_PTR)Argument1;
+    LONG first;
+    if (c == NULL) return;
+    first = !InterlockedExchange(&c->SliderSeen, 1);
+    if ((ULONG_PTR)Argument2 != BL_SLIDER_KIND || lv < BL_SLIDER_MIN || lv > BL_SLIDER_MAX) {
+        InterlockedIncrement(&c->SliderBad);
+        if (first) WdfWorkItemEnqueue(c->SliderWork);           /* only to write down that somebody sends */
+        return;
+    }
+    InterlockedExchange(&c->SliderWant, (LONG)lv);              /* a newer value replaces one not written yet */
+    WdfWorkItemEnqueue(c->SliderWork);
+}
+
+static ULONG BlSliderLevel(const BL_CTX *c, ULONG Want)         /* 8..2047 -> MinLevel..MaxLevel; Min <= Max since PrepareHardware */
+{
+    ULONG lo = (c->MinLevel < BL_SLIDER_MIN) ? BL_SLIDER_MIN : c->MinLevel;         /* level 0 is dark: never from the slider */
+    if (lo > c->MaxLevel) lo = c->MaxLevel;
+    return lo + (Want - BL_SLIDER_MIN) * (c->MaxLevel - lo) / (BL_SLIDER_MAX - BL_SLIDER_MIN);
+}
+
+VOID BlEvtSliderWork(WDFWORKITEM Item)                          /* PASSIVE_LEVEL */
+{
+    BL_CTX *c = BlCtx((WDFDEVICE)WdfWorkItemGetParentObject(Item));
+    ULONG want, lv, e, n;
+    BOOLEAN save;
+    UCHAR v;
+    want = (ULONG)InterlockedExchange(&c->SliderWant, 0);
+    if (want == 0) {                                            /* no value to write: no hardware */
+        if (!c->SeenSaved) { c->SeenSaved = TRUE; BlSaveCounters(c); }
+        return;
+    }
+    WdfWaitLockAcquire(c->Lock, NULL);
+    lv = BlSliderLevel(c, want);
+    e = KtzReadEnable(c, &v);                                   /* a chip that lost its set-up gets no write */
+    if (!e) e = KtzSetLevel(c, lv);                             /* dark stays dark: 0x08 is not touched, "display on" uses this level */
+    if (e) c->SliderErr++; else c->SliderLast = lv;
+    n = e ? c->SliderErr : c->SliderN + 1;
+    c->SliderN++;
+    save = (n & (n - 1)) == 0;                                  /* change or error 1, 2, 4, 8...: neither a moving slider nor a dead bus may flood the registry */
+    c->SeenSaved |= save;
+    WdfWaitLockRelease(c->Lock);
+    if (save) BlSaveCounters(c);
+}
+
+static NTSTATUS BlSliderStart(BL_CTX *c)
+{
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES oa;
+    NTSTATUS st;
+    RtlInitUnicodeString(&name, L"\\Callback\\PipaDisplayPower");
+    /* ExCreateCallback closes its handle: without OBJ_PERMANENT the object loses its name at once and the GPU driver, which comes later,
+     * would make another one.  So it stays until the power off, as the GPU driver's own does; only our reference goes back. */
+    InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_PERMANENT, NULL, NULL);
+    st = ExCreateCallback(&c->SliderObj, &oa, TRUE, TRUE);      /* whoever comes first creates it, the other one opens it */
+    if (!NT_SUCCESS(st)) { c->SliderObj = NULL; return st; }
+    c->SliderHandle = ExRegisterCallback(c->SliderObj, BlSliderCb, c);
+    if (c->SliderHandle == NULL) { ObDereferenceObject(c->SliderObj); c->SliderObj = NULL; return STATUS_INSUFFICIENT_RESOURCES; }
+    return STATUS_SUCCESS;
+}
+
+static VOID BlSliderStop(BL_CTX *c)                             /* without c->Lock: waits for the callback, then for the work item */
+{
+    if (c->SliderObj == NULL) return;
+    ExUnregisterCallback(c->SliderHandle);
+    WdfWorkItemFlush(c->SliderWork);
+    ObDereferenceObject(c->SliderObj);
+    c->SliderHandle = NULL;  c->SliderObj = NULL;
+}
+
 NTSTATUS BlEvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Trans)
 {
     BL_CTX *c = BlCtx(Device);
     PVOID h;
+    ULONG e;
+    WDFKEY key = NULL;
     UNREFERENCED_PARAMETER(Trans);
-    /* Stop the display callback first (outside c->Lock: the callback takes it, unregister may wait for it), then under
+    /* Stop the display callback, the timer and the slider first (outside c->Lock: all take it, stopping may wait for them), then under
      * the lock re-enable the backlight while the mappings are still alive, and only then drop State and unmap. */
     WdfWaitLockAcquire(c->Lock, NULL);
-    h = c->PwrHandle; c->PwrHandle = NULL;
+    h = c->PwrHandle; c->PwrHandle = NULL; c->Stopping = TRUE;
     WdfWaitLockRelease(c->Lock);
     if (h) (VOID)PoUnregisterPowerSettingCallback(h);
+    (VOID)WdfTimerStop(c->Timer, TRUE);
+    BlSliderStop(c);
     WdfWaitLockAcquire(c->Lock, NULL);
-    if (c->State & PIPABL_ST_BLANKED) {                                 /* never leave the panel dark on driver stop */
-        if (!KtzSetEnable(c, TRUE)) c->State &= ~PIPABL_ST_BLANKED;
+    if (c->State & PIPABL_ST_BLANKED) {                                 /* never leave the panel dark on driver stop: 10 tries */
+        e = KtzLight(c, 10);
+        if (NT_SUCCESS(WdfDeviceOpenRegistryKey(Device, PLUGPLAY_REGKEY_DEVICE, KEY_SET_VALUE, WDF_NO_OBJECT_ATTRIBUTES, &key))) {
+            Put(key, L"Bl_StopLit", e ? (0xE000UL | e) : 1);
+            WdfRegistryClose(key);
+        }
     }
     c->State = 0;
     Unmap(&c->Se, 0x4000);
@@ -624,11 +823,46 @@ NTSTATUS BlEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
     BL_CTX *c = BlCtx(Device);
     if (PreviousState != WdfPowerDeviceD3Final && (c->State & PIPABL_ST_SE_READY)) {
         WdfWaitLockAcquire(c->Lock, NULL);
-        c->State &= ~PIPABL_ST_SE_READY;
-        if (BlClocksOn(c)) (VOID)BlSeInit(c, NULL);
+        (VOID)BlSeAgain(c);
         WdfWaitLockRelease(c->Lock);
     }
     return STATUS_SUCCESS;
+}
+
+static VOID BlDispCounters(BL_CTX *c, WDFKEY Key)
+{
+    Put(Key, L"Bl_DispOffN", c->OffN);
+    Put(Key, L"Bl_DispOnN", c->OnN);
+    Put(Key, L"Bl_DispErrN", c->DispErr);
+    Put(Key, L"Bl_DispLast", c->DispLast);                              /* 0 off, 1 on, 2 dimmed, 0xFFFFFFFF nothing yet */
+    Put(Key, L"Bl_DarkMaxMs", c->DarkMaxMs);
+    Put(Key, L"Bl_LightLate", c->LightLate);
+    Put(Key, L"Bl_SeAgain", c->SeAgain);
+    Put(Key, L"Bl_SliderSeen", (ULONG)c->SliderSeen);
+    Put(Key, L"Bl_SliderN", c->SliderN);
+    Put(Key, L"Bl_SliderBadN", (ULONG)c->SliderBad);
+    Put(Key, L"Bl_SliderErrN", c->SliderErr);
+    Put(Key, L"Bl_SliderLast", c->SliderLast);
+    Put(Key, L"Bl_LastErr", c->LastErr);
+}
+
+static VOID BlSaveCounters(BL_CTX *c)
+{
+    WDFKEY key = NULL;
+    if (NT_SUCCESS(WdfDeviceOpenRegistryKey(c->Device, PLUGPLAY_REGKEY_DEVICE, KEY_SET_VALUE, WDF_NO_OBJECT_ATTRIBUTES, &key))) {
+        BlDispCounters(c, key);
+        WdfRegistryClose(key);
+    }
+}
+
+VOID BlEvtTimer(WDFTIMER Timer)                                         /* PASSIVE_LEVEL; one shot, BlLight starts it again */
+{
+    BL_CTX *c = BlCtx((WDFDEVICE)WdfTimerGetParentObject(Timer));
+    BOOLEAN lit = FALSE;
+    WdfWaitLockAcquire(c->Lock, NULL);
+    if (c->WantLit && !c->Stopping && !BlLight(c)) { c->LightLate++; lit = TRUE; }
+    WdfWaitLockRelease(c->Lock);
+    if (lit) BlSaveCounters(c);
 }
 
 NTSTATUS BlDisplayStateCb(LPCGUID SettingGuid, PVOID Value, ULONG ValueLength, PVOID Context)
@@ -639,31 +873,44 @@ NTSTATUS BlDisplayStateCb(LPCGUID SettingGuid, PVOID Value, ULONG ValueLength, P
     if (Value == NULL || ValueLength < sizeof(ULONG) || c == NULL) return STATUS_SUCCESS;
     st = *(ULONG *)Value;                                               /* 0 off, 1 on, 2 dimmed */
     WdfWaitLockAcquire(c->Lock, NULL);
-    if (st == 0 && !(c->State & PIPABL_ST_BLANKED)) {
-        if (!KtzSetEnable(c, FALSE)) c->State |= PIPABL_ST_BLANKED;
+    c->DispLast = st;
+    if (st == 0 && (!(c->State & PIPABL_ST_BLANKED) || c->WantLit)) {   /* WantLit: the last "on" was not proved, it may be lit */
+        if (BlDark(c)) c->DispErr++; else { c->OffN++; c->DarkAt = KeQueryInterruptTime(); }
     } else if (st != 0 && (c->State & PIPABL_ST_BLANKED)) {
-        (VOID)KtzSetLevel(c, c->Level);                                 /* re-arm code, then BL_EN (datasheet p.17) */
-        if (!KtzSetEnable(c, TRUE)) c->State &= ~PIPABL_ST_BLANKED;
+        if (BlLight(c)) c->DispErr++;
+        else {
+            c->OnN++;
+            if (c->DarkAt && KeQueryInterruptTime() - c->DarkAt > c->DarkMaxMs * 10000ULL) c->DarkMaxMs = (ULONG)((KeQueryInterruptTime() - c->DarkAt) / 10000);
+        }
+        c->DarkAt = 0;
     }
     WdfWaitLockRelease(c->Lock);
+    BlSaveCounters(c);
     return STATUS_SUCCESS;
 }
 
-NTSTATUS BlEvtSelfManagedIoInit(WDFDEVICE Device)
+/* First = the start of the driver: BootLevel and the blink test.  Otherwise the hardware was given back and handed out again (PnP
+ * rebalance): the chip kept its level, only the light is looked at and the listeners are registered again. */
+static NTSTATUS BlBegin(WDFDEVICE Device, BOOLEAN First)
 {
     BL_CTX *c = BlCtx(Device);
     WDFKEY key = NULL;
     ULONG lv = 0, e = 0, k;
 
+    c->Fresh = FALSE;
     if (!(c->State & PIPABL_ST_WRITES) || !(c->State & PIPABL_ST_CHIP_OK)) return STATUS_SUCCESS;
     (VOID)WdfDeviceOpenRegistryKey(Device, PLUGPLAY_REGKEY_DEVICE, KEY_READ | KEY_SET_VALUE, WDF_NO_OBJECT_ATTRIBUTES, &key);
     WdfWaitLockAcquire(c->Lock, NULL);
-    if (c->BootLevel <= PIPABL_MAX_LEVEL) {
+    if (!(c->State & PIPABL_ST_BL_EN)) {                                /* found dark (an earlier stop that could not light it) */
+        e = BlLight(c);
+        Put(key, L"Bl_StartLit", e ? (0xE000UL | e) : 1);
+    }
+    if (First && !e && c->BootLevel <= PIPABL_MAX_LEVEL) {
         lv = (c->BootLevel < c->MinLevel) ? c->MinLevel : c->BootLevel;
         e = KtzSetLevel(c, lv);
         Put(key, L"Bl_BootSet", e ? (0xE000UL | e) : lv);
     }
-    if (c->Blink && !e) {                                               /* visible proof: two dips of ~1 s */
+    if (First && c->Blink && !e) {                                      /* visible proof: two dips of ~1 s */
         ULONG base = c->Level, dip = (base > c->MinLevel + 400) ? base - 400 : base + 400;
         if (dip > c->MaxLevel) dip = c->MaxLevel;
         for (k = 0; k < 2 && !e; k++) {
@@ -673,13 +920,27 @@ NTSTATUS BlEvtSelfManagedIoInit(WDFDEVICE Device)
         Put(key, L"Bl_Blink", e ? (0xE000UL | e) : dip);
     }
     if (!KtzGetLevel(c, &lv)) Put(key, L"Bl_LevelNow", lv);
+    BlDispCounters(c, key);                                             /* also when DispOffCtl is 0: no old numbers */
     WdfWaitLockRelease(c->Lock);
 
-    if (c->DispOffCtl) {
+    if (c->DispOffCtl) {                                                /* Windows calls back with the present state at once */
         NTSTATUS s = PoRegisterPowerSettingCallback(WdfDeviceWdmGetDeviceObject(Device), &BL_GUID_CONSOLE_DISPLAY_STATE,
                                                     BlDisplayStateCb, c, &c->PwrHandle);
-        if (NT_SUCCESS(s)) c->State |= PIPABL_ST_DISPCTL;
+        if (NT_SUCCESS(s)) {
+            WdfWaitLockAcquire(c->Lock, NULL);                          /* the callback may be changing State right now */
+            c->State |= PIPABL_ST_DISPCTL;
+            WdfWaitLockRelease(c->Lock);
+        }
         Put(key, L"Bl_DispReg", (ULONG)s);
+    }
+    if (c->SliderCtl == 1) {                                            /* after BootLevel: a slider value is newer */
+        NTSTATUS s = BlSliderStart(c);
+        if (NT_SUCCESS(s)) {
+            WdfWaitLockAcquire(c->Lock, NULL);
+            c->State |= PIPABL_ST_SLIDER;
+            WdfWaitLockRelease(c->Lock);
+        }
+        Put(key, L"Bl_SliderReg", (ULONG)s);
     }
     Put(key, L"Bl_State", c->State);
     Put(key, L"Bl_Xfers", c->Xfers);
@@ -687,6 +948,19 @@ NTSTATUS BlEvtSelfManagedIoInit(WDFDEVICE Device)
     Put(key, L"Bl_LastErr", c->LastErr);
     if (key) WdfRegistryClose(key);
     return STATUS_SUCCESS;
+}
+
+NTSTATUS BlEvtSelfManagedIoInit(WDFDEVICE Device) { return BlBegin(Device, TRUE); }                  /* once in the life of the device */
+
+NTSTATUS BlEvtSelfManagedIoSuspend(WDFDEVICE Device)                    /* nothing to do: the framework calls Restart only after Suspend */
+{
+    UNREFERENCED_PARAMETER(Device);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS BlEvtSelfManagedIoRestart(WDFDEVICE Device)                    /* every return to D0; after standby the listeners are still there */
+{
+    return BlCtx(Device)->Fresh ? BlBegin(Device, FALSE) : STATUS_SUCCESS;
 }
 
 VOID BlEvtSelfManagedIoCleanup(WDFDEVICE Device)
@@ -699,11 +973,15 @@ static VOID FillInfo(BL_CTX *c, PIPABL_INFO *o)
 {
     ULONG i;
     UCHAR v;
+    ULONG ok = 0;
     RtlZeroMemory(o, sizeof(*o));
     if (c->State & PIPABL_ST_SE_READY) {
-        for (i = 1; i <= KTZ_REG_LAST; i++) { v = 0; if (!KtzRead(c, (UCHAR)i, &v)) o->Regs[i] = v; }
-        c->Level = ((ULONG)o->Regs[KTZ_BRT_MSB] << 3) | (o->Regs[KTZ_BRT_LSB] & 7);
-        if (o->Regs[KTZ_BL_EN] & KTZ_BL_EN_BIT) c->State |= PIPABL_ST_BL_EN; else c->State &= ~PIPABL_ST_BL_EN;
+        for (i = 1; i <= KTZ_REG_LAST; i++) { v = 0; if (!KtzRead(c, (UCHAR)i, &v)) { o->Regs[i] = v; ok |= 1UL << i; } }
+        /* only what was really read: a failed read must not become level 0, "display on" writes Level back */
+        if ((ok & 0x30) == 0x30) c->Level = ((ULONG)o->Regs[KTZ_BRT_MSB] << 3) | (o->Regs[KTZ_BRT_LSB] & 7);
+        if (ok & (1UL << KTZ_BL_EN)) {
+            if (o->Regs[KTZ_BL_EN] == KTZ_LIT) c->State |= PIPABL_ST_BL_EN; else c->State &= ~PIPABL_ST_BL_EN;
+        }
     }
     o->Version = BL_VER;   o->State = c->State;   o->Level = c->Level;   o->MaxLevel = c->MaxLevel;
     o->MinLevel = c->MinLevel;   o->LastError = c->LastErr;   o->Xfers = c->Xfers;   o->Errors = c->Errs;
@@ -734,9 +1012,7 @@ VOID BlEvtIoDeviceControl(WDFQUEUE Queue, WDFREQUEST Request, size_t OutLen, siz
         if (s->Level > c->MaxLevel) s->Level = c->MaxLevel;              /* clamp (also what BootLevel persists) */
         if (s->Level < c->MinLevel && !(s->Flags & PIPABL_SETF_BELOWMIN)) { st = STATUS_INVALID_PARAMETER; break; }
         e = KtzSetLevel(c, s->Level);
-        if (!e && s->Level > 0 && !(c->State & PIPABL_ST_BL_EN) && !(c->State & PIPABL_ST_BLANKED)) {
-            if (!KtzSetEnable(c, TRUE)) c->State |= PIPABL_ST_BL_EN;
-        }
+        if (!e && s->Level > 0 && !(c->State & PIPABL_ST_BL_EN) && c->DispLast != 0) e = BlLight(c);      /* dark stays dark while Windows has the display off */
         if (e) { st = (e == BL_E_DENIED) ? STATUS_ACCESS_DENIED : STATUS_IO_DEVICE_ERROR; break; }
         if (s->Flags & PIPABL_SETF_PERSIST) {
             WDFKEY key = NULL;
@@ -765,11 +1041,8 @@ VOID BlEvtIoDeviceControl(WDFQUEUE Queue, WDFREQUEST Request, size_t OutLen, siz
     case IOCTL_PIPABL_SET_POWER:
         st = WdfRequestRetrieveInputBuffer(Request, sizeof(ULONG), &in, NULL);
         if (!NT_SUCCESS(st)) break;
-        e = 0;
-        if (*(ULONG *)in && c->Level > c->MaxLevel) e = KtzSetLevel(c, c->MaxLevel);   /* never light up above the cap */
-        if (!e) e = KtzSetEnable(c, *(ULONG *)in ? TRUE : FALSE);
+        e = *(ULONG *)in ? BlLight(c) : BlDark(c);                       /* dark: the next "display on" or a driver stop lights it too */
         if (e) st = (e == BL_E_DENIED) ? STATUS_ACCESS_DENIED : STATUS_IO_DEVICE_ERROR;
-        else if (*(ULONG *)in) c->State |= PIPABL_ST_BL_EN; else c->State &= ~PIPABL_ST_BL_EN;
         break;
     default:
         st = STATUS_INVALID_DEVICE_REQUEST;
@@ -794,6 +1067,8 @@ NTSTATUS BlEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     pnp.EvtDevicePrepareHardware   = BlEvtPrepareHardware;
     pnp.EvtDeviceReleaseHardware   = BlEvtReleaseHardware;
     pnp.EvtDeviceSelfManagedIoInit = BlEvtSelfManagedIoInit;
+    pnp.EvtDeviceSelfManagedIoSuspend = BlEvtSelfManagedIoSuspend;
+    pnp.EvtDeviceSelfManagedIoRestart = BlEvtSelfManagedIoRestart;
     pnp.EvtDeviceD0Entry           = BlEvtD0Entry;
     pnp.EvtDeviceSelfManagedIoCleanup = BlEvtSelfManagedIoCleanup;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
@@ -808,6 +1083,28 @@ NTSTATUS BlEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     c->Device = dev;
     st = WdfWaitLockCreate(WDF_NO_OBJECT_ATTRIBUTES, &c->Lock);
     if (!NT_SUCCESS(st)) return st;
+
+    {
+        WDF_TIMER_CONFIG tc;
+        WDF_OBJECT_ATTRIBUTES ta;
+        WDF_TIMER_CONFIG_INIT(&tc, BlEvtTimer);
+        tc.AutomaticSerialization = FALSE;                  /* required with a passive-level callback; c->Lock serialises */
+        WDF_OBJECT_ATTRIBUTES_INIT(&ta);
+        ta.ParentObject = dev;
+        ta.ExecutionLevel = WdfExecutionLevelPassive;
+        st = WdfTimerCreate(&tc, &ta, &c->Timer);
+        if (!NT_SUCCESS(st)) return st;
+    }
+    {
+        WDF_WORKITEM_CONFIG wc;
+        WDF_OBJECT_ATTRIBUTES wa;
+        WDF_WORKITEM_CONFIG_INIT(&wc, BlEvtSliderWork);
+        wc.AutomaticSerialization = FALSE;                  /* c->Lock serialises */
+        WDF_OBJECT_ATTRIBUTES_INIT(&wa);
+        wa.ParentObject = dev;
+        st = WdfWorkItemCreate(&wc, &wa, &c->SliderWork);
+        if (!NT_SUCCESS(st)) return st;
+    }
 
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qc, WdfIoQueueDispatchSequential);
     qc.EvtIoDeviceControl = BlEvtIoDeviceControl;

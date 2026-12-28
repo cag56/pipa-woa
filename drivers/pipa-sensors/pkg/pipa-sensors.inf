@@ -1,0 +1,71 @@
+; SPDX-License-Identifier: BSD-2-Clause-Patent
+; pipa-sensors.sys - Xiaomi Pad 6 (pipa, SM8250) SLPI / SSC sensors (port of elish-sensors 1.0.0.14)
+; HWID ROOT\PIPA0009 (software device, created by tools\pipa-rootdev: "pipa-rootdev create ROOT\PIPA0009");
+; ACPI\PIPA0009 removed (review P4): no two-instance guard yet.
+; Main switch: Parameters\SensorsEnable, exactly 1 = run, missing/0 = off (INF writes 1, NOCLOBBER: a 0 set by hand survives).
+; Other kill switches without reinstall: Services\PipaSensors\Parameters\Disable=1, or file
+; %SystemRoot%\System32\drivers\pipa-sensors\disable, or Services\PipaSensors Start=4.
+; Firmware/registry dir %SystemRoot%\System32\drivers\pipa-sensors\ is staged by the kit, not by this INF.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %MfgName%
+DriverVer   = 12/24/2026,1.0.3.2
+CatalogFile = pipa-sensors.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+pipa-sensors.sys = 1
+
+[Manufacturer]
+%MfgName% = PipaSns_Models,NTARM64
+
+[PipaSns_Models.NTARM64]
+%PipaSns.DeviceDesc% = PipaSns_Install, ROOT\PIPA0009
+
+[PipaSns_Install.NT]
+CopyFiles = PipaSns_CopyFiles
+
+[PipaSns_CopyFiles]
+pipa-sensors.sys
+
+[PipaSns_Install.NT.HW]
+AddReg = PipaSns_VhfFilter
+
+[PipaSns_VhfFilter]
+HKR,,LowerFilters,0x00010008,"vhf"
+
+[PipaSns_Install.NT.Services]
+AddService = PipaSensors, 0x00000002, PipaSns_Service_Inst
+
+[PipaSns_Service_Inst]
+DisplayName    = %PipaSns.SvcDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\pipa-sensors.sys
+AddReg         = PipaSns_Params
+
+; 0x00010003 = REG_DWORD + NOCLOBBER: a value set by hand (e.g. Disable=1) survives reinstall
+[PipaSns_Params]
+HKR,Parameters,SensorsEnable,0x00010003,1
+HKR,Parameters,Disable,0x00010003,0
+HKR,Parameters,StartDelayMs,0x00010003,5000
+HKR,Parameters,OffPollMs,0x00010003,100
+HKR,Parameters,AxisFlags,0x00010003,0
+; sensors-1065: 1 = accelerometer data to Windows (auto-rotate); 0 = Not Available, samples only logged
+HKR,Parameters,RotateEnable,0x00010003,0
+
+[Strings]
+MfgName             = "pipa-woa"
+DiskName            = "pipa-sensors disk"
+PipaSns.DeviceDesc  = "Xiaomi Pad 6 SLPI Sensor Hub (pipa-sensors)"
+PipaSns.SvcDesc     = "pipa-sensors SLPI Sensor Hub"

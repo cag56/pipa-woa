@@ -5,9 +5,9 @@
 
  Install:
    1. read-only gates: administrator, ARM64, test signing ON (locale independent), PEP node ACPI\PIPA0002, MANIFEST.sha256 matches every file,
-      every .sys/.cat Authenticode Valid (UnknownError accepted ONLY before the test certificates are imported) AND signer 2CE3B264BE1B10B11EE6CA7415A9D865F2F1B00E.
+      every .sys/.cat Authenticode Valid (UnknownError accepted ONLY before the test certificates are imported) AND signed by certs\pipa-sign.cer of the package.
    2. plan, then Y/N (only Y or N). Charging has its own extra Y/N and is never in the defaults.
-   3. imports the PUBLIC test certificates, reads them back, strict signature re-check; else STOP before any driver is added.
+   3. imports the PUBLIC test certificates of whoever built the package (certs\pipa-root.cer, certs\pipa-sign.cer; this repository holds none), reads them back, strict signature re-check; else STOP before any driver is added.
    4. per component (pep first, then brightness, touch-pen, charging, audio last): state entry FIRST (state.json is appended, never overwritten), backups, then writes, read back.
  Audio: copies the MANIFEST-listed firmware + flag_norails, DELETES flag_adsponly if present (it means "ADSP only, no TDM/amps": no sound), sets pipapep AdspMode/RpmhMode = 0
  (previous values recorded, absent = recorded as absent), removes old pipadsp packages (exported first, restorable) and sets pipadsp Start=4.
@@ -30,8 +30,6 @@ $Root      = Split-Path -Parent $MyInvocation.MyCommand.Path
 $WorkDir   = 'C:\pipa-release'
 $LogDir    = Join-Path $WorkDir 'logs'
 $StateFile = Join-Path $WorkDir 'state.json'
-$TpSign    = '2CE3B264BE1B10B11EE6CA7415A9D865F2F1B00E'
-$TpRoot    = '33629A0D3BF03C9C8AF0AFA848A3CD0FABF7A7E6'
 $FwDir     = Join-Path $env:SystemRoot 'System32\drivers\pipa-audio'
 $PepKey    = 'HKLM:\SYSTEM\CurrentControlSet\Services\pipapep\Parameters'
 $PepSvc    = 'HKLM:\SYSTEM\CurrentControlSet\Services\pipapep'
@@ -217,13 +215,13 @@ foreach ($k in $mf.Keys) {
 if ($badSha.Count) { Stop-Now ("package does not match MANIFEST.sha256: " + ($badSha -join '; ')) 12 }
 Say "gate: MANIFEST.sha256 matches ($($mf.Count) files)"
 
+# The certificates belong to whoever built and signed the package; both files are covered by MANIFEST.sha256 above.
 $certRoot = Join-Path $Root 'certs\pipa-root.cer'; $certSign = Join-Path $Root 'certs\pipa-sign.cer'
-foreach ($pair in @(@($certRoot,$TpRoot), @($certSign,$TpSign))) {
-    if (-not (Test-Path $pair[0])) { Stop-Now "missing $($pair[0])" 12 }
-    $x = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $pair[0]
-    if ($x.Thumbprint -ne $pair[1]) { Stop-Now "certificate $($pair[0]) has thumbprint $($x.Thumbprint), expected $($pair[1])" 12 }
-}
-Say 'gate: public test certificates present, thumbprints OK'
+foreach ($c in $certRoot, $certSign) { if (-not (Test-Path -LiteralPath $c)) { Stop-Now "missing $c" 12 } }
+if (-not $mf.ContainsKey('certs\pipa-root.cer') -or -not $mf.ContainsKey('certs\pipa-sign.cer')) { Stop-Now 'the certificates are not listed in MANIFEST.sha256' 12 }
+$TpRoot = (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $certRoot).Thumbprint
+$TpSign = (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $certSign).Thumbprint
+Say "gate: test certificates of the package: root $TpRoot, signer $TpSign"
 
 $sigFiles = @()
 foreach ($c in $Sel) { $sigFiles += Get-ChildItem -LiteralPath (Join-Path $Root $Catalog[$c].Dir) -File | Where-Object { $_.Extension -in '.sys','.cat' } | ForEach-Object { $_.FullName } }

@@ -106,7 +106,7 @@
  *       only the INT latch for the counter). Display-on (or DispSuspend -> 0, or WdForce) -> re-download why 8 (like OEM
  *       nvt_ts_resume -> nvt_update_firmware, :3864-3916). Resume after resume — without the 30 s limit; we do not enter suspend
  *       if resume would be blocked by the limit (see README). Fw_ReloadWhy: 7 display-on check, 8 resume.
- * v31: SAFE DispCheck, SPARSE HEARTBEAT, DispSuspend FIXES (review PLAN-s5 W2-0).
+ * v31: SAFE DispCheck, SPARSE HEARTBEAT, DispSuspend FIXES.
  *   (1) DispCheck: verdict 5 (chip-id is not 0x326503) — log only (Disp_ChkIdLog), no download. A why 7 download that
  *       finished with rc 0xE0 (NOCHIP, nothing was written to the chip) is not counted in FailRun, in the 30 s limit, or in the
  *       WDT pause (Fw_ReloadNoop). Before a why 7 download — WdMode (0 nothing, 1 Disp_ChkWould only, 2 act) and a
@@ -116,7 +116,7 @@
  *       (display-off/on, D0Exit, end of download, first frame, Wd_Dead, suspend, SPI error — at most once per 5 s).
  *       Screen off (Disp_State 0) — no periodic writes at all; event writes remain (download during sleep).
  *       Parameters\HbNow != 0 -> one write immediately and HbNow = 0 (for touch31.cmd). Hb_Cnt/Hb_EvCnt/Hb_LastMs/Hb_Why.
- *   DispCheck in the INF is 0 by default (review): enable with touch31.cmd dchk on after the basic sleeps.
+ *   DispCheck in the INF is 0 by default (review).
  *   (3) DispSuspend (default 0): WdForce=1 in suspend no longer gives two downloads (resume = this download, WdForce
  *       is cleared and reported like a normal WdForce); heartbeat in suspend — event-driven only.
  * pen-01 (branch probe-pen-01 from v31): PEN, DISABLED by default. Parameters\PenEnable=1 (read once, in DeviceAdd; takes effect
@@ -139,6 +139,9 @@
  *   (2) Pen_Hz / Pen_HzMax / Pen_GapMax: read rate with the pen in range and the largest gap in a stroke (HLK reference 133 Hz).
  *   (3) PenBtn2 = 1: button b1 = eraser button (Invert in range, Eraser instead of Tip, latched at the moment of touch, as MS requires).
  *       PenTilt: bit0/bit1 = invert the sign of X/Y tilt. Both default to 0 = 1.0.0.51 behaviour.
+ * pen-sprint (1.0.0.53, ProbeVer 0x35): Parameters\PenEnable is the main switch ABOVE PenMode (pen.h PenModeEffective):
+ *   value absent -> 1 (PenMode decides); 0 or anything else but 1 -> pen OFF (exactly v31). Read once in DeviceAdd,
+ *   takes effect after restart-device. The INF sets PenEnable=1 and PenMode=1 (overwrites, no NOCLOBBER). Log: Pen_Enable, Pen_On.
  * v7 (retained): (1) vote bits wrap0 (6,7,8,9,14) in GCC 0x52008; (2) GPIO8-10 -> qup4, GPIO11 -> manual CS;
  *   (3) GENI SE4 SPI FIFO, mode 0, 8 bit, ~2.4 MHz; (4) NT36532 reads (trim/FWinfo/PID/reset).
  * v8 (new): after the reads — ZwReadFile of the firmware, header parser, bld hw-crc bank,
@@ -152,6 +155,7 @@
 #include <ntddk.h>
 #include <wdf.h>
 #include <hidport.h>   /* v16: HID miniport (hidclass + mshidkmdf); instead of vhf.h */
+#include "touch.h"
 #include "pen.h"       /* pen-01: pen packet parsing, HID Pen */
 
 DRIVER_INITIALIZE DriverEntry;
@@ -165,7 +169,7 @@ EVT_WDF_DEVICE_SELF_MANAGED_IO_CLEANUP PrbEvtSelfManagedIoCleanup;   /* v30 */
 EVT_WDF_IO_QUEUE_IO_INTERNAL_DEVICE_CONTROL PrbEvtInternalDeviceControl;
 POWER_SETTING_CALLBACK PrbDispCb;               /* v30 */
 
-#define PRB_VER   52UL                 /* 0x34 = v31 + pen-01 + pen-mode + D2-2 (research branch); 51 = pen-mode, 50 = pen-01 */
+#define PRB_VER   54UL                 /* 0x36 = 1.0.0.54 (OffPollMs, PalmReject); 53 = pen-sprint (PenEnable), 52 = D2-2, 51 = pen-mode, 50 = pen-01 */
 #define GCC_P17   0x00117000ULL
 #define GCC_P23   0x00123000ULL
 #define GCC_P52   0x00152000ULL
@@ -1295,7 +1299,8 @@ typedef struct _PRB_CTX {
     ULONG ChkId, ChkRst, ChkFw, FeFirstMs, FePolls;                    /* v23 */
     ULONG IrqRd, IrqFd;                                                /* v24 */
     ULONG IrqLat, IcOld, IcNew;                                        /* v25 */
-    ULONG PrevMask; USHORT PrevXs[10], PrevYs[10]; BOOLEAN LiftPending; ULONG LiftCnt, LiftDrop;  /* v26 */           /* v18: chip frames (EVENT_BUF changes), thread start uptime */
+    ULONG PrevMask; USHORT PrevXs[10], PrevYs[10]; BOOLEAN LiftPending; ULONG LiftCnt, LiftDrop;  /* v26 */
+    ULONG PalmOn, PalmMask, PalmCnt, WMax;   /* 1.0.0.54: PalmReject; contacts the firmware called a palm; their count; largest finger width */
     /* v27: watchdog (W65) */
     ULONG WdMode, WdState, WdTrig, WdWould, WdOk, WdReFail, WdSpiBad, WdWhyM, WdSusp;
     BOOLEAN WdFast, WdPendOk, WdBootSaved;
@@ -1341,6 +1346,7 @@ typedef struct _PRB_CTX {
     volatile LONG DispCbCnt, DispOnReq, DispOffReq, DispOnCnt, DispOffCnt, DispDimCnt;
     ULONG DispOnMs, DispOffMs, DispDimMs;
     LONGLONG DispOnFt, DispOffFt;
+    ULONG OffPollMs, OffWaits;         /* 1.0.0.54: poll step while the display is off (0 = no slow poll), how many such waits */
     KEVENT DispEvt;                    /* synchronization: wake the thread from "sleep" (suspend) */
     ULONG CkPhase, CkT0, CkBad0, CkGood0, CkCnt, CkMs, CkId, CkId2, CkRst, CkRaw0, CkVerdict, CkDoneMs;
     ULONG CkSick, CkFlash, CkCancel, CkDefer, CkSkip, CkFl0, CkGoodP; BOOLEAN CkPend, CkDeferred;
@@ -1356,6 +1362,7 @@ typedef struct _PRB_CTX {
     BOOLEAN PenOn;                     /* PenMode = 1: HID Pen + command 0x7B */
     BOOLEAN PenWatch;                  /* pen-mode: PenMode = 2, accounting only (no HID pen, no write to the chip) */
     ULONG PenMode;                     /* applied mode (PEN_MODE_*), to the registry as Pen_On */
+    ULONG PenEnable;                   /* pen-sprint: raw Parameters\PenEnable (value absent = 1), also written to Pen_Enable */
     BOOLEAN PenPend;                   /* PenRpt not delivered (no parked read) */
     BOOLEAN PenAckWait;                /* 0x7B written, waiting for HOST_CMD to clear */
     PEN_STATE Pen;
@@ -1925,7 +1932,11 @@ static VOID PrbReportOnce(_Inout_ PRB_CTX *c)
                 cid = id;
                 cid--;                           /* chip ids are 1-based */
                 if (down < 10 && !(cur & (1UL << cid))) {
-                    rpt.c[down].flags = 0x07;            /* tip | inrange | confidence */
+                    if (buf[pos + 5] == TCH_W_PALM) {    /* 1.0.0.54: a palm, and it stays one until it is lifted */
+                        if (!(c->PalmMask & (1UL << cid))) c->PalmCnt++;
+                        c->PalmMask |= 1UL << cid;
+                    } else if (!(c->PalmMask & (1UL << cid)) && buf[pos + 5] > c->WMax) c->WMax = buf[pos + 5];
+                    rpt.c[down].flags = TchFlags(1, c->PalmOn, c->PalmMask, cid);   /* tip | inrange | confidence (not set = palm) */
                     rpt.c[down].contactId = (UCHAR)cid;
                     rpt.c[down].x = (USHORT)x;
                     rpt.c[down].y = (USHORT)y;
@@ -1947,7 +1958,7 @@ static VOID PrbReportOnce(_Inout_ PRB_CTX *c)
     n = down;
     for (cid = 0; cid < 10 && n < 10; cid++) {
         if (!(lifted & (1UL << cid))) continue;
-        rpt.c[n].flags = 0x04;                   /* confidence only: tip=0, inrange=0 */
+        rpt.c[n].flags = TchFlags(0, c->PalmOn, c->PalmMask, cid);   /* tip=0, inrange=0; confidence as in the contact */
         rpt.c[n].contactId = (UCHAR)cid;
         rpt.c[n].x = c->PrevXs[cid];
         rpt.c[n].y = c->PrevYs[cid];
@@ -1959,6 +1970,7 @@ static VOID PrbReportOnce(_Inout_ PRB_CTX *c)
         if (PrbCompleteRead(c, &rpt)) {          /* delivered */
             if (lifted) c->LiftCnt++;
             c->PrevMask = cur;
+            c->PalmMask &= cur;                  /* 1.0.0.54: the release is delivered, the number may be a finger again */
             c->LiftPending = FALSE;
         } else {                                 /* not delivered: PrevMask untouched — the release will be repeated */
             if (lifted) { c->LiftDrop++; c->LiftPending = TRUE; }
@@ -1966,6 +1978,7 @@ static VOID PrbReportOnce(_Inout_ PRB_CTX *c)
         }
     } else {
         c->PrevMask = cur;
+        c->PalmMask = 0;
         c->LiftPending = FALSE;
     }
     c->PrevDown = (LONG)down;
@@ -2170,6 +2183,8 @@ static VOID PrbHeartbeat(_Inout_ PRB_CTX *c)
     Put(key, L"Irq_Rd", c->IrqRd);
     Put(key, L"Irq_Fd", c->IrqFd);
     Put(key, L"Irq_Lat", c->IrqLat);
+    Put(key, L"Off_PollMs", c->OffPollMs); Put(key, L"Off_Waits", c->OffWaits);   /* 1.0.0.54 */
+    Put(key, L"Palm_On", c->PalmOn); Put(key, L"Palm_Cnt", c->PalmCnt); Put(key, L"Touch_WMax", c->WMax);
     Put(key, L"Lift_Cnt", c->LiftCnt);
     Put(key, L"Lift_Drop", c->LiftDrop);
     Put(key, L"G39_IcOld", c->IcOld);
@@ -2351,7 +2366,7 @@ static BOOLEAN PrbWdLiftAll(_Inout_ PRB_CTX *c)
     rpt.reportId = RID_FINGER;
     for (cid = 0; cid < 10; cid++) {
         if (!(c->PrevMask & (1UL << cid))) continue;
-        rpt.c[n].flags = 0x04;                   /* tip=0, inrange=0, confidence */
+        rpt.c[n].flags = TchFlags(0, c->PalmOn, c->PalmMask, cid);   /* tip=0, inrange=0 */
         rpt.c[n].contactId = (UCHAR)cid;
         rpt.c[n].x = c->PrevXs[cid];
         rpt.c[n].y = c->PrevYs[cid];
@@ -2359,7 +2374,7 @@ static BOOLEAN PrbWdLiftAll(_Inout_ PRB_CTX *c)
     }
     rpt.contactCount = (UCHAR)n;
     for (tries = 0; tries < 20 && c->Stop == 0; tries++) {   /* wait up to ~100 ms for a parked read */
-        if (PrbCompleteRead(c, &rpt)) { c->LiftCnt++; c->PrevMask = 0; c->LiftPending = FALSE; return TRUE; }
+        if (PrbCompleteRead(c, &rpt)) { c->LiftCnt++; c->PrevMask = 0; c->PalmMask = 0; c->LiftPending = FALSE; return TRUE; }
         SleepMs(5);
     }
     c->LiftDrop++;
@@ -2371,7 +2386,7 @@ static BOOLEAN PrbWdLiftAll(_Inout_ PRB_CTX *c)
 static VOID PrbWdResetTouch(_Inout_ PRB_CTX *c)
 {
     RtlZeroMemory(c->PrevBuf, sizeof(c->PrevBuf));
-    if (!c->LiftPending) c->PrevMask = 0;
+    if (!c->LiftPending) { c->PrevMask = 0; c->PalmMask = 0; }
     c->WdFdCnt = 0;
     c->WdEsd = FALSE;
     if (c->G39 != NULL) {
@@ -3210,10 +3225,29 @@ static VOID PrbDispStep(_Inout_ PRB_CTX *c)
     if (c->CkPend) PrbDispPendStep(c);
 }
 
+/* 1.0.0.54: the wait between two looks at the chip. Display off (DispState 0) and OffPollMs set: the 1 ms timer is released,
+ * the thread wakes every OffPollMs instead of 1000 times a second. An INT edge waits in the TLMM latch, so the touch is not lost.
+ * DispEvt (new state, D0Exit) ends the wait at once, so display-on is seen without delay. */
+static VOID PrbIdleWait(_Inout_ PRB_CTX *c, _In_ BOOLEAN irqMode)
+{
+    LARGE_INTEGER due;
+    PVOID objs[2];
+    if (irqMode && c->DispState == 0 && c->OffPollMs != 0) {
+        if (c->TmrHeld) { (VOID)ExSetTimerResolution(0, FALSE); c->TmrHeld = FALSE; }
+        c->OffWaits++;
+        objs[0] = &c->StopEvt; objs[1] = &c->DispEvt;
+        due.QuadPart = -(LONGLONG)c->OffPollMs * 10000;
+        (VOID)KeWaitForMultipleObjects(2, objs, WaitAny, Executive, KernelMode, FALSE, &due, NULL);
+        return;
+    }
+    if (irqMode && !c->TmrHeld) { (VOID)ExSetTimerResolution(10000, TRUE); c->TmrHeld = TRUE; }
+    due.QuadPart = irqMode ? -10000 : -100000;
+    (VOID)KeWaitForSingleObject(&c->StopEvt, Executive, KernelMode, FALSE, &due);
+}
+
 static VOID PrbPollThread(_In_ PVOID ctxv)
 {
     PRB_CTX *c = (PRB_CTX *)ctxv;
-    LARGE_INTEGER due;
     ULONG now, lastRd = 0, lastHb = 0, lastChk = 0, lastSec = 0;
     BOOLEAN irqMode = (c->G39 != NULL);
     if (irqMode) { (VOID)ExSetTimerResolution(10000, TRUE); c->TmrHeld = TRUE; }   /* v24: 1 ms for INT polling */
@@ -3282,8 +3316,7 @@ static VOID PrbPollThread(_In_ PVOID ctxv)
         }
         if ((now - lastSec) >= 1000) { PrbSecondTick(c); lastSec = NowMs(); }   /* v28: WdForce, retry, WDT */
         PrbHbStep(c, &lastHb);                   /* v31: once per HbSec (60 s) and on an event; in sleep — events only */
-        due.QuadPart = irqMode ? -10000 : -100000;
-        KeWaitForSingleObject(&c->StopEvt, Executive, KernelMode, FALSE, &due);
+        PrbIdleWait(c, irqMode);                 /* 1.0.0.54: 1 ms, or OffPollMs while the display is off */
     }
     PrbHeartbeat(c);
     if (c->TmrHeld) { (VOID)ExSetTimerResolution(0, FALSE); c->TmrHeld = FALSE; }
@@ -3777,6 +3810,7 @@ PrbEvtPrepareHardware(_In_ WDFDEVICE Device,
 
     Put(key, L"ProbeVer", PRB_VER);
     Put(key, L"Pen_On", ctx->PenMode);                                   /* pen-mode: applied PenMode (0/1/2) */
+    Put(key, L"Pen_Enable", ctx->PenEnable);                             /* pen-sprint: raw PenEnable */
     PrbWdResetDiag(ctx, key);                                            /* v27: Wd_* = 0, Wd_Mode */
     Put(key, L"Prep_Cnt", (ULONG)gPrepCnt);                              /* v19: how many times PrepareHardware ran over the driver lifetime */
     ctx->BootPrep = PrbBootPrepCount(Device);                            /* v28: per boot (volatile key) */
@@ -3903,10 +3937,13 @@ PrbEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
     c->Device = device;
     c->DispState = -1;                           /* v30: display state not known yet (before the first callback call) */
     KeInitializeEvent(&c->DispEvt, SynchronizationEvent, FALSE);
+    c->OffPollMs = TchOffPoll(PrbReadParam(L"OffPollMs", 0));   /* 1.0.0.54: value absent = 0 = exactly 1.0.0.53 */
+    c->PalmOn = (PrbReadParam(L"PalmReject", 0) == 1) ? 1UL : 0UL;
 
     /* pen-01: the switch is read once, before the queues are created: the descriptor cannot change under hidclass.
      * pen-mode: Parameters\PenMode; 1 = HID + command, 2 = accounting only, other = 0 (exactly v31) */
-    c->PenMode = PenModeFromReg(PrbReadParam(L"PenMode", 0));
+    c->PenEnable = PrbReadParam(L"PenEnable", PEN_ENABLE_DEF);   /* pen-sprint: main switch, 0 = exactly v31 */
+    c->PenMode = PenModeEffective(c->PenEnable, PrbReadParam(L"PenMode", 0));
     if (c->PenMode == PEN_MODE_WATCH) c->PenWatch = TRUE;
     PrbPenStatsInit(c);                          /* pen-mode Z2 */
     if (c->PenMode != PEN_MODE_OFF) {            /* D2-2: mode 0 reads no new keys */

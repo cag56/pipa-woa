@@ -1,5 +1,5 @@
 @echo off
-rem wifi-disarm.cmd - TG 2521: the Wi-Fi switch back: writes WIFI_OFF again (the Wi-Fi branch of radio-auto does nothing from the next start).
+rem wifi-disarm.cmd - the Wi-Fi switch back: writes WIFI_OFF again (the Wi-Fi branch of radio-auto does nothing from the next start).
 rem Wi-Fi that is on now stays on until shutdown; Start=4 on disk is there anyway. Exit: 0 done. 3 place or admin. 12 WIFI_OFF not written.
 setlocal EnableExtensions DisableDelayedExpansion
 set "A=C:\pipa\auto"

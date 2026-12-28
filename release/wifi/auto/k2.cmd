@@ -1,6 +1,6 @@
 @echo off
 rem k2.cmd - start 2 after k1: test that the s9 guard lives on when the task process ends (plan 3.3, review 6). On D2 the guard only writes Start=4.
-rem   With the Wi-Fi PCIe device there (r13, TG 2521) the guard test is D2 only and skipped: k2 then only reads last.st of this boot
+rem   With the Wi-Fi PCIe device there (r13) the guard test is D2 only and skipped: k2 then only reads last.st of this boot
 rem   (task ran in this boot, BT OK or CHILD, Wi-Fi not FAIL) and writes k2.st STATE=SKIPPED_D2ONLY. Nothing is run then.
 rem Round 1 MODE exit: the task starts the guard and ends at once. Round 2 MODE end: the task waits, k2 runs schtasks /end.
 rem PASS of a round = guard.done of this boot with RC0. Round end: if the task still runs after schtasks /end (AllowHardTerminate=false) = UNPROVEN, not PASS.

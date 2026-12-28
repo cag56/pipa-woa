@@ -1,8 +1,8 @@
 @echo off
-rem k1.cmd - install start (r13 with the Wi-Fi PCIe device, or D2; TG 2521): install the task \pipa\radio-auto from radio-auto-task.xml, WIFI_OFF on, bt-coldfix disabled with a backup.
+rem k1.cmd - install start (r13 with the Wi-Fi PCIe device, or D2): install the task \pipa\radio-auto from radio-auto-task.xml, WIFI_OFF on, bt-coldfix disabled with a backup.
 rem Order: checks, create radio-auto, check it, backup and disable bt-coldfix, check it, baseline of events and dumps. Nothing of qcwlan is touched.
 rem Exit: 0 installed. 3 place or admin. 4 a file is not the reviewed one. 10 refused. 11 create failed. 12 bt-coldfix could not be disabled, radio-auto removed again. 13 ACL of C:\pipa\auto not as wanted.
-rem   16 installed, but BTAGService Start is not 4 (HFP not off). Owner TG 2481: BTAGService disabled once here, backup out\btag-start.bak.
+rem   16 installed, but BTAGService Start is not 4 (HFP not off). BTAGService disabled once here, backup out\btag-start.bak.
 setlocal EnableExtensions DisableDelayedExpansion
 set "A=C:\pipa\auto"
 set "AO=C:\pipa\auto\out"
@@ -20,7 +20,7 @@ if not exist "%AO%" mkdir "%AO%"
 set "CB="
 for /f "tokens=1,2,3" %%a in ('reg query "%PFK%" /v BootId 2^>nul') do if /i "%%a"=="BootId" set "CB=%%c"
 if not defined CB echo STOP: no BootId in the registry& exit /b 3
-set "RASHA=30134840200f8b6afda5078ac9de98b770c3abbc23dde7d40474876bf6241171"
+set "RASHA=6f3d06552693e0f04460664fc5c9c2f20c183824dbe2c6e0e76a8f76ac28cbd2"
 set "XSHA=95370c71e1e1780b4463f32c9567e0aab6f3543c04a1d62d58924c9a793bf9b1"
 set "KL=%AO%\k1-%CB%.log"
 call :say "k1: install of radio-auto, BootId %CB%"

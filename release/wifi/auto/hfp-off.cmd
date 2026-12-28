@@ -1,5 +1,5 @@
 @echo off
-rem hfp-off.cmd - owner TG 2481: HFP off for all BT devices, A2DP stays. Deletes HFP_KEEP, BTAGService Start=4 and stopped.
+rem hfp-off.cmd - HFP off for all BT devices, A2DP stays. Deletes HFP_KEEP, BTAGService Start=4 and stopped.
 rem Undo: hfp-on. Exit: 0 done. 3 place or admin. 15 Start is not 4.
 setlocal EnableExtensions DisableDelayedExpansion
 set "A=C:\pipa\auto"

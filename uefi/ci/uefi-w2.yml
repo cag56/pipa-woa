@@ -3,7 +3,7 @@ name: uefi-w2
 # Wave 2: binary-patch the randomux69 pipa UEFI image (sha256 312a1efd...).
 #   UEFI-A = base + MCFG (RAW section in AcpiTables FFS), no IORT
 #   UEFI-B = A + PipaRtcInfoDxe (RTCInfo variable from \EFI\pipa\RTCInfo.bin or baked default)
-# Only builds files. Testing is `fastboot boot` by the maintainer; never flash.
+# Only builds files, uploads nothing (the image holds vendor code). Testing is `fastboot boot` by the maintainer; never flash.
 
 on:
   push:
@@ -153,9 +153,3 @@ jobs:
             iasl -v 2>&1 | grep -i version | head -1
             cd out && sha256sum pipa_uefi-A.img pipa_uefi-B.img pipa_uefi-C.img pipa_uefi-D1.img pipa_uefi-D2.img pipa_uefi-D2dry.img PipaVregDxe.efi PipaVregDxe-dry.efi PipaVregDxe.depex PipaRtcInfoDxe.efi PipaRtcInfoDxe.depex PipaRtcTimeDxe.efi PipaRtcTimeDxe.depex PipaRtcTimeDxe-fake.efi
           } | tee out/BUILD-ENV.txt
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pipa-uefi-w2
-          path: out/**
-          if-no-files-found: error
