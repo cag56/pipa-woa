@@ -50,10 +50,13 @@ One short recording worked. Still to test: a long recording, repeated opening an
 - **A release that others can install.** It needs a base image that may be distributed, signed drivers, and a second person
   who follows the guide on another tablet.
 
-## Not planned
+## Safety limits today
 
-- Charging at 9 V.
-- Flashing the start image or changing the boot slot.
+- Charging stays at 5 V. Fast charging at 9 V does not work yet, and nobody should try it without a separate review.
+- The start image is not flashed and the boot slot is not changed.
+
+## Replaced
+
 - Our own audio DSP loader (`pipadsp`): replaced by `pipa-audio` on 2026-12-14. The source stays as a record.
 
 ## Done

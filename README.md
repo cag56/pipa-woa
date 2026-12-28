@@ -65,7 +65,7 @@ In Windows, on one tablet, as of **2026-12-28**. The date is the day of the test
 - Cameras and flashlight: drivers built, not shown to work
 - Automatic brightness
 - Bluetooth headset microphone
-- Fast charging (9 V): not planned
+- Fast charging (9 V)
 - The GPU starting by itself
 - Direct3D 12, Direct3D 9, OpenGL and games on the GPU: no ordinary program has used them on the tablet
 - Magnetometer and proximity sensor: no data
