@@ -29,7 +29,10 @@ function Get-FileLine {
     if ($null -eq $bNum -or $bNum -lt 0 -or $bNum -ne [math]::Floor($bNum)) {
         return "BAD file $name: bad bytes field"
     }
-    $bytes = [long]$bNum
+    $bytes = $bNum -as [long]
+    if ($null -eq $bytes) {
+        return "BAD file $name: bad bytes field"
+    }
     $sha = $Entry.sha256
     if ($null -eq $sha -or $sha -isnot [string] -or $sha -notmatch '^[0-9a-fA-F]{64}$') {
         return "BAD file $name: bad sha256 field"
