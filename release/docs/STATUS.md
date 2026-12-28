@@ -35,7 +35,7 @@ Hardware: Xiaomi Pad 6 (pipa, SM8250). Windows 11 ARM64, test signing, our UEFI 
 | Claim | Status | Detail |
 |---|---|---|
 | Microphone with pipa-audio **1.0.7.8** | PROVEN, one short test | Start 6 (20.12 21:02-21:05): after the owner's Y the mic was armed for ONE test; Windows capture endpoint appeared, hardware ready, readback mismatches 0/35; the owner confirmed a normal audible 10 s recording in Voice Recorder (the kit's own MCI recording was quiet, about -37 dBFS, and its exit code 18 was a kit fault). NOT tested: long recording (10 min), 10x open/close, music + recording together, sleep. Off by default (`MicEnable`/`MicStage` back to 0 on disk after each start) |
-| Audio package contents | LAPTOP | The package still has 1.0.7.6 (no endpoint). 1.0.7.8 is not in `MANIFEST.sha256`; adding it is an OPEN owner decision (plans/release-v01-20261221.md) |
+| Audio package contents | LAPTOP | The package still has 1.0.7.6 (no endpoint). 1.0.7.8 is not in `MANIFEST.sha256`; adding it is an OPEN owner decision |
 | pipapep **3.0.0.38** | PROVEN as dry run | Dry run only (read-only, no writes) |
 | pipapep **3.0.0.40** | PROVEN installed | Installed on the tablet 20.12 (start 4); Pep_Build 0x30028 at boot B; not in the package (the package has .35); which one ships is an OPEN owner decision |
 | DDR speed-up (BcmMode 2) | PROVEN in ONE start (boot B 20.12) | Required the owner's final Y and a confirmation in that same start; at 40.9 C: memory write about 1.6x, copy 1.16x, read within noise; screen, touch, sound OK. The permission does not survive a reboot. NOT a v0.1 feature, not enabled by the installer, no repeat start yet |
