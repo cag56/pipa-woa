@@ -1,6 +1,7 @@
 # Status log
 
-Dated chronology of the Windows 11 ARM64 port to the Xiaomi Pad 6 (`pipa`, SM8250-AC), oldest first, up to 2026-12-05.
+Dated chronology of the Windows 11 ARM64 port to the Xiaomi Pad 6 (`pipa`, SM8250-AC), oldest first, up to 2026-12-28. For
+a short version read the [journey](JOURNEY.md).
 
 Markers used below:
 
@@ -115,3 +116,109 @@ Where an older claim was later withdrawn by the independent review of 2026-12-02
 - **[hw]** **Install of `pipapep` 3.0.0.29: first attempt BAD, then OK.** The driver installed, but the check in the installer script tested the wrong predicate, so the BAD verdict came from the script itself. The maintainer rolled back to 3.0.0.28 (rollback-28); the predicate was fixed, tested on synthetic data, and the second attempt passed.
 - **[hw]** **C (`pipapep` 3.0.0.29, AOP QMP): PASS.** `load_state adsp` on and off with ack in 2 ms; the LCX/LMX voltage votes were raised and reset to 0; no errors. The ADSP itself was not started and there is no sound. The ADSP QMP and voltage-vote part is off by default in the build.
 - **[analysis]** The code of `pipapep` 3.0.0.28/3.0.0.29 is not published yet. The `pipadsp` 0.1.0.5 source (read-only stages and the SCM probe) is in [drivers/pipadsp](../drivers/pipadsp/).
+
+## 2026-12-06 to 2026-12-10
+
+- **[build]** `pipadsp` 0.2 (creates the shared-memory item 429 that the ADSP needs) and 0.3 (starts the ADSP through TrustZone) written, reviewed and tested on a PC.
+- **[hw]** 2026-12-10, dry run of `pipadsp` 0.2.0.0: PASS_DRY. The driver computed the item it would create without writing it; the image matched one computed independently from the Linux structures.
+
+## 2026-12-11
+
+- **[hw]** `pipadsp` 0.2.0.1 creates item 429 in shared memory: PASS_CREATED. First write of this project into memory shared with the DSP.
+- **[hw]** `pipapep` 3.0.0.30: the interface that lets the audio driver ask the PEP for the DSP's power is registered and enabled: PASS. An earlier FAIL verdict of the same day was withdrawn: the check used a registry mark that this Windows build does not write.
+- **[hw]** One sleep of 73 minutes with `pipapep` 3.0.0.30: 70 % of the time counted as deep idle, 2.31 W on average. Later analysis (2026-12-20) showed about 50 million idle entries of roughly 60 microseconds each: a loop, not real deep sleep.
+
+## 2026-12-12
+
+- **[hw]** Start of the ADSP with our own loader (`pipadsp` 0.3.0.2): FAIL. Every durable registry write early in the start returned an error, so the driver stopped at its own gate; the DSP was not started and nothing was written. The cause was in our code.
+- **[hw]** Memory benchmark in Linux as the reference for later: read 20.5, write 34.5, copy 13.4 GB/s on the prime core.
+- **[analysis]** Nobody votes for memory or L3 speed in Windows on this device, so memory stays slow.
+
+## 2026-12-14 and 2026-12-15
+
+- **[maintainer]** Change of direction: our own DSP loader is frozen; the audio driver of `woa-pipa-v2` and the sensor driver of `windows_oem_xiaomi_elish` are adapted instead.
+- **[build]** `pipa-audio`, `pipa-sensors`, a flashlight driver and a camera power driver built. The flashlight and the camera have not been shown to work on the tablet to this day.
+
+## 2026-12-16
+
+- **[hw]** Boot 1, image `D2`: pen mode installed, no pen data (the pen was probably discharged).
+- **[maintainer]** Boot 2, image `r13a`: **the pen draws, with pressure and buttons.** **[hw]** The ADSP starts with `pipa-audio` 1.0.6.4.
+- **[hw]** Boot 3: all four amplifiers start, Wi-Fi comes up by itself, 9522 pen reports counted. **[maintainer]** **First sound**: right side clean, left side crackles at 30 % volume.
+- **[hw]** Boot 4: no sound, because the new audio package was not signed.
+
+## 2026-12-17
+
+- **[maintainer]** Boot 5: with TDM data delay 0 both sides crackle at 10 %.
+- **[maintainer]** Boot 6: **`pipa-audio` 1.0.6.6 (TDM clock attribute 4 instead of 1) is clean at all levels up to 100 %, both sides.** See [boot-reports/sound.md](boot-reports/sound.md).
+- **[hw]** Boot 7: `pipapep` 3.0.0.35 runs with clean music; the clock equals real time at start. Every shutdown now ends in bugcheck 0xA0.
+- **[hw]** Boot 8: `pipa-audio` 1.0.7.6 and `pipa-sensors` installed. **[maintainer]** The touch keyboard appears when a text field is tapped, after a Windows setting was changed.
+- **[hw]** Boot 9: **accelerometer and gyroscope deliver live data**; magnetometer and proximity give none. The microphone passes an internal hardware check on both channels. The first pen-charging stage passes (hall sensor events, no power switched on).
+- **[hw]** Windows reports the ordinary display as type "other", not as a built-in panel; automatic rotation is not available with it.
+
+## 2026-12-18
+
+- **[maintainer]** Battery percentage in Linux and Windows about 14 points apart. **[analysis]** Both read the same register and their formulas differ by about 1 point at most; the gap was not reproduced and its cause is unknown.
+
+## 2026-12-19
+
+- **[hw]** Boot 10, image `r13a-kep-ge80-p1`: **bugcheck 0xA0 at shutdown is gone.** The kernel patch stage of the UEFI image now finds its place in this Windows build. Audio, sensors, touch, battery and Wi-Fi autostart pass the check. The Bluetooth radio was off at this check.
+- **[hw]** Pen charging, stage 2: FAIL. The charging chip answers, but its firmware version reads 0.
+- **[analysis]** Safety finding outside Windows: the charger driver of the Linux kernel used on this tablet computes the float voltage with a wrong formula. Its register value, read on 2026-11-28, means 4780 mV instead of about 4370 mV. A separate guard service stops charging earlier. See [SAFETY.md](SAFETY.md#7-battery-and-charging).
+
+## 2026-12-20
+
+- **[hw]** Pen charging, stage 2 repeated: PASS after sending the same check command as Linux. The coil was not switched on.
+- **[hw]** **Fast memory**, `pipapep` 3.0.0.40: first live vote. Memory writes about 1.6 times faster, copies 1.16 times, reads within noise. **[maintainer]** Screen, touch and sound fine. The vote ends with the session.
+- **[maintainer]** **First microphone recording**, `pipa-audio` 1.0.7.8: 10 seconds, audible and normal; switched off again afterwards. See [boot-reports/microphone.md](boot-reports/microphone.md).
+- **[hw]** GPU: a read-only probe passes; the first GPU driver fails to load (device code 31), the GPU is not touched.
+- **[maintainer]** Eight clean shutdowns with the image `r13a-kep-ge80-p1` so far.
+
+## 2026-12-21
+
+- **[hw]** The GPU driver loads. In the evening: the GPU power controller runs under Windows for the first time, then the GPU core has power at 305 MHz; the start sequence passes up to stage 9 of 12.
+- **[hw]** Quiet UEFI image (no text on the screen): 3 of 3 clean starts.
+
+## 2026-12-22
+
+- **[hw]** Second fast-memory start: PASS. Memory latency far from the caches improves, latency at 3 to 6 MB gets worse; cause open. A third run held fast memory for 47 minutes; at 77 to 79 °C the driver stepped the memory down and up again by itself.
+- **[hw]** **GPU: all 12 start stages pass**, secure mode is left. **First programs on the GPU**: Vulkan and Direct3D 11, 12 of 12 test programs.
+- **[hw]** First desktop through our display path, drawn by the CPU: 234 frames in about 94 seconds; the desktop compositor ended twice.
+- **[hw]** **First desktop drawn by the GPU**, about 1 minute. It froze when the picture was turned; the watchdog returned the screen to the old driver without a restart.
+
+## 2026-12-23
+
+- **[hw]** 15 minutes of desktop on the GPU; 18 of 18 test programs. First frame copied by the GPU. Several starts stopped by their own limits (temperature, time).
+
+## 2026-12-24
+
+- **[hw]** GPU desktop with GPU frame copies and four orientations: PASS. Average copy 6.3 ms, by the CPU 16.8 ms.
+- **[hw]** The panel refresh rate is measured at 119.999 Hz.
+- **[maintainer]** A page-flip test counts as passed by decision; the test squares were not seen on the screen.
+- **[maintainer]** Change of direction: the GPU driver published by nishant713 and JopangJovan (from SharkyWoA's Adreno 740 driver) becomes the main path; our first driver is kept as a reserve.
+
+## 2026-12-25
+
+- **[hw]** First tests of the new GPU driver at 305 MHz: PASS, the longest 5 minutes. Then 30 minutes of desktop with four orientations, 0 hangs: PASS.
+- **[hw]** `pipabl` 1.0.0.5 with the GPU driver: **the Windows brightness slider changes the real backlight**, range 600 to 1500, floor 200 readable. **[maintainer]** Confirmed by eye.
+- **[hw]** `pipaprobe` 1.0.0.54, `pipa-audio` 1.0.8.0 and `pipa-sensors` 1.0.3.2 installed, checks PASS. **[maintainer]** Touch, tone and music fine. Music stops a few seconds after the power button is pressed; this is older than these drivers.
+- **[hw]** Remote access after a start is ready after about 155 s instead of about 250 s (a service no longer starts delayed).
+
+## 2026-12-26
+
+- **[hw]** GPU at 305 MHz for 32 minutes, frames copied by the GPU: PASS. Highest temperature 84.1 °C, from the processor.
+- **[hw]** Light sensor: 0 to 4361 lux, 135 readings.
+- **[hw]** GPU at 525 MHz for 30 minutes, 8043 frames, 0 hangs, highest 79.0 °C: PASS.
+- **[hw]** Wi-Fi autostart with fewer waits: connection ready after 140 s instead of 162 s. The Bluetooth radio also comes up.
+
+## 2026-12-27
+
+- **[hw]** GPU at 525 MHz for 10 minutes, then a clean shutdown with the GPU driver still on screen: PASS.
+- **[hw]** GPU at 525 MHz together with memory at 2736 MHz, 11 of 32 minutes: PASS, 0 hangs.
+
+## 2026-12-28
+
+- **[hw]** First GPU try of the day: STOP after about 3 minutes. A shared-surface test failed because of a fault in our Direct3D 11 library; the screen returned cleanly.
+- **[hw]** **GPU for 73 minutes: 20,501 frames, 0 hangs, up to 670 MHz, memory at 2736 MHz for the last 26 minutes, highest 70.5 °C: PASS.** GPU package 1.0.108.1. Start menu, touch keyboard, Explorer, Edge and one x64 test program drawn by the GPU. Started by hand. See [boot-reports/gpu.md](boot-reports/gpu.md).
+- **[maintainer]** **Automatic rotation works while the GPU driver runs, and only then.** The log of the start shows the first turn; the four sides are the maintainer's observation. What turns the picture is not proven. See [boot-reports/sensors.md](boot-reports/sensors.md).
+- **[hw]** Palm counter over two days: 4 palms reported by the touch chip in 199 minutes; palm rejection is off.
+- **[build]** Newer GPU packages than the one that ran (1.0.108.1), Direct3D 12 and OpenGL files and the first read-only video probe are ready, but none of them has run on the tablet.
