@@ -5,6 +5,7 @@
 | | |
 |---|---|
 | **What it does** | Upper filter on the PMIC extension device that raises the USB input current limit (2 A, or 3 A mode) behind safety gates, with temperature steps; it can only lower the limit on its own. |
+| **Risk** | High: it raises the input current of the charger. Wrong values can damage the battery, the tablet or the charger. The limits in `chgcore.h` (current steps, temperatures, no 9 V) are there on purpose: do not raise them |
 | **Status** | ✅ 1.0.0.6, charging about 14 W from the charger (about 9.8 W into the battery) |
 | **Hardware ID** | `ACPI\QCOM25CE` (extension INF; adds `UpperFilters=pipachg` to this one device) |
 | **License** | MIT |

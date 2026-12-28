@@ -5,7 +5,7 @@
 | | |
 |---|---|
 | **What it does** | Skeleton of the ADSP/SLPI loader. In this build it writes nothing to hardware: it reads the firmware headers from disk, reads SMEM and the TCSR mutex through read-only mappings, and has a whitelisted, value-only SCM probe (mode 2). Exactly one `smc` instruction in the binary. |
-| **Status** | 🔧 read-only stages run on hardware 2026-12-05 (S1-A, A2, B, D PASS; D: TocBad 0, SkipHost 4, SmemParts 6, SocId 0x164, RdErr 0); ADSP not started, no sound |
+| **Status** | 🔧 read-only stages run on hardware 2026-12-05 (S1-A, A2, B, D PASS; D: TocBad 0, SkipHost 4, SmemParts 6, SocId 0x164, RdErr 0); this driver never started the ADSP. Replaced by [pipa-audio](../pipa-audio/) and [pipa-sensors](../pipa-sensors/), which do; kept for its read-only stages and tests |
 | **Hardware ID** | `ACPI\PIPA0008` (SSDT `acpi/dspc.asl`) |
 | **License** | MIT |
 

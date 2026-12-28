@@ -5,7 +5,7 @@
 | | |
 |---|---|
 | **What it does** | Starts the sensor processor of the SoC (SLPI), serves its file requests over FastRPC, subscribes to the sensors over QMI and passes them to Windows as HID sensors (through VHF). |
-| **Status** | Accelerometer and gyroscope work on the tablet since 2026-12-17, the light sensor since 2026-12-26; 1.0.3.2 installed 2026-12-25. Auto rotation works only while our GPU driver runs (owner's check, 2026-12-28), because the basic display driver cannot rotate. The code is what ran except `src/elish_smc.asm`, which was written anew for this repository and has not run on the tablet. |
+| **Status** | Accelerometer and gyroscope work on the tablet since 2026-12-17, the light sensor since 2026-12-26; 1.0.3.2 installed 2026-12-25. Auto rotation works only while our GPU driver runs (owner's check, 2026-12-28). The code is what ran except `src/elish_smc.asm`, which was written anew for this repository and has not run on the tablet. |
 | **Hardware ID** | `ROOT\PIPA0009`, a software device made with [../../tools/pipa-rootdev](../../tools/pipa-rootdev) |
 | **License** | BSD-2-Clause-Patent, see [LICENSE](LICENSE) |
 
