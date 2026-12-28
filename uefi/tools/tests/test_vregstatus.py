@@ -107,7 +107,10 @@ class TestVregstatus(unittest.TestCase):
                 open(path, 'wb').write(make(stage=stage))
                 rc, out, err = run([path])
                 self.assertEqual(rc, 0)
-                self.assertIn(name, out)
+                # Check the stage-name mapping itself: 'ReadyToBoot' and 'handle'
+                # also occur in 'ReadyToBoot x...' and 'create_handle ...', so a
+                # bare assertIn(name) would pass even if STAGES[stage] were wrong.
+                self.assertIn('stage %d (%s)' % (stage, name), out)
 
     def test_unknown_stage(self):
         path = os.path.join(self.tmp, 'status.bin')
