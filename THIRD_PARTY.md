@@ -55,7 +55,7 @@ the AGPL. Linux code is GPL-2.0-only. We do not copy these files here; the quest
 | Hardware video decoding | not finished. It will be a separate driver under GPL-2.0-only, because parts of it are ported from Linux, and it will not be mixed with the AGPL parts |
 | Cameras, power rails and other parts of woa-pipa-v2 without a license; elish folders without SPDX lines | no license |
 | `elish_cs35l41_otp.h` | GPL-2.0-only, and not the amplifier of this tablet |
-| Newer states of the GPU driver | this version holds the state of the 73-minute run. A newer one ran for 41 minutes on 2026-12-28 and is not prepared for publishing yet |
+| Newer states of the GPU driver | not part of this version: gpu/ holds the state of the 73-minute run (1.0.108.1). One newer build ran in the evening of 2026-12-28 |
 
 ## Projects we read and thank
 
