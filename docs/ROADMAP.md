@@ -43,6 +43,7 @@ One short recording worked. Still to test: a long recording, repeated opening an
 - **Video decoding in hardware.** The first step, a read-only probe, passed on 2026-12-28. Nothing has been decoded yet.
 - **Fast memory without a manual step.** It needs a rule that weighs heat and battery.
 - **Automatic brightness.** The light sensor delivers values; nothing uses them yet.
+- A control app for refresh rate and per-game settings.
 - **Palm rejection for the pen.** In the driver, switched off.
 - **Cameras and flashlight.** Drivers are built. They touch the power chip, so each needs a separate review first.
 - **Pen charging.** The charging chip answers. The coil has never been switched on.
