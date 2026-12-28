@@ -1,0 +1,25 @@
+diff --git a/src/freedreno/vulkan/tu_knl_drm_msm.cc b/src/freedreno/vulkan/tu_knl_drm_msm.cc
+index fc76397..8248d76 100644
+--- a/src/freedreno/vulkan/tu_knl_drm_msm.cc
++++ b/src/freedreno/vulkan/tu_knl_drm_msm.cc
+@@ -1711,6 +1711,20 @@ tu_knl_drm_msm_load(struct tu_instance *instance,
+    device->has_raytracing = tu_drm_get_param_or(fd, MSM_PARAM_RAYTRACING, &val, false);
+    device->has_sparse_prr = tu_drm_get_param_or(fd, MSM_PARAM_HAS_PRR, &val, false);
+ #ifdef FD_WDDM
++   /* pipa: the driver answers 2 when the SMMU itself drops writes to pages
++    * that are not bound (hardware PRR), and 1 when it only maps one zero page
++    * there. The Adreno 650 has no hardware PRR; the zero page is then mapped
++    * read-only, and a GPU write to an unbound page is an SMMU fault, not a
++    * dropped write. That is less than sparse residency promises (and than
++    * D3D11 tiled resources need), so without hardware PRR nothing sparse is
++    * offered. PIPA_TU_SOFT_SPARSE=1 offers it all the same, for tests only.
++    */
++   if (device->has_sparse_prr && val < 2 &&
++       !debug_get_bool_option("PIPA_TU_SOFT_SPARSE", false)) {
++      mesa_logi("pipa: no hardware PRR (driver says %llu): sparse binding and residency are not offered",
++                (unsigned long long)val);
++      device->has_sparse_prr = false;
++   }
+    device->has_sparse = device->has_set_iova && device->has_sparse_prr;
+    if (!device->has_sparse)
+       device->has_sparse_prr = false;

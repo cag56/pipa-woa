@@ -1,0 +1,22 @@
+--- a/src/dxvk/dxvk_descriptor_worker.cpp	2026-12-24 20:28:10.265492000 +0200
++++ b/src/dxvk/dxvk_descriptor_worker.cpp	2026-12-24 20:28:12.810274400 +0200
+@@ -10,7 +10,7 @@
+     m_consumeFence  (new sync::Fence()),
+     m_writeBufferDescriptorsFn(getWriteBufferDescriptorFn()) {
+     if (m_device->canUseDescriptorHeap() || m_device->canUseDescriptorBuffer())
+-      m_thread = std::thread([this] { runWorker(); });
++      m_thread = dxvk::thread([this] { runWorker(); });  /* pipa: dxvk::thread reserves its own stack, std::thread takes the default of the host program */
+   }
+ 
+ 
+--- a/src/dxvk/dxvk_descriptor_worker.h	2026-12-24 20:28:11.698731000 +0200
++++ b/src/dxvk/dxvk_descriptor_worker.h	2026-12-24 20:28:13.161779000 +0200
+@@ -145,7 +145,7 @@
+     std::array<Block, BlockCount> m_blocks = { };
+     size_t                        m_blockIndex = 0u;
+ 
+-    std::thread m_thread;
++    dxvk::thread m_thread;
+ 
+     Block* getBlock() {
+       return &m_blocks[m_blockIndex];

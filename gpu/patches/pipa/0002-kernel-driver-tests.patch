@@ -1,0 +1,568 @@
+From: cag56 (https://github.com/cag56)
+Date: 28 Dec 2026
+Subject: pipa: host tests of the kernel driver
+
+Changes of 25 to 26 Dec 2026 to the tests of the base.
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+---
+diff --git a/kmd/tests/test_eng_blt_fast_host.c b/kmd/tests/test_eng_blt_fast_host.c
+index d4ddf145c93c0e9b5d78b65eee87035755a9aec1..5870e4720d0dff63ce412d6ab4d889c96fb88c70 100644
+--- a/kmd/tests/test_eng_blt_fast_host.c
++++ b/kmd/tests/test_eng_blt_fast_host.c
+@@ -20,6 +20,15 @@
+ 
+ #include "../src/eng_blt_fast.h"
+ 
++/* The C library of Windows has no aligned_alloc, and its aligned memory has a free of its own. */
++#ifdef _WIN32
++#include <malloc.h>
++#define aligned_alloc(a, s) _aligned_malloc((s), (a))
++#define aligned_free _aligned_free
++#else
++#define aligned_free free
++#endif
++
+ static uint32_t ref_px(uint32_t px, int swap_rb, int force_opaque)
+ {
+     uint32_t r = px & 0xFFu;
+@@ -92,8 +101,8 @@ static void test_row_fast_matrix(void)
+         }
+     }
+ 
+-    free(src_raw);
+-    free(dst_raw);
++    aligned_free(src_raw);
++    aligned_free(dst_raw);
+     printf("PASS: test_row_fast_matrix (all 4 modes x 16 alignments x %zu widths)\n", nwidths);
+ }
+ 
+diff --git a/kmd/tests/test_hw_teardown_rundown_host.c b/kmd/tests/test_hw_teardown_rundown_host.c
+index 5f109346533100e9e38c67876091422291248366..6f0d3ea4ef4c1edaea770d572a4f493601cc24e3 100644
+--- a/kmd/tests/test_hw_teardown_rundown_host.c
++++ b/kmd/tests/test_hw_teardown_rundown_host.c
+@@ -171,7 +171,9 @@ int main(void)
+     for (int i = 0; i < 4; i++)
+         assert(pthread_create(&th[i], NULL, reader_thread, &tids[i]) == 0);
+ 
+-    for (uint32_t cyc = 1u; cyc <= 1000u; cyc++) {
++    /* pipa: 1000 cycles are over in a few ms; on a busy computer no reader had run by then (ops == 0: nothing was tested,
++     * nothing had failed).  So the readers get as many cycles as they need for 1000 protected reads. */
++    for (uint32_t cyc = 1u; cyc <= 1000u || (atomic_load(&g_read_ops) < 1000u && cyc < 100000000u); cyc++) {
+         sim_hw_start(cyc * 10u);
+         sched_yield();
+         sim_hw_stop();
+@@ -184,7 +186,7 @@ int main(void)
+         pthread_join(th[i], NULL);
+ 
+     uint64_t ops = atomic_load(&g_read_ops);
+-    assert(ops > 0u);
++    assert(ops >= 1000u);
+     printf("[PASS] test_hw_teardown_rundown_host: 1000 stop/start cycles, %llu protected reads, 0 UAF/NULL-deref (ASan+UBSan clean)!\n",
+            (unsigned long long)ops);
+     return 0;
+diff --git a/kmd/tests/test_submit_waits.py b/kmd/tests/test_submit_waits.py
+index 8bee0332d7f5c97066b06d04dc138b2e03b5fc95..203ada0ef6965317d4be026177ca046cb56ab9b1 100644
+--- a/kmd/tests/test_submit_waits.py
++++ b/kmd/tests/test_submit_waits.py
+@@ -16,12 +16,15 @@ def section(src, start, end):
+ def main():
+     msm = (ROOT / "src/msm.c").read_text()
+     disp = (ROOT / "src/disp.c").read_text()
+-    src = STUBS + section(disp, "BOOLEAN DispScanoutBusy(", "/* Best-effort snapshot")
++    src = STUBS + section(disp, "static BOOLEAN DispScanoutBusyLocked(", "/* Best-effort snapshot")
+     src += WRITER + section(disp, "static BOOLEAN DispWaitScanoutRelease(", "BOOLEAN DispIsOwnerAsidScanning(")
+     src += section(msm, "static ULONG MsmWaitDwmComposeIdle(", "VOID MsmResetLastOwner(")
+     src += section(msm, "/* Private notification events:", "static KSPIN_LOCK g_ScanoutWaitLock;")
+     src += "static LIST_ENTRY g_ScanoutWaitList;\n"
+     src += section(msm, "typedef enum { ScanAll,", "static KDPC g_ScanoutWakeDpc;")
++    src += LEGACY
++    src += section(msm, "static BOOLEAN MsmConsumerBusyLocked(", "static EXT_CALLBACK MsmScanoutWake;")
++    src += section(msm, "static __u32 MsmSampleScanout(", "NTSTATUS MsmEscape(")
+     src += section(msm, "typedef struct _SUBMIT_DEPS", "static NTSTATUS SubmitWaitInputs")
+     src += section(msm, "typedef struct {\n    LIST_ENTRY Link;\n    KEVENT Wake;\n} COMPOSE_YIELDER;",
+                    "static NTSTATUS Submit(struct")
+@@ -61,6 +64,8 @@ typedef struct link { struct link *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
+ typedef struct { ULONG tail[4]; } A740_AS;
+ typedef struct { LIST_ENTRY Link; A740_AS *As; } A740_BO_VMA;
+ typedef struct { ULONG LastFence, LastRing, DisplaySeen, IsUbwcScanout, ScanId;
++                 ULONG SubmitPins, ConsumerFence, LastWriteFence, LastWriteEpoch;
++                 LONG PresentedDwmSubmitSeq, Refs, Mdl, Madv;
+                  LIST_ENTRY SharedLink, Vmas; } A740_BO;
+ typedef struct {int unused;} A740_RING_WAIT;
+ typedef struct {ULONGLONG Scanout, Peer, ComposeDelay, Hw, Space, CrossLock, BoLock;
+@@ -86,7 +91,8 @@ enum {FALSE, TRUE, A740_NR_RINGS=4, PASSIVE_LEVEL=0, STATUS_RETRY=1,
+ #define ExSetTimer(t,d,x,p) (watchdog=-(d))
+ #define KeWaitForSingleObject(e,a,b,c,d) wait_object(e,(d)->QuadPart)
+ #define HwAsLastRingFence(p,r) ((p)->tail[r])
+-#define HwWedged() 0
++static int wedged, sampling;
++#define HwWedged() wedged
+ #define HwReady() 1
+ #define OwnerIsCritical(o) 1
+ #define SubmitLock(l,t) assert(!(*(l))++)
+@@ -107,6 +113,10 @@ typedef struct { A740_BO *Bo; } A740_ALLOCATION;
+ static A740_ALLOCATION *g_FlipAlloc, *g_DpFlipAlloc;
+ static struct { A740_ALLOCATION *Alloc; int Enabled; } g_MpoLayers[4];
+ static int g_MdpVa=1, g_DispCcVa=1, g_ScanLock, g_DirectFlipBusy, g_DpDirectFlipBusy;
++enum {ROTATION_PRESENT, ROTATION_WAITING, ROTATION_MODE_CHANGE};
++static int g_RotationUntil, g_RotationInput, recoveries;
++#define DispStageRotationFront(b,w) (assert(g_ScanLock && (b)), ++recoveries)
++#define DispRotationLog(...) ((void)0)
+ static int g_ScanPending, g_DisplayBlank, g_Tgt0SrcId, g_MpoActive, g_MpoLayerSeq;
+ static int g_VsyncEnabled=1, g_DpActive, g_DpVisible, g_DpScanPending, g_DpVsyncEnabled=1;
+ static A740_SCAN_SLOT g_PanelScan[4], g_DpScan;
+@@ -114,8 +124,17 @@ static A740_SCAN_SLOT g_PanelScan[4], g_DpScan;
+ #define MmioR32(p,o) (now<releaseAt ? 1u : 0u)
+ static void sleep_event(int *event, LONGLONG due);
+ static int wait_object(int *event, LONGLONG due) {
++    if (event==&g_BoLock) {
++        assert(!due && !g_BoLock);
++        g_BoLock=1;
++        return 0;
++    }
+     if (event!=&g_ScanLock) { sleep_event(event,due); return 0; }
+-    assert(!due && !g_BoLock && !g_CrossRingSubmitLock && !g_ScanLock);
++    assert(g_BoLock==sampling && !g_CrossRingSubmitLock && !g_ScanLock);
++    if (due) {
++        assert(due==-1000000 && g_RotationUntil);
++        misses=0;
++    }
+     if (++probes<=misses) return 1;
+     g_ScanLock=1;
+     return 0;
+@@ -148,10 +167,30 @@ static int wait_fence(ULONG f);
+ #define HwWaitFenceEx(f,t,w) wait_fence(f)
+ """
+ 
++LEGACY = r"""
++enum { BO_MAX=3 };
++static A740_BO frames[BO_MAX];
++static ULONGLONG g_DwmFlipSnapshot;
++static int ends, drain, stall;
++#define HwRecoveryEpoch() 7u
++static A740_BO *BoGet(ULONG handle) { assert(g_BoLock); return &frames[handle]; }
++static void MsmWaitScanoutChange(void *ctx, __u64 slice) {
++    assert(!g_BoLock && !g_ScanLock && slice);
++    ((MSM_SCANOUT_WAIT *)ctx)->Registered=TRUE;
++    now+=slice;
++    if (drain) retired++;
++}
++static void MsmEndScanoutWait(MSM_SCANOUT_WAIT *w) {
++    assert(!g_BoLock && !g_ScanLock);
++    if (w->Registered) ++ends;
++}
++"""
++
+ DEVICE = r"""
+ static void sleep_event(int *event, LONGLONG due) {
+     assert(!g_BoLock && !g_CrossRingSubmitLock && due<0);
+     if (event==&g_DwmComposeEvent) {
++        if (stall) { now+=-due; return; }
+         // More submits arrive between every primary flip and wake.
+         assert(g_DwmSubmitSeq<=11050);
+         g_DwmLastFlipSubmitSeq=g_DwmSubmitSeq++;
+@@ -222,6 +261,62 @@ static void test_consumer_wakes(void) {
+     assert(pinned.Wake && consumer.Wake && physical.Wake);
+     init(&g_ScanoutWaitList);
+ }
++static void test_legacy_acquire(void) {
++    sampling=stall=1;
++    g_DwmLastFlipQpc=now=100;
++    g_DwmLastFlipSubmitSeq=42;
++    g_DwmSubmitSeq=45;
++    g_DwmLastRing0Fence=99;
++    retired=21;
++    A740_BO *a=&frames[1], *b=&frames[2];
++    *a=(A740_BO){.ScanId=1,.Refs=2,.Mdl=1,.ConsumerFence=21,.LastWriteFence=20,.LastWriteEpoch=7};
++    *b=*a;
++    b->ScanId=2;
++    b->ConsumerFence=22;
++    assert(MsmHasDwmHandoff(a) && MsmHasDwmHandoff(b));
++    // Same global flip for both images. Only the second needs a fence.
++    assert(MsmWaitLegacyCompose(1,TRUE,FALSE,42,25)==42 && now==100 && retired==21);
++    drain=1;
++    assert(MsmWaitLegacyCompose(2,TRUE,FALSE,42,25)==42 && now==10100 && retired==22 && ends==1);
++    drain=0;
++    a->LastWriteFence=23;
++    assert(!MsmHasDwmHandoff(a));
++    a->LastWriteFence=20;
++    a->LastWriteEpoch=6;
++    assert(!MsmHasDwmHandoff(a));
++    a->PresentedDwmSubmitSeq=-1;
++    g_DwmFlipSnapshot=(1ULL<<32)|22;
++    assert(MsmHasDwmHandoff(a));
++    assert(MsmWaitLegacyCompose(1,TRUE,FALSE,42,25)==42 && !a->PresentedDwmSubmitSeq && now==10100);
++    // Never skip the old guard on uncertain ownership. The two waits
++    // share 80 ms even if the image never becomes available.
++    for (int i=0; i<7; i++) {
++        ULONGLONG start=now;
++        g_DwmLastFlipQpc=now;
++        g_DwmLastRing0Fence=++retired+1;
++        a->SubmitPins=i==0;
++        a->PresentedDwmSubmitSeq=i==1 ? 1 : 0;
++        a->DisplaySeen=i==2;
++        g_PanelScan[0].active=i==2;
++        a->Mdl=i!=3;
++        wedged=i==4;
++        a->ConsumerFence=i==5 ? 1000 : 22;
++        assert(MsmWaitLegacyCompose(1,i!=6,i==6,42,25)==42);
++        assert(now-start==800000 && retired==g_DwmLastRing0Fence);
++    }
++    assert(ends==6);
++    ULONGLONG t0=now;
++    g_DwmLastFlipQpc=now;
++    assert(MsmWaitLegacyCompose(1,FALSE,TRUE,42,25)==42 && now==t0);
++    drain=1;
++    g_DwmLastRing0Fence=retired+1;
++    assert(MsmWaitLegacyCompose(1,FALSE,TRUE,42,25)==42 && now==t0+10000 && ends==7);
++    assert(retired==g_DwmLastRing0Fence);
++    a->DisplaySeen=1;
++    g_DwmLastFlipQpc=now;
++    assert(MsmWaitLegacyCompose(1,FALSE,TRUE,42,25)==42 && now==t0+810000 && ends==7);
++    puts("PASS: unmarked window reuse, ring-0 snapshot and return to physical guard");
++}
+ int main(void) {
+     test_consumer_wakes();
+     init(&g_SharedBos); init(&g_ComposeYielders);
+@@ -276,7 +371,7 @@ int main(void) {
+     g_DwmLastFlipSubmitSeq=11047;
+     g_DwmSubmitSeq=11050;
+     g_DwmLastRing0Fence=31;
+-    assert(MsmWaitDwmComposeIdle(11047,25)==11050 && retired==31);
++    assert(MsmWaitDwmComposeIdle(11047,25,0)==11050 && retired==31);
+     // A panel disable needs a cleared mask even with healthy VSYNC.
+     // Neither the pending queue nor another display head may be skipped.
+     BOOLEAN vs=0;
+@@ -316,6 +411,26 @@ int main(void) {
+     a740_scan_arm(&g_PanelScan[1],0,0,1);
+     releaseAt=now+80000;
+     assert(!submit(&other,2,&t,images,2,entries) && queued==1 && now==releaseAt);
++    // WIN-SHENG: a mode binding is not queued scanout. Force 25 ms
++    // of try-lock failures before a bounded passive acquisition succeeds.
++    g_DpActive=g_MpoActive=0;
++    g_RotationUntil=1;
++    g_RotationInput=ROTATION_MODE_CHANGE;
++    g_FlipAlloc=&al;
++    g_ScanPending=1;
++    probes=0; misses=10000;
++    assert(!submit(&dwm,0,&t,pins,1,&entry) && recoveries==0);
++    assert(!g_ScanLock && !g_DirectFlipBusy && !g_DpDirectFlipBusy);
++    // A real present, or a physical owner even during mode change, still blocks.
++    g_RotationInput=ROTATION_PRESENT;
++    assert(DispScanoutBusy(&bo,&vs));
++    g_ScanPending=0; g_PanelScan[0].active=bo.ScanId;
++    assert(submit(&dwm,0,&t,pins,1,&entry)==STATUS_IO_TIMEOUT && recoveries==1);
++    g_RotationUntil=misses=0;
++    g_PanelScan[0]=(A740_SCAN_SLOT){0};
++    g_PanelScan[1]=(A740_SCAN_SLOT){0};
++    g_DpScan=(A740_SCAN_SLOT){0};
++    test_legacy_acquire();
+     puts("PASS: DPU ownership, retry, timeout, peer revalidation, DWM progress and yield");
+ }
+ """
+diff --git a/kmd/tests/test_vidmm.py b/kmd/tests/test_vidmm.py
+index 0df74bd813097cb882a352600d6a1b24819823ea..7ea8a2e716296107c1c3c011cfb9c23723033a5c 100644
+--- a/kmd/tests/test_vidmm.py
++++ b/kmd/tests/test_vidmm.py
+@@ -4,6 +4,8 @@ import os
+ from pathlib import Path
+ import subprocess
+ import tempfile
++import shutil
++import time
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+ 
+@@ -12,14 +14,37 @@ def main():
+     msm = (ROOT / "src/msm.c").read_text()
+     pin = msm[msm.index("static VOID BoDropSubmitPinLocked("):]
+     src = STUBS + pin[:pin.index("/* Wait (with g_BoLock HELD)")]
+-    src += msm[msm.index("static ULONG VidMmUnmapVmas("):] + TESTS
+-    with tempfile.TemporaryDirectory() as tmp:
++    src += msm[msm.index("static ULONG VidMmUnmapVmas("):]
++    # Exercise the actual lock helpers, SET_IOVA(0) path and common epilogue.
++    # Omit the unrelated IOCTL cases and the nonzero reservation path.
++    src += IOVA_STUBS
++    src += msm[msm.index("static VOID BoLockVidMmVmasLocked("):msm.index("static BOOLEAN BoDetachAsVmaLocked(")]
++    gem = msm[msm.index("static NTSTATUS GemInfo("):msm.index("static NTSTATUS Mmap(")]
++    src += gem[:gem.index("    case MSM_INFO_GET_OFFSET:")]
++    src += gem[gem.index("    case MSM_INFO_SET_IOVA:"):gem.index("        if (bo->VidMmEvicting)")]
++    src += "        (void)vaEnd; (void)s_SetIovaLogs; abort();\n    }\n"
++    src += gem[gem.rindex("    default:"):] + TESTS
++    tmp = tempfile.mkdtemp(prefix="a740-vidmm-")
++    try:
+         exe = Path(tmp) / "vidmm"
+-        subprocess.run([os.environ.get("CC", "clang"), "-std=c11", "-O1", "-g",
+-                        "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
+-                        "-fno-omit-frame-pointer", "-x", "c", "-", "-o", exe],
++        command = [os.environ.get("CC", "clang"), "-std=c11", "-O1", "-g",
++                   "-Wall", "-Wextra", "-Werror",
++                   "-Wno-unused-variable", "-Wno-unused-parameter", "-Wno-unused-function"]
++        if os.environ.get("VIDMM_SANITIZE", "1") != "0":
++            command += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
++        command += ["-x", "c", "-", "-o", exe]
++        subprocess.run(command,
+                        input=src, text=True, check=True)
+         subprocess.run([exe], check=True, timeout=20)
++    finally:
++        for _ in range(10):
++            try:
++                shutil.rmtree(tmp)
++                break
++            except PermissionError:
++                time.sleep(0.25)
++        else:
++            shutil.rmtree(tmp, ignore_errors=True)
+ 
+ 
+ STUBS = r"""
+@@ -69,6 +94,9 @@ typedef struct {
+     LIST_ENTRY Vmas;
+     ULONG Flags, Handle, OwnerAsid, VidMmCommits, SubmitPins;
+     int VidMmLock, VidMmBacked, VidMmResident, VidMmEvicting;
++    int Refs, Evicted, Softpinned;
++    AS *PrimaryAs;
++    ULONGLONG Iova;
+     KEVENT *VidMmDrain;
+     PMDL Mdl;
+     void *KernelVa, *VidMmBackingAlloc;
+@@ -112,15 +140,17 @@ static void wait_object(void *p) {
+ }
+ #define BoIsWc(b) 0
+ #define A740Time100ns() 17
+-static ULONG BoMaxInFlightFenceLocked(A740_BO *b) {
++typedef struct { ULONG fence; } BO_FENCES;
++static void CollectBoFencesLocked(BO_FENCES *set, A740_BO *b) {
+     assert(g_BoLock && !b->SubmitPins && !b->VidMmDrain);
+-    return pending;
++    set->fence = pending;
+ }
+-static int HwIsFenceDonePublic(ULONG f) { return f != (ULONG)pending; }
+-static void HwWaitFence(ULONG f, ULONG ms) {
+-    assert(f == 77 && ms == 2000 && !g_BoLock && bo.Mdl);
++static ULONG PendingFence(const BO_FENCES *set) { return set->fence; }
++static BOOLEAN DrainFences(const BO_FENCES *set) {
++    assert(set->fence == 77 && pending == 77 && !g_BoLock && bo.VidMmLock && bo.Mdl);
+     pending = 0;
+     waits++;
++    return TRUE;
+ }
+ static int HwAsMapMdl(AS *as, ULONGLONG va, PMDL m, SIZE_T sz, int ro, int coherent) {
+     assert(bo.VidMmLock && !g_BoLock && !bo.VidMmResident && !as->mapped);
+@@ -143,8 +173,62 @@ static void MmUnmapLockedPages(void *va, PMDL m) {
+ }
+ """
+ 
++IOVA_STUBS = r"""
++typedef int NTSTATUS;
++typedef AS A740_AS;
++enum { STATUS_SUCCESS, STATUS_INVALID_HANDLE, STATUS_INVALID_PARAMETER, STATUS_DEVICE_HARDWARE_ERROR,
++       STATUS_NOT_SUPPORTED, MSM_INFO_GET_IOVA, MSM_INFO_SET_IOVA };
++struct drm_msm_gem_info { int info, handle; ULONGLONG value; };
++static A740_BO_VMA mapping;
++static int mapped, busy, released, freed;
++static A740_BO *BoGet(int h) { assert(h == 1 && g_BoLock); return &bo; }
++#define OwnerAsEnsure(owner) ((AS *)(owner))
++#define OwnerAsPeek(owner) ((AS *)(owner))
++#define HwUserVaEnd() 0
++#define LogFlush() abort()
++#define BoFreeLocked(b,force) abort()
++#define BoWaitEvictNotBusyLocked(b) 1
++#define BoWaitInFlightLocked(b,as) (!busy)
++#define BoFindVmaLocked(b,as) (mapped ? &mapping : NULL)
++#define RemoveEntryList(link) do { assert(mapped); mapped=0; } while (0)
++#define BoUpdateSharedListLocked(b) ((void)0)
++#define MsmClearBoWriteFences(b) ((void)0)
++#define HwAsUnmap(as,va,sz) assert(g_BoLock && bo->VidMmLock == bo->VidMmBacked && (va) && (sz))
++#define HwAsVaFree(as,va,sz) ((void)0)
++static void HwAsRelease(AS *as) {
++    assert(!g_BoLock && !bo.VidMmLock && as==mapping.As);
++    ++released;
++}
++#define ExFreePoolWithTag(v,tag) do { assert((v)==&mapping && released==1); ++freed; } while (0)
++"""
++
+ TESTS = r"""
++static void clear_iova(void) {
++    AS as = {0};
++    struct drm_msm_gem_info cmd = {MSM_INFO_SET_IOVA, 1, 0};
++    mapping.As = &as;
++    mapping.Iova = PAGE_SIZE;
++    for (int vid = 0; vid <= 1; ++vid) {
++        for (int existing = 0; existing <= 1; ++existing) {
++            for (busy = 0; busy <= 1; ++busy) {
++                mapped = existing;
++                released = freed = 0;
++                bo = (A740_BO){.Refs=1, .Size=PAGE_SIZE, .VidMmBacked=vid, .Evicted=!vid,
++                               .PrimaryAs=&as, .Iova=PAGE_SIZE, .Softpinned=1};
++                assert(GemInfo(&cmd, &as) == (busy ? STATUS_DEVICE_HARDWARE_ERROR : STATUS_SUCCESS));
++                assert(!g_BoLock && !bo.VidMmLock && bo.Refs == 1);
++                assert(mapped == (existing && busy));
++                assert(released == (existing && !busy) && freed == released);
++                if (released) assert(!bo.PrimaryAs && !bo.Iova && !bo.Softpinned);
++            }
++        }
++    }
++    bo = (A740_BO){0};
++    puts("PASS: SET_IOVA(0) balances paging mutex and BO reference on success and fence failure");
++}
++
+ int main(void) {
++    clear_iova();
+     enum { pages = 512, count = 35 };
+     AS spaces[count] = {0};
+     A740_BO_VMA v[count] = {0};
+diff --git a/kmd/tests/test_vsync.py b/kmd/tests/test_vsync.py
+index a84a9baa099217cf32b85c52ebe099b321b1f13e..1f0e39554ec9100c5e6f04337c363a319a283532 100644
+--- a/kmd/tests/test_vsync.py
++++ b/kmd/tests/test_vsync.py
+@@ -19,7 +19,9 @@ def main():
+     src += section(disp, "static BOOLEAN DispHwVsyncHealthy(", "static VOID DispPromotePanelFlipsLocked(")
+     src += SYNC
+     src += section(disp, "static VOID DispCompleteVsync(", "static VOID DispDpRecordCommittedFlip(")
+-    src += section(disp, "static VOID DispArmVsyncLocked(", "static volatile LONG g_DispLowPower")
++    src += section(disp, "static LONGLONG DispComputeNextVsyncDelay100ns(", "static EXT_CALLBACK MpoScanWaitTimerCb")
++    src += section(disp, "static VOID DispCheckSharedCadenceLocked(", "static volatile LONG g_DispLowPower")
++    assert "DispResetSharedTimingLocked();" in section(disp, "static VOID DispEnterLowPower(VOID)\n{", "BOOLEAN DispIsLowPower(")
+     with tempfile.TemporaryDirectory() as tmp:
+         exe = Path(tmp) / "vsync"
+         subprocess.run([os.environ.get("CC", "clang"), "-std=c11", "-O1", "-g",
+@@ -33,7 +35,8 @@ STUBS = r"""
+ #include <assert.h>
+ #include <stdio.h>
+ typedef void VOID, *PVOID, *PKDPC, *PEX_TIMER, EXT_CALLBACK(PEX_TIMER,PVOID);
+-typedef int BOOLEAN, KIRQL;
++typedef int BOOLEAN, KIRQL, LONG;
++typedef unsigned int ULONG;
+ typedef long long LONGLONG;
+ typedef struct { int NoWakeTolerance; } EXT_SET_PARAMETERS;
+ typedef struct { LONGLONG QuadPart; } LARGE_INTEGER;
+@@ -45,7 +48,12 @@ static int g_HwVsyncDelivered, g_VsyncSwWatchdogFires, g_VsyncSwBlank;
+ static int g_MpoScanReleaseEvtInit=1, g_MpoScanReleased, g_MpoScanWaiters=1;
+ static int g_MpoScanReleaseEvt, g_MpoFlushEvtInit=1, g_MpoFlushEvt;
+ static PEX_TIMER g_VsyncTimer=&g_VsyncEnabled;
+-static int g_MdpVa=1, g_DispCcVa=1, gate=1, mask=1;
++static void *g_MdpVa=&g_DispStarted, *g_DispCcVa=&g_DispStarted;
++static int gate=1, mask=1, fail_disable;
++static int g_IntfTimingValid;
++static ULONG g_IntfVtotal=2200, line=120;
++static struct { ULONG Height; } g_PostInfo;
++enum { SHENG_FB_HEIGHT=2032, DPU_TOP0_INTR_EN=1, DPU_INTF1_OFFSET=2, DPU_INTF_LINE_COUNT_REG=3 };
+ static int locked, reject, race;
+ static LONGLONG g_HwVsyncLastQpc, g_HwVsyncStaleTicks, now, delay;
+ #define UNREFERENCED_PARAMETER(p) ((void)(p))
+@@ -63,12 +71,19 @@ static LONGLONG g_HwVsyncLastQpc, g_HwVsyncStaleTicks, now, delay;
+ #define MsmNotifyScanout() assert(!locked)
+ #define NT_SUCCESS(s) ((s)>=0)
+ #define IsG116GateOpenQuiet(p) gate
+-#define MmioR32(p,reg) (assert(gate),mask)
+-#define DispComputeNextVsyncDelay100ns(h,s) (assert((h)==120 && !(s)),83333LL)
++#define MmioR32(p,reg) (assert(gate), (reg)==DPU_TOP0_INTR_EN ? (ULONG)mask : line)
++/* pipa: Parameters\VsyncSchedule; the schedule itself is tested in test_pipa_vsync_host.c */
++#define PIPA_PORT 1
++static int g_PipaVsOn, g_PipaVs;
++#define A740Time100ns() now
++#define pipa_vs_next(v,n,s) (assert(locked && *(v)==0 && (n)==now && !(s)),77777LL)
+ static int DispSetIntfVsyncIrqMask(int enable) {
+-    assert(locked && enable && !g_DisplayBlank && !mask);
+-    g_HwVsyncLastQpc=0;
+-    return g_HwVsyncArmed=mask=1;
++    assert(locked && !g_DisplayBlank);
++    g_HwVsyncLastQpc=g_HwVsyncArmed=0;
++    if (!enable && fail_disable) gate=0;
++    if (!gate) return 0;
++    g_HwVsyncArmed=mask=enable;
++    return 1;
+ }
+ """
+ 
+@@ -84,9 +99,19 @@ static struct {
+     int DeviceHandle;
+     int (*DxgkCbSynchronizeExecution)(int,int,BOOLEAN*,int,BOOLEAN*);
+ } g_DispDxgk={1,sync_exec};
++/* pipa: the notification goes through TgSync (ddi.c); here it is only Dxgk's answer, without the fallback */
++#define TgSync(d,r,c,ret) ((d)->DxgkCbSynchronizeExecution((d)->DeviceHandle,(r),(c),0,(ret)))
+ """
+ 
+ TESTS = r"""
++static void expired_edge(void) {
++    g_HwVsyncLastQpc=++now;
++    DispHwVsyncDpc(NULL,NULL,NULL,NULL);
++    assert(delay==DISP_HW_VSYNC_WATCHDOG_100NS);
++    now+=g_HwVsyncStaleTicks;
++    VsyncTimerCb(NULL,NULL);
++}
++
+ int main(void) {
+     g_HwVsyncStaleTicks=19200000LL*DISP_HW_VSYNC_STALE_MS/1000;
+     for (int i=0; i<120; ++i) {
+@@ -113,8 +138,10 @@ int main(void) {
+     assert(mask && g_HwVsyncMaskRepairs==1);
+     VsyncTimerCb(NULL,NULL);
+     assert(g_HwVsyncMaskRepairs==1);
++    // pipa: with the own schedule the software tick comes from it, the watchdog of a healthy interrupt does not.
++    g_PipaVsOn=1; --g_VsyncSwWatchdogFires; VsyncTimerCb(NULL,NULL); assert(delay==77777); g_PipaVsOn=0;
+     g_HwVsyncLastQpc=++now;
+-    DispHwVsyncDpc(NULL,NULL,NULL,NULL);
++    g_PipaVsOn=1; DispHwVsyncDpc(NULL,NULL,NULL,NULL); assert(delay>166667 && delay<250000); g_PipaVsOn=0;
+     assert(g_HwVsyncDelivered==121 && g_VsyncSwWatchdogFires==3);
+     g_DisplayBlank=1; g_HwVsyncLastQpc=mask=g_HwVsyncArmed=0;
+     VsyncTimerCb(NULL,NULL);
+@@ -123,7 +150,55 @@ int main(void) {
+     VsyncTimerCb(NULL,NULL);
+     DispHwVsyncDpc(NULL,NULL,NULL,NULL);
+     assert(!delay && !locked);
+-    puts("PASS: VSYNC watchdog, lost mask, rejected notify, IRQ race, blank and stop");
++    assert(!g_SharedTimerOnly);
++    g_DisplayBlank=0; g_VsyncEnabled=1;
++    DispResetSharedTimingLocked();
++    VsyncTimerCb(NULL,NULL);
++    expired_edge();
++    for (int i=0; i<9; ++i) {
++        now+=160000;
++        VsyncTimerCb(NULL,NULL);
++    }
++    assert(g_SharedMissCount==1 && mask);
++    // Unrelated stalls outside the window cannot retire a working IRQ.
++    now+=26*g_HwVsyncStaleTicks;
++    expired_edge();
++    assert(g_SharedMissCount==1 && mask);
++    g_MdssIrqConnected=1; g_MdssIrqShared=0;
++    for (int i=0; i<4; ++i) expired_edge();
++    assert(mask && !g_SharedTimerOnly);
++    g_MdssIrqConnected=0; g_MdssIrqShared=1;
++    DispResetSharedTimingLocked();
++    fail_disable=1;
++    for (int i=0; i<3; ++i) expired_edge();
++    assert(!gate && !g_HwVsyncArmed && !g_SharedTimerOnly);
++    fail_disable=0; gate=1;
++    VsyncTimerCb(NULL,NULL);
++    assert(mask && g_HwVsyncArmed);
++    g_IntfTimingValid=1;
++    const int hz[]={60,120,144};
++    const LONGLONG periods[]={166667,83333,69480};
++    for (int i=0; i<3; ++i) {
++        g_TargetHz=hz[i];
++        expired_edge(); expired_edge();
++        assert(mask && !g_SharedTimerOnly);
++        expired_edge();
++        assert(g_SharedTimerOnly && !mask && !g_HwVsyncArmed && delay==periods[i]);
++        // An already queued DPC cannot publish a duplicate or reset the watchdog.
++        int sent=g_HwVsyncDelivered;
++        g_HwVsyncLastQpc=++now;
++        DispHwVsyncDpc(NULL,NULL,NULL,NULL);
++        assert(g_HwVsyncDelivered==sent && delay==periods[i]);
++        line=150;
++        VsyncTimerCb(NULL,NULL);
++        assert(delay<periods[i] && delay>periods[i]*9/10 && !mask);
++        line=120;
++        g_HwVsyncLastQpc=0;
++        DispResetSharedTimingLocked();
++        VsyncTimerCb(NULL,NULL);
++        assert(mask && g_HwVsyncArmed && !locked && !g_SharedMissCount);
++    }
++    puts("PASS: VSYNC watchdog, mask repair, IRQ race, blank, shared fallback and 60/120/144 Hz recovery");
+ }
+ """
+ 

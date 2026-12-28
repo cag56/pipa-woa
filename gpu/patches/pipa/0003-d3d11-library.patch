@@ -1,0 +1,791 @@
+From: cag56 (https://github.com/cag56)
+Date: 28 Dec 2026
+Subject: pipa: D3D11 library
+
+State of the library that ran on the tablet on 28 Dec 2026. Changes of 24 to 26 Dec 2026: limits and
+switches for this tablet, one Vulkan library for ARM64 and x64 programs.
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+---
+diff --git a/d3d11-dxvk/a740_adapter.c b/d3d11-dxvk/a740_adapter.c
+index 989a5f7c0047aef5e8a4637c4806b86218278275..9cbd750154abd0c877977d0c499b79c31a614faa 100644
+--- a/d3d11-dxvk/a740_adapter.c
++++ b/d3d11-dxvk/a740_adapter.c
+@@ -12,6 +12,7 @@
+ 
+ #include "a740_d11_common.h"
+ #include "a740_vk_bootstrap.h"
++#include "pipa_umd_policy.h"
+ 
+ /* Opt-in file logging: set ADRENO_D3D11_LOG_FILE (or VIRTIO_WDDM_LOG_FILE) to a writable path.
+  * Off by default so DWM and games suffer zero NTFS I/O latency. */
+@@ -132,6 +133,56 @@ A740WsiShellHook *a740_get_tls_wsi_shell(void) {
+     return (A740WsiShellHook *)TlsGetValue(slot);
+ }
+ 
++/* =========================================================================
++ * pipa: who is served, and the log file, from the registry
++ * (HKLM\SOFTWARE\pipa\Adreno650Umd, names in pipa_umd_policy.h)
++ * ========================================================================= */
++
++#ifndef RRF_SUBKEY_WOW6464KEY
++#define RRF_SUBKEY_WOW6464KEY 0x00010000
++#endif
++
++/* LogFile (REG_SZ) -> ADRENO_D3D11_LOG_FILE, unless the variable is already set.
++ * Must run before the first log line: the log decides once whether it writes. */
++static void pipa_umd_log_from_registry(void) {
++    static volatile LONG s_done = 0;
++    if (InterlockedCompareExchange(&s_done, 1, 0) != 0)
++        return;
++    char path[MAX_PATH] = {0};
++    if (GetEnvironmentVariableA("ADRENO_D3D11_LOG_FILE", path, sizeof(path)) != 0)
++        return;
++    DWORD size = sizeof(path) - 1u;
++    if (RegGetValueA(HKEY_LOCAL_MACHINE, PIPA_UMD_REG_KEY, PIPA_UMD_REG_LOG_FILE,
++                     RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, path, &size) != ERROR_SUCCESS)
++        return;
++    path[sizeof(path) - 1u] = '\0';
++    if (!path[0])
++        return;
++    SetEnvironmentVariableA("ADRENO_D3D11_LOG_FILE", path);
++    if (GetEnvironmentVariableA("DXVK_LOG_LEVEL", NULL, 0) == 0) {
++        SetEnvironmentVariableA("DXVK_LOG_LEVEL", "warn");
++        _putenv_s("DXVK_LOG_LEVEL", "warn");
++    }
++}
++
++/* TRUE if this program is on the list. The value absent or unreadable = the
++ * narrow list (dwm.exe and our test program). */
++static BOOL pipa_umd_process_is_served(char *exe, DWORD exe_size) {
++    DWORD len = GetModuleFileNameA(NULL, exe, exe_size);
++    if (len == 0 || len >= exe_size) {
++        exe[0] = '\0';
++        return FALSE; /* name not known: not served */
++    }
++    char list[1024];
++    DWORD size = sizeof(list);
++    LSTATUS st = RegGetValueA(HKEY_LOCAL_MACHINE, PIPA_UMD_REG_KEY, PIPA_UMD_REG_PROCESS_LIST,
++                              RRF_RT_REG_MULTI_SZ | RRF_SUBKEY_WOW6464KEY, NULL, list, &size);
++    if (st == ERROR_SUCCESS && size <= sizeof(list))
++        return pipa_process_allowed(exe, list, size) ? TRUE : FALSE;
++    static const char def[] = PIPA_UMD_DEFAULT_PROCESS_LIST;
++    return pipa_process_allowed(exe, def, sizeof(def)) ? TRUE : FALSE;
++}
++
+ static HRESULT APIENTRY a740_close_adapter(D3D10DDI_HADAPTER hAdapter) {
+     free(hAdapter.pDrvPrivate);
+     return S_OK;
+@@ -142,6 +193,19 @@ OpenAdapter10_2(D3D10DDIARG_OPENADAPTER *pArgs) {
+     if (!pArgs || !pArgs->pAdapterCallbacks || !pArgs->pAdapterFuncs_2)
+         return E_INVALIDARG;
+ 
++    /* pipa: in the first start only the programs on the list get this library
++     * (default: dwm.exe and our test). Everybody else is refused here, before
++     * anything is loaded, pinned or written, and before the GPU is touched. */
++    pipa_umd_log_from_registry();
++    {
++        char exe[MAX_PATH];
++        if (!pipa_umd_process_is_served(exe, sizeof(exe))) {
++            A740_WARN("OpenAdapter10_2: pipa: not on the list, refused: %s", exe);
++            return DXGI_ERROR_UNSUPPORTED;
++        }
++        A740_WARN("OpenAdapter10_2: pipa: served: %s", exe);
++    }
++
+     /* Pin this UMD DLL for process lifetime (matching vulkan_freedreno.dll):
+      * adreno740_d3d11umd statically links DXVK + libstdc++ + libwinpthread and
+      * allocates process-scoped TLS/CS state. Letting d3d11.dll unload and reload
+@@ -159,6 +223,13 @@ OpenAdapter10_2(D3D10DDIARG_OPENADAPTER *pArgs) {
+     /* Initialize DXVK shader cache environment eagerly before any device creation. */
+     a740_ensure_shader_cache_env();
+ 
++    /* pipa: without Turnip beside this file no device can ever be made; say so
++     * here, once and clearly, instead of failing later in CreateDevice. */
++    if (!a740_vk_get_shim_gipa()) {
++        A740_ERR("OpenAdapter10_2: pipa: vulkan_a650_a64.dll not loaded, adapter refused");
++        return DXGI_ERROR_UNSUPPORTED;
++    }
++
+     A740D11Adapter *adapter = (A740D11Adapter *)calloc(1, sizeof(*adapter));
+     if (!adapter)
+         return E_OUTOFMEMORY;
+diff --git a/d3d11-dxvk/a740_d11_abi.h b/d3d11-dxvk/a740_d11_abi.h
+index ad7b3b350f9a66230ecc130d0bc8f98eddea4108..19ea6cb8a632b814ce1f68e1019921fbacda39fc 100644
+--- a/d3d11-dxvk/a740_d11_abi.h
++++ b/d3d11-dxvk/a740_d11_abi.h
+@@ -839,6 +839,55 @@ static inline bool a740_d11_wsi_shell_pop_bo(
+     return true;
+ }
+ 
++/* =========================================================================
++ * WDDM 2.1 Sync-Token Dispatch Policy (AcquireResource / ReleaseResource)
++ *
++ * WDDM 2.1+ D3D11 UMDs must forward the runtime's hSyncToken back through
++ * D3DDDI_DEVICECALLBACKS::pfnAcquireResourceCb / pfnReleaseResourceCb.
++ * Dropping hSyncToken causes IDXGIKeyedMutex::ReleaseSync() to fail with
++ * E_INVALIDARG (0x80070057) and breaks cross-device shared texture handoff.
++ *
++ * Following D3D11On12/D3D9On12, try BroadcastContextCount = 0 first (no extra
++ * kernel context needed for non-presenting devices). If the runtime rejects
++ * 0 broadcast contexts with E_INVALIDARG, lazily fall back to a 1-context
++ * broadcast (device KM context) and latch *needs_ctx so subsequent calls skip
++ * the failing 0-context attempt.
++ * ========================================================================= */
++#define A740_HR_OK          ((int32_t)0x00000000u)
++#define A740_HR_INVALIDARG  ((int32_t)0x80070057u)
++
++typedef int32_t (*a740_sync_token_submit_fn)(
++    void *ctx, void *sync_token, void *broadcast_ctx);
++typedef void *(*a740_sync_token_ensure_ctx_fn)(void *ctx);
++
++static inline int32_t a740_d11_dispatch_sync_token(
++    void *ctx,
++    void *sync_token,
++    int32_t *needs_ctx,
++    a740_sync_token_submit_fn submit_fn,
++    a740_sync_token_ensure_ctx_fn ensure_ctx_fn)
++{
++    if (!sync_token || !submit_fn)
++        return A740_HR_OK;
++
++    if (needs_ctx && *needs_ctx != 0) {
++        void *km_ctx = ensure_ctx_fn ? ensure_ctx_fn(ctx) : NULL;
++        return submit_fn(ctx, sync_token, km_ctx);
++    }
++
++    int32_t hr = submit_fn(ctx, sync_token, NULL);
++    if (hr == A740_HR_INVALIDARG && ensure_ctx_fn) {
++        void *km_ctx = ensure_ctx_fn(ctx);
++        if (km_ctx) {
++            int32_t retry_hr = submit_fn(ctx, sync_token, km_ctx);
++            if (retry_hr >= 0 && needs_ctx)
++                *needs_ctx = 1;
++            return retry_hr;
++        }
++    }
++    return hr;
++}
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/d3d11-dxvk/a740_d11_common.h b/d3d11-dxvk/a740_d11_common.h
+index 93676a6e14e0009b79318cf41d41591e353bf717..9a69e151ee570ad67eaf9e9e9b90369e3e84e141 100644
+--- a/d3d11-dxvk/a740_d11_common.h
++++ b/d3d11-dxvk/a740_d11_common.h
+@@ -148,6 +148,10 @@ typedef struct A740D11Device {
+     /* WDDM 2.0+ paging queue sync object for MakeResident E_PENDING waits */
+     D3DKMT_HANDLE            hPagingSyncObj;
+ 
++    /* Latched to 1 if runtime rejects 0-context D3DDDICB_SYNCTOKEN with E_INVALIDARG
++     * and accepts 1-context broadcast via base.hKMContext. */
++    volatile LONG            sync_token_needs_ctx;
++
+     /* Turnip Vulkan WSI zero-copy Present-Only shell mode (zero DXVK, zero 2nd Turnip ASID) */
+     BOOL                     wsi_shell_mode;
+     A740WsiShellHook        *wsi_shell;
+@@ -210,6 +214,7 @@ VOID    APIENTRY a740_open_resource(D3D10DDI_HDEVICE hDevice, const D3D10DDIARG_
+ VOID    APIENTRY a740_destroy_resource(D3D10DDI_HDEVICE hDevice, D3D10DDI_HRESOURCE hResource);
+ 
+ /* DXGI entrypoints */
++HRESULT a740_ensure_km_context_locked(A740D11Device *device);
+ void    a740_dxgi_evict_resource_cache(A740D11Device *device, ID3D11Resource *pResource, D3DKMT_HANDLE hKMAllocation);
+ void    a740_dxgi_clear_blit_view_cache_locked(A740D11Device *device);
+ void    a740_wait_scanout_idle(A740D11Device *device, uint32_t gem_bo, uint32_t timeout_ms);
+diff --git a/d3d11-dxvk/a740_device.c b/d3d11-dxvk/a740_device.c
+index 150a05aefbe771c70ee7da1c6619da4218692293..e7e68cbc32d37d7f6a56b7fd735309c3dc951f18 100644
+--- a/d3d11-dxvk/a740_device.c
++++ b/d3d11-dxvk/a740_device.c
+@@ -91,28 +91,130 @@ static BOOL APIENTRY a740_flush_wddm2_0(D3D10DDI_HDEVICE hDevice, UINT ContextTy
+     return a740_flush11_1(hDevice, FlushFlags);
+ }
+ 
++typedef struct A740SyncTokenCallCtx {
++    A740D11Device        *device;
++    PFND3DDDI_SYNCTOKENCB cb;
++} A740SyncTokenCallCtx;
++
++static int32_t a740_sync_token_submit_cb(void *vctx, void *sync_token, void *broadcast_ctx) {
++    A740SyncTokenCallCtx *c = (A740SyncTokenCallCtx *)vctx;
++    A740D11Device *device = c->device;
++    D3DDDICB_SYNCTOKEN st;
++    memset(&st, 0, sizeof(st));
++    st.hSyncToken = (HANDLE)sync_token;
++    if (broadcast_ctx) {
++        HANDLE hCtx = (HANDLE)broadcast_ctx;
++        st.BroadcastContextCount = 1u;
++        st.BroadcastContextArray = &hCtx;
++        if (device->base.presentLockInit)
++            EnterCriticalSection(&device->base.kmCtxLock);
++        HRESULT hr = c->cb(device->base.hRTDevice.handle, &st);
++        if (device->base.presentLockInit)
++            LeaveCriticalSection(&device->base.kmCtxLock);
++        return (int32_t)hr;
++    }
++    return (int32_t)c->cb(device->base.hRTDevice.handle, &st);
++}
++
++static void *a740_sync_token_ensure_ctx_cb(void *vctx) {
++    A740SyncTokenCallCtx *c = (A740SyncTokenCallCtx *)vctx;
++    A740D11Device *device = c->device;
++    HANDLE hCtx = NULL;
++    if (device->base.presentLockInit)
++        EnterCriticalSection(&device->base.kmCtxLock);
++    if (SUCCEEDED(a740_ensure_km_context_locked(device)))
++        hCtx = device->base.hKMContext;
++    if (device->base.presentLockInit)
++        LeaveCriticalSection(&device->base.kmCtxLock);
++    return (void *)hCtx;
++}
++
++static void a740_dispatch_sync_token(
++    A740D11Device *device, HANDLE hSync, BOOL is_release, BOOL report_error)
++{
++    if (!device || !hSync)
++        return;
++
++    PFND3DDDI_SYNCTOKENCB cb = is_release
++        ? device->base.KTCallbacks.pfnReleaseResourceCb
++        : device->base.KTCallbacks.pfnAcquireResourceCb;
++    if (!cb)
++        return;
++
++    A740SyncTokenCallCtx call_ctx = {
++        .device = device,
++        .cb     = cb,
++    };
++    int32_t needs_ctx = (int32_t)InterlockedCompareExchange(
++        &device->sync_token_needs_ctx, 0, 0);
++    HRESULT hr = (HRESULT)a740_d11_dispatch_sync_token(
++        &call_ctx,
++        (void *)hSync,
++        &needs_ctx,
++        a740_sync_token_submit_cb,
++        device->base.KTCallbacks.pfnCreateContextCb ? a740_sync_token_ensure_ctx_cb : NULL);
++    if (needs_ctx != 0)
++        InterlockedExchange(&device->sync_token_needs_ctx, 1);
++
++    if (FAILED(hr)) {
++        A740_ERR("%s: sync-token callback failed hr=0x%08lx (needs_ctx=%ld)",
++                 is_release ? "ReleaseResource" : "AcquireResource",
++                 (unsigned long)hr, (long)needs_ctx);
++        if (report_error)
++            tritonSetError(&device->base, hr);
++    }
++}
++
++static VOID APIENTRY a740_acquire_resource(D3D10DDI_HDEVICE hDevice, D3D10DDI_HRESOURCE hRes, HANDLE hSync) {
++    (void)hRes;
++    A740D11Device *device = (A740D11Device *)hDevice.pDrvPrivate;
++    if (!device)
++        return;
++    BOOL dev_removed = FALSE;
++    if (device->base.pDev1) {
++        if (FAILED(ID3D11Device1_GetDeviceRemovedReason(device->base.pDev1))) {
++            device->base.presentFenceDisabled = TRUE;
++            tritonSetError(&device->base, (HRESULT)0x88760870L /* D3DDDIERR_DEVICEREMOVED */);
++            dev_removed = TRUE;
++        } else {
++            /* Flush queued DXVK commands before the acquire boundary so prior
++             * commands on this device cannot reorder across the sync token. */
++            if (FAILED(DXVK_IDXGIVkInteropDevice1_FlushRenderingCommands(device->base.pDev1)) &&
++                device->base.pCtx1) {
++                ID3D11DeviceContext1_Flush(device->base.pCtx1);
++            }
++        }
++    }
++    a740_dispatch_sync_token(device, hSync, FALSE, !dev_removed);
++}
++
+ static VOID APIENTRY a740_release_resource(D3D10DDI_HDEVICE hDevice, D3D10DDI_HRESOURCE hRes, HANDLE hSync) {
+-    (void)hSync;
+     A740D11Device *device = (A740D11Device *)hDevice.pDrvPrivate;
+-    if (device && device->av1_decoder_count > 0u && hRes.pDrvPrivate) {
++    if (!device)
++        return;
++    if (device->av1_decoder_count > 0u && hRes.pDrvPrivate) {
+         a740_video_flush_av1_for_resource(
+             device, (const A740D11Resource *)hRes.pDrvPrivate, 0u, 0u);
+     }
+-    if (device && device->base.pDev1) {
++    BOOL dev_removed = FALSE;
++    if (device->base.pDev1) {
+         if (FAILED(ID3D11Device1_GetDeviceRemovedReason(device->base.pDev1))) {
+             device->base.presentFenceDisabled = TRUE;
+             tritonSetError(&device->base, (HRESULT)0x88760870L /* D3DDDIERR_DEVICEREMOVED */);
+-            return;
+-        }
+-        /* Non-blocking flush into KMD RING[2] FIFO stamps Bo->LastFence without
+-         * stalling the producer CPU thread on KeyedMutex release! */
+-        if (FAILED(DXVK_IDXGIVkInteropDevice1_FlushRenderingCommands(device->base.pDev1)) &&
+-            device->base.pCtx1) {
+-            ID3D11DeviceContext1_Flush(device->base.pCtx1);
++            dev_removed = TRUE;
++        } else {
++            /* Non-blocking flush into KMD RING[2] FIFO stamps Bo->LastFence
++             * BEFORE releasing the WDDM 2.1 sync token to the consumer, without
++             * stalling the producer CPU thread on KeyedMutex release! */
++            if (FAILED(DXVK_IDXGIVkInteropDevice1_FlushRenderingCommands(device->base.pDev1)) &&
++                device->base.pCtx1) {
++                ID3D11DeviceContext1_Flush(device->base.pCtx1);
++            }
+         }
+-        if (device->retired_count > 0u)
+-            a740_reap_retired_vk(device, FALSE);
+     }
++    a740_dispatch_sync_token(device, hSync, TRUE, !dev_removed);
++    if (!dev_removed && device->retired_count > 0u)
++        a740_reap_retired_vk(device, FALSE);
+ }
+ 
+ /* Augment triton's DXVK-queried format support with D3D11.1 video decode/VP/encode
+@@ -198,7 +300,14 @@ VOID APIENTRY a740_check_direct_flip_support(
+ static VOID APIENTRY a740_wsi_flush(D3D10DDI_HDEVICE h) { (void)h; }
+ static BOOL APIENTRY a740_wsi_flush11_1(D3D10DDI_HDEVICE h, UINT f) { (void)h; (void)f; return TRUE; }
+ static BOOL APIENTRY a740_wsi_flush_wddm2_0(D3D10DDI_HDEVICE h, UINT ct, UINT f) { (void)h; (void)ct; (void)f; return TRUE; }
+-static VOID APIENTRY a740_wsi_sync_token(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE r, HANDLE s) { (void)h; (void)r; (void)s; }
++static VOID APIENTRY a740_wsi_acquire_resource(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE r, HANDLE s) {
++    (void)r;
++    a740_dispatch_sync_token((A740D11Device *)h.pDrvPrivate, s, FALSE, TRUE);
++}
++static VOID APIENTRY a740_wsi_release_resource(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE r, HANDLE s) {
++    (void)r;
++    a740_dispatch_sync_token((A740D11Device *)h.pDrvPrivate, s, TRUE, TRUE);
++}
+ static SIZE_T APIENTRY a740_wsi_calc_blend_10(D3D10DDI_HDEVICE h, const D3D10_1_DDI_BLEND_DESC *d) { (void)h; (void)d; return sizeof(void *); }
+ static SIZE_T APIENTRY a740_wsi_calc_blend(D3D10DDI_HDEVICE h, const D3D11_1_DDI_BLEND_DESC *d) { (void)h; (void)d; return sizeof(void *); }
+ static VOID APIENTRY a740_wsi_create_blend_10(D3D10DDI_HDEVICE h, const D3D10_1_DDI_BLEND_DESC *d, D3D10DDI_HBLENDSTATE s, D3D10DDI_HRTBLENDSTATE rt) { (void)h; (void)d; (void)s; (void)rt; }
+@@ -474,8 +583,8 @@ static void a740_fill_wsi_shell_device_funcs(D3D10DDIARG_CREATEDEVICE *pArgs) {
+         pArgs->Interface == D3DWDDM2_2_DDI_INTERFACE_VERSION ||
+         pArgs->Interface == D3DWDDM2_3_DDI_INTERFACE_VERSION) {
+         D3DWDDM2_1DDI_DEVICEFUNCS *p21 = pArgs->pWDDM2_1DeviceFuncs;
+-        p21->pfnAcquireResource = (PFND3DWDDM2_1DDI_SYNC_TOKEN)a740_wsi_sync_token;
+-        p21->pfnReleaseResource = (PFND3DWDDM2_1DDI_SYNC_TOKEN)a740_wsi_sync_token;
++        p21->pfnAcquireResource = (PFND3DWDDM2_1DDI_SYNC_TOKEN)a740_wsi_acquire_resource;
++        p21->pfnReleaseResource = (PFND3DWDDM2_1DDI_SYNC_TOKEN)a740_wsi_release_resource;
+     }
+ }
+ 
+@@ -1082,6 +1191,7 @@ HRESULT APIENTRY a740_create_device(
+             tritonFillWDDM2_1DeviceFuncs(pArgs->pWDDM2_1DeviceFuncs);
+             pArgs->pWDDM2_1DeviceFuncs->pfnDestroyDevice   = a740_destroy_device;
+             pArgs->pWDDM2_1DeviceFuncs->pfnFlush           = a740_flush_wddm2_0;
++            pArgs->pWDDM2_1DeviceFuncs->pfnAcquireResource = (PFND3DWDDM2_1DDI_SYNC_TOKEN)a740_acquire_resource;
+             pArgs->pWDDM2_1DeviceFuncs->pfnReleaseResource = (PFND3DWDDM2_1DDI_SYNC_TOKEN)a740_release_resource;
+             break;
+         case D3DWDDM2_2_DDI_INTERFACE_VERSION:
+@@ -1089,6 +1199,7 @@ HRESULT APIENTRY a740_create_device(
+             tritonFillWDDM2_2DeviceFuncs(pArgs->pWDDM2_2DeviceFuncs);
+             pArgs->pWDDM2_2DeviceFuncs->pfnDestroyDevice   = a740_destroy_device;
+             pArgs->pWDDM2_2DeviceFuncs->pfnFlush           = a740_flush_wddm2_0;
++            pArgs->pWDDM2_2DeviceFuncs->pfnAcquireResource = (PFND3DWDDM2_1DDI_SYNC_TOKEN)a740_acquire_resource;
+             pArgs->pWDDM2_2DeviceFuncs->pfnReleaseResource = (PFND3DWDDM2_1DDI_SYNC_TOKEN)a740_release_resource;
+             break;
+         default:
+diff --git a/d3d11-dxvk/a740_dxgi.c b/d3d11-dxvk/a740_dxgi.c
+index 72018016e7a127d201150a32fa74d5691e141c7d..03eed035934ca7da8fbb426a8946a4805a742da2 100644
+--- a/d3d11-dxvk/a740_dxgi.c
++++ b/d3d11-dxvk/a740_dxgi.c
+@@ -16,7 +16,7 @@
+ /* =========================================================================
+  * Kernel Present Context (NodeOrdinal=0, EngineAffinity=1 for MultiEngineAware KMD)
+  * ========================================================================= */
+-static HRESULT a740_ensure_km_context_locked(A740D11Device *device) {
++HRESULT a740_ensure_km_context_locked(A740D11Device *device) {
+     if (device->base.hKMContext)
+         return S_OK;
+     if (!device->base.KTCallbacks.pfnCreateContextCb)
+diff --git a/d3d11-dxvk/a740_vk_bootstrap.c b/d3d11-dxvk/a740_vk_bootstrap.c
+index e4243d5fd7bda5d4dc54a5d96e71ce2fdff151ec..8b0e046effb296752aad06d43564e09eeb42643d 100644
+--- a/d3d11-dxvk/a740_vk_bootstrap.c
++++ b/d3d11-dxvk/a740_vk_bootstrap.c
+@@ -10,6 +10,7 @@
+ 
+ #include "a740_d11_common.h"
+ #include "a740_vk_bootstrap.h"
++#include "pipa_umd_policy.h"
+ 
+ /* =========================================================================
+  * Persistent Shader Cache Setup (DXVK IR Cache + Turnip Vulkan ISA Cache)
+@@ -209,10 +210,12 @@ static HMODULE a740_load_sibling_dll(const char *dll_name) {
+             }
+         }
+     }
+-    HMODULE m = LoadLibraryExA(dll_name, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+-    if (!m)
+-        m = LoadLibraryA(dll_name);
+-    return m;
++    /* pipa: only from beside this library (the INF puts both into one folder
++     * of the driver store). The base went on to System32 and then to the
++     * ordinary search (folder of the program, current folder, PATH): a file
++     * of that name from any such place would have been loaded into dwm.exe,
++     * past the sha256 check of the kit. */
++    return NULL; /* GetLastError() still tells why the file beside us did not load */
+ }
+ 
+ static BOOL CALLBACK a740_init_vk_icd_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+@@ -221,7 +224,7 @@ static BOOL CALLBACK a740_init_vk_icd_once(PINIT_ONCE once, PVOID param, PVOID *
+ #if defined(_M_IX86) || defined(__i386__)
+     const char *icd_name = "vulkan_freedreno_x86.dll";
+ #else
+-    const char *icd_name = "vulkan_freedreno.dll";
++    const char *icd_name = "vulkan_a650_a64.dll";   /* pipa: not the name of our own old file */
+ #endif
+ 
+     HMODULE mod = a740_load_sibling_dll(icd_name);
+@@ -255,3 +258,150 @@ PFN_vkGetInstanceProcAddr a740_vk_get_shim_gipa(void) {
+     InitOnceExecuteOnce(&g_vk_icd_once, a740_init_vk_icd_once, NULL, NULL);
+     return g_vk_icd_gipa ? a740_vk_GetInstanceProcAddr : NULL;
+ }
++
++/* =========================================================================
++ * pipa: what Vulkan really offers for TiledResources / ConservativeRasterization
++ * ========================================================================= */
++
++static INIT_ONCE g_pipa_caps_once = INIT_ONCE_STATIC_INIT;
++static unsigned g_pipa_tiled_tier = 0u;
++static unsigned g_pipa_conservative_tier = 0u;
++
++static void pipa_vk_read_caps(PipaVkCaps *caps) {
++    memset(caps, 0, sizeof(*caps));
++
++    PFN_vkGetInstanceProcAddr gipa = a740_vk_get_shim_gipa();
++    if (!gipa)
++        return;
++    PFN_vkCreateInstance create_instance = (PFN_vkCreateInstance)gipa(VK_NULL_HANDLE, "vkCreateInstance");
++    if (!create_instance)
++        return;
++
++    VkApplicationInfo app_info = {
++        .sType              = VK_STRUCTURE_TYPE_APPLICATION_INFO,
++        .pApplicationName   = "pipa caps probe",
++        .applicationVersion = 1,
++        .pEngineName        = "Adreno740 DXVK UMD",
++        .engineVersion      = VK_MAKE_API_VERSION(0, 2, 13, 0),
++        .apiVersion         = VK_API_VERSION_1_3,
++    };
++    VkInstanceCreateInfo inst_info = {
++        .sType            = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
++        .pApplicationInfo = &app_info,
++    };
++    VkInstance inst = VK_NULL_HANDLE;
++    if (create_instance(&inst_info, NULL, &inst) != VK_SUCCESS || inst == VK_NULL_HANDLE)
++        return;
++
++    PFN_vkDestroyInstance destroy_instance =
++        (PFN_vkDestroyInstance)gipa(inst, "vkDestroyInstance");
++    PFN_vkEnumeratePhysicalDevices enum_devices =
++        (PFN_vkEnumeratePhysicalDevices)gipa(inst, "vkEnumeratePhysicalDevices");
++    PFN_vkGetPhysicalDeviceFeatures2 get_features =
++        (PFN_vkGetPhysicalDeviceFeatures2)gipa(inst, "vkGetPhysicalDeviceFeatures2");
++    PFN_vkGetPhysicalDeviceProperties2 get_properties =
++        (PFN_vkGetPhysicalDeviceProperties2)gipa(inst, "vkGetPhysicalDeviceProperties2");
++    PFN_vkEnumerateDeviceExtensionProperties enum_exts =
++        (PFN_vkEnumerateDeviceExtensionProperties)gipa(inst, "vkEnumerateDeviceExtensionProperties");
++    VkExtensionProperties *exts = NULL; /* about 260 bytes each: on the heap, never on the stack */
++
++    if (!enum_devices || !get_features || !get_properties || !enum_exts)
++        goto out;
++
++    /* The first device, as CreateDevice takes it ("adapter 0", a740_device.c). */
++    VkPhysicalDevice phys = VK_NULL_HANDLE;
++    uint32_t count = 1u;
++    VkResult vr = enum_devices(inst, &count, &phys);
++    if ((vr != VK_SUCCESS && vr != VK_INCOMPLETE) || count == 0u || phys == VK_NULL_HANDLE)
++        goto out;
++
++    bool has_conservative = false;
++    uint32_t ext_count = 0u;
++    if (enum_exts(phys, NULL, &ext_count, NULL) != VK_SUCCESS)
++        goto out;
++    if (ext_count) {
++        exts = (VkExtensionProperties *)calloc(ext_count, sizeof(*exts));
++        if (!exts)
++            goto out;
++        if (enum_exts(phys, NULL, &ext_count, exts) != VK_SUCCESS)
++            goto out;
++        for (uint32_t i = 0u; i < ext_count; i++) {
++            if (strcmp(exts[i].extensionName, VK_EXT_CONSERVATIVE_RASTERIZATION_EXTENSION_NAME) == 0)
++                has_conservative = true;
++        }
++    }
++
++    VkPhysicalDeviceVulkan12Features f12 = {
++        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
++    };
++    VkPhysicalDeviceFeatures2 f2 = {
++        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
++        .pNext = &f12,
++    };
++    get_features(phys, &f2);
++
++    VkPhysicalDeviceConservativeRasterizationPropertiesEXT pcons = {
++        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONSERVATIVE_RASTERIZATION_PROPERTIES_EXT,
++    };
++    VkPhysicalDeviceVulkan12Properties p12 = {
++        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES,
++        .pNext = has_conservative ? &pcons : NULL,
++    };
++    VkPhysicalDeviceProperties2 p2 = {
++        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
++        .pNext = &p12,
++    };
++    get_properties(phys, &p2);
++
++    const VkPhysicalDeviceFeatures *f = &f2.features;
++    const VkPhysicalDeviceSparseProperties *sp = &p2.properties.sparseProperties;
++    caps->sparseBinding                      = f->sparseBinding != VK_FALSE;
++    caps->sparseResidencyBuffer              = f->sparseResidencyBuffer != VK_FALSE;
++    caps->sparseResidencyImage2D             = f->sparseResidencyImage2D != VK_FALSE;
++    caps->sparseResidencyImage3D             = f->sparseResidencyImage3D != VK_FALSE;
++    caps->sparseResidencyAliased             = f->sparseResidencyAliased != VK_FALSE;
++    caps->shaderResourceResidency            = f->shaderResourceResidency != VK_FALSE;
++    caps->shaderResourceMinLod               = f->shaderResourceMinLod != VK_FALSE;
++    caps->residencyStandard2DBlockShape      = sp->residencyStandard2DBlockShape != VK_FALSE;
++    caps->residencyStandard3DBlockShape      = sp->residencyStandard3DBlockShape != VK_FALSE;
++    caps->residencyAlignedMipSize            = sp->residencyAlignedMipSize != VK_FALSE;
++    caps->residencyNonResidentStrict         = sp->residencyNonResidentStrict != VK_FALSE;
++    caps->samplerFilterMinmax                = f12.samplerFilterMinmax != VK_FALSE;
++    caps->filterMinmaxSingleComponentFormats = p12.filterMinmaxSingleComponentFormats != VK_FALSE;
++    caps->extConservativeRasterization       = has_conservative;
++    caps->degenerateTrianglesRasterized      = has_conservative && pcons.degenerateTrianglesRasterized != VK_FALSE;
++    caps->fullyCoveredFragmentShaderInputVariable =
++        has_conservative && pcons.fullyCoveredFragmentShaderInputVariable != VK_FALSE;
++    caps->valid = true;
++
++out:
++    free(exts);
++    if (destroy_instance)
++        destroy_instance(inst, NULL);
++}
++
++static BOOL CALLBACK pipa_init_caps_once(PINIT_ONCE once, PVOID param, PVOID *ctx) {
++    (void)once; (void)param; (void)ctx;
++    PipaVkCaps *caps = (PipaVkCaps *)calloc(1, sizeof(*caps));
++    if (!caps)
++        return TRUE;
++    pipa_vk_read_caps(caps);
++    g_pipa_tiled_tier = pipa_tiled_resources_tier(caps);
++    g_pipa_conservative_tier = pipa_conservative_raster_tier(caps);
++    /* One line for the log of the first start; goes nowhere unless a log file is set. */
++    A740_WARN("pipa caps: vulkan %s, sparse=%d residency2D=%d conservative_ext=%d -> TiledResources tier %u, ConservativeRasterization tier %u",
++              caps->valid ? "answered" : "NOT READ (both reported as not supported)",
++              (int)caps->sparseBinding, (int)caps->sparseResidencyImage2D,
++              (int)caps->extConservativeRasterization,
++              g_pipa_tiled_tier, g_pipa_conservative_tier);
++    free(caps);
++    return TRUE;
++}
++
++void pipa_umd_get_tiers(unsigned *tiled_tier, unsigned *conservative_tier) {
++    InitOnceExecuteOnce(&g_pipa_caps_once, pipa_init_caps_once, NULL, NULL);
++    if (tiled_tier)
++        *tiled_tier = g_pipa_tiled_tier;
++    if (conservative_tier)
++        *conservative_tier = g_pipa_conservative_tier;
++}
+diff --git a/d3d11-dxvk/a740_vk_bootstrap.h b/d3d11-dxvk/a740_vk_bootstrap.h
+index 15a5ad011849a91e94e565657817411c87a02f44..1cf83f92f30cffa58a1ec8a3ddc243284d67b283 100644
+--- a/d3d11-dxvk/a740_vk_bootstrap.h
++++ b/d3d11-dxvk/a740_vk_bootstrap.h
+@@ -24,6 +24,11 @@ void a740_ensure_shader_cache_env(void);
+ /* Load and pin sibling Turnip ICD and return our DXVK-safe GetInstanceProcAddr shim. */
+ PFN_vkGetInstanceProcAddr a740_vk_get_shim_gipa(void);
+ 
++/* pipa: tiers of TiledResources and ConservativeRasterization (0 = not supported)
++ * from what Turnip answers for this GPU; asked once per process, no VkDevice is
++ * made. Any failure = 0 for both. */
++void pipa_umd_get_tiers(unsigned *tiled_tier, unsigned *conservative_tier);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/d3d11-dxvk/tests/test_d3d11_dxvk_host.c b/d3d11-dxvk/tests/test_d3d11_dxvk_host.c
+index 71a5ffcd475ed82d9760fdc784a4949ae006facf..5a8b529fa5ef868b20a5bc2d8a7a6b5f43b64da8 100644
+--- a/d3d11-dxvk/tests/test_d3d11_dxvk_host.c
++++ b/d3d11-dxvk/tests/test_d3d11_dxvk_host.c
+@@ -1079,6 +1079,105 @@ static void test_dwm_ubwc_metadata(void) {
+     g_tests_run++;
+ }
+ 
++typedef struct MockSyncTokenEnv {
++    int   submit_calls;
++    int   zero_ctx_calls;
++    int   one_ctx_calls;
++    int   ensure_ctx_calls;
++    void *last_token;
++    void *last_ctx;
++    void *km_ctx_to_return;
++    int32_t zero_ctx_hr;
++    int32_t one_ctx_hr;
++} MockSyncTokenEnv;
++
++static int32_t mock_sync_submit(void *vctx, void *sync_token, void *broadcast_ctx) {
++    MockSyncTokenEnv *env = (MockSyncTokenEnv *)vctx;
++    env->submit_calls++;
++    env->last_token = sync_token;
++    env->last_ctx = broadcast_ctx;
++    if (broadcast_ctx == NULL) {
++        env->zero_ctx_calls++;
++        return env->zero_ctx_hr;
++    }
++    env->one_ctx_calls++;
++    return env->one_ctx_hr;
++}
++
++static void *mock_sync_ensure_ctx(void *vctx) {
++    MockSyncTokenEnv *env = (MockSyncTokenEnv *)vctx;
++    env->ensure_ctx_calls++;
++    return env->km_ctx_to_return;
++}
++
++static void test_wddm21_sync_token_dispatch(void) {
++    int dummy_tok = 0x11;
++    int dummy_ctx = 0x22;
++
++    /* 1. NULL sync token and NULL callback are safe no-ops */
++    MockSyncTokenEnv env;
++    memset(&env, 0, sizeof(env));
++    int32_t needs_ctx = 0;
++    CHECK(a740_d11_dispatch_sync_token(&env, NULL, &needs_ctx, mock_sync_submit, mock_sync_ensure_ctx) == A740_HR_OK);
++    CHECK(a740_d11_dispatch_sync_token(&env, &dummy_tok, &needs_ctx, NULL, mock_sync_ensure_ctx) == A740_HR_OK);
++    CHECK(env.submit_calls == 0 && env.ensure_ctx_calls == 0 && needs_ctx == 0);
++
++    /* 2. D3D11On12-style 0-context success skips KM context creation */
++    memset(&env, 0, sizeof(env));
++    env.km_ctx_to_return = &dummy_ctx;
++    env.zero_ctx_hr = A740_HR_OK;
++    needs_ctx = 0;
++    CHECK(a740_d11_dispatch_sync_token(&env, &dummy_tok, &needs_ctx, mock_sync_submit, mock_sync_ensure_ctx) == A740_HR_OK);
++    CHECK(env.submit_calls == 1 && env.zero_ctx_calls == 1 && env.one_ctx_calls == 0);
++    CHECK(env.ensure_ctx_calls == 0 && env.last_token == &dummy_tok && env.last_ctx == NULL);
++    CHECK(needs_ctx == 0);
++
++    /* 3. E_INVALIDARG on 0-context falls back to 1-context broadcast and latches needs_ctx */
++    memset(&env, 0, sizeof(env));
++    env.km_ctx_to_return = &dummy_ctx;
++    env.zero_ctx_hr = A740_HR_INVALIDARG;
++    env.one_ctx_hr  = A740_HR_OK;
++    needs_ctx = 0;
++    CHECK(a740_d11_dispatch_sync_token(&env, &dummy_tok, &needs_ctx, mock_sync_submit, mock_sync_ensure_ctx) == A740_HR_OK);
++    CHECK(env.submit_calls == 2 && env.zero_ctx_calls == 1 && env.one_ctx_calls == 1);
++    CHECK(env.ensure_ctx_calls == 1 && env.last_token == &dummy_tok && env.last_ctx == &dummy_ctx);
++    CHECK(needs_ctx == 1);
++
++    /* 4. Subsequent call with latched needs_ctx skips the failing 0-context probe */
++    CHECK(a740_d11_dispatch_sync_token(&env, &dummy_tok, &needs_ctx, mock_sync_submit, mock_sync_ensure_ctx) == A740_HR_OK);
++    CHECK(env.submit_calls == 3 && env.zero_ctx_calls == 1 && env.one_ctx_calls == 2);
++    CHECK(env.ensure_ctx_calls == 2 && env.last_ctx == &dummy_ctx);
++    CHECK(needs_ctx == 1);
++
++    /* 5. Non-E_INVALIDARG failure (e.g. D3DDDIERR_DEVICEREMOVED) returns immediately without retry */
++    memset(&env, 0, sizeof(env));
++    env.km_ctx_to_return = &dummy_ctx;
++    env.zero_ctx_hr = (int32_t)0x88760870u;
++    env.one_ctx_hr  = A740_HR_OK;
++    needs_ctx = 0;
++    CHECK(a740_d11_dispatch_sync_token(&env, &dummy_tok, &needs_ctx, mock_sync_submit, mock_sync_ensure_ctx) == (int32_t)0x88760870u);
++    CHECK(env.submit_calls == 1 && env.ensure_ctx_calls == 0 && needs_ctx == 0);
++
++    /* 6. Genuine invalid token (both 0-context and 1-context return E_INVALIDARG) does not latch */
++    memset(&env, 0, sizeof(env));
++    env.km_ctx_to_return = &dummy_ctx;
++    env.zero_ctx_hr = A740_HR_INVALIDARG;
++    env.one_ctx_hr  = A740_HR_INVALIDARG;
++    needs_ctx = 0;
++    CHECK(a740_d11_dispatch_sync_token(&env, &dummy_tok, &needs_ctx, mock_sync_submit, mock_sync_ensure_ctx) == A740_HR_INVALIDARG);
++    CHECK(env.submit_calls == 2 && env.ensure_ctx_calls == 1 && needs_ctx == 0);
++
++    /* 7. Missing KM context creation returns E_INVALIDARG cleanly without retry */
++    memset(&env, 0, sizeof(env));
++    env.km_ctx_to_return = NULL;
++    env.zero_ctx_hr = A740_HR_INVALIDARG;
++    needs_ctx = 0;
++    CHECK(a740_d11_dispatch_sync_token(&env, &dummy_tok, &needs_ctx, mock_sync_submit, mock_sync_ensure_ctx) == A740_HR_INVALIDARG);
++    CHECK(env.submit_calls == 1 && env.ensure_ctx_calls == 1 && needs_ctx == 0);
++
++    g_tests_run++;
++}
++
+ int main(void) {
+     test_dwm_ubwc_metadata();
+     test_kmd_alloc_abi_and_codec_enum_alignment();
+@@ -1094,6 +1193,7 @@ int main(void) {
+     test_so_alias_shader_cache_and_decl_translation();
+     test_uma_budget_pressure_policy();
+     test_wsi_zero_copy_shell_contract();
++    test_wddm21_sync_token_dispatch();
+     printf("[PASS] test_d3d11_dxvk_host: ALL %d test groups passed (ASan+UBSan clean)!\n", g_tests_run);
+     return 0;
+ }
+diff --git a/d3d11-dxvk/thirdparty/triton/tritonDDI.c b/d3d11-dxvk/thirdparty/triton/tritonDDI.c
+index 303ecb885c9e7cf99d3b973d56804f8ea736076c..c0d931931565026bae04c31afce1eb7aa80a6d22 100644
+--- a/d3d11-dxvk/thirdparty/triton/tritonDDI.c
++++ b/d3d11-dxvk/thirdparty/triton/tritonDDI.c
+@@ -14,6 +14,11 @@
+ #include "triton.h"
+ #include "triton_log.h"
+ 
++#ifdef TRITON_BUILD_COMMON_TRANSLATION_LAYER
++/* pipa: a740_vk_bootstrap.c; 0 = not supported */
++void pipa_umd_get_tiers(unsigned *tiled_tier, unsigned *conservative_tier);
++#endif
++
+ #ifndef TRITON_BUILD_COMMON_TRANSLATION_LAYER
+ #include "npt_common.h"
+ /* npt_log for the DestroyDevice drain timeout: unbuffered WriteFile, so the
+@@ -1176,27 +1181,47 @@ TRITON_LAYER_EXPORT HRESULT APIENTRY tritonGetCaps(
+         break;
+     }
+     case D3DWDDM1_3DDICAPS_D3D11_OPTIONS1: {
+-        /* Tier 2 Tiled Resources (DXVK sparse + Turnip A740 sparse binding).
++        /* pipa: the base reported Tier 1+2 always ("Turnip A740 sparse
++         * binding"). The A650 has no sparse binding in this Mesa, and a false
++         * answer left the Start menu empty on another tablet. Report what
++         * the Vulkan driver of THIS GPU answers, by DXVK's own conditions
++         * (pipa_umd_policy.h); never more than the base did. The feature
++         * levels offered (10.0-11.1) need neither tier.
+          * Per WDK spec, reporting Tier 2 also enables MinMaxFiltering=TRUE in
+          * the runtime's D3D11_FEATURE_DATA_D3D11_OPTIONS1 query. */
+         D3DWDDM1_3DDI_D3D11_OPTIONS_DATA1 *pCaps =
+             (D3DWDDM1_3DDI_D3D11_OPTIONS_DATA1 *)pArgs->pData;
+         if (pArgs->DataSize >= sizeof(*pCaps)) {
+-            pCaps->TiledResourcesSupportFlags =
+-                D3DWDDM1_3DDI_TILED_RESOURCES_TIER_1_SUPPORTED |
+-                D3DWDDM1_3DDI_TILED_RESOURCES_TIER_2_SUPPORTED;
++            unsigned tiled = 0u;
++#ifdef TRITON_BUILD_COMMON_TRANSLATION_LAYER
++            pipa_umd_get_tiers(&tiled, NULL);
++#endif
++            pCaps->TiledResourcesSupportFlags = 0;
++            if (tiled >= 1u)
++                pCaps->TiledResourcesSupportFlags |= D3DWDDM1_3DDI_TILED_RESOURCES_TIER_1_SUPPORTED;
++            if (tiled >= 2u)
++                pCaps->TiledResourcesSupportFlags |= D3DWDDM1_3DDI_TILED_RESOURCES_TIER_2_SUPPORTED;
+         }
+         break;
+     }
+     case D3DWDDM2_0DDICAPS_D3D11_OPTIONS2: {
+-        /* Turnip A740 supports VK_EXT_conservative_rasterization (Tier 2).
++        /* pipa: the base reported Tier 2 always ("Turnip A740 supports
++         * VK_EXT_conservative_rasterization"). Turnip has it only from the
++         * A7xx on; report what the Vulkan driver of THIS GPU answers
++         * (pipa_umd_policy.h), never more than Tier 2.
+          * TypedUAVLoadAdditionalFormats is advertised via D3D11DDICAPS_SHADER
+          * and UnifiedMemoryArchitecture via D3DWDDM2_0DDICAPS_MEMORY_ARCHITECTURE. */
+         D3DWDDM2_0DDI_D3D11_OPTIONS2_DATA *pCaps =
+             (D3DWDDM2_0DDI_D3D11_OPTIONS2_DATA *)pArgs->pData;
+         if (pArgs->DataSize >= sizeof(*pCaps)) {
++            unsigned cons = 0u;
++#ifdef TRITON_BUILD_COMMON_TRANSLATION_LAYER
++            pipa_umd_get_tiers(NULL, &cons);
++#endif
+             pCaps->ConservativeRasterizationTier =
+-                D3DWDDM2_0DDI_CONSERVATIVE_RASTERIZATION_TIER_2;
++                cons >= 2u ? D3DWDDM2_0DDI_CONSERVATIVE_RASTERIZATION_TIER_2 :
++                cons == 1u ? D3DWDDM2_0DDI_CONSERVATIVE_RASTERIZATION_TIER_1 :
++                             D3DWDDM2_0DDI_CONSERVATIVE_RASTERIZATION_NOT_SUPPORTED;
+         }
+         break;
+     }

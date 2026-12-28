@@ -1,0 +1,102 @@
+--- a/src/util/config/config.cpp	2026-12-24 22:45:57.225050300 +0200
++++ b/src/util/config/config.cpp	2026-12-24 22:45:57.644823600 +0200
+@@ -8,6 +8,9 @@
+ 
+ #include "config.h"
+ 
++#include "../thread.h"
++#include <mutex>
++
+ #include "../log/log.h"
+ 
+ #include "../util_env.h"
+@@ -19,7 +22,11 @@
+   using ProfileList = std::vector<std::pair<const char*, Config>>;
+ 
+ 
+-  const static ProfileList g_profiles = {
++  /* pipa: this table was a global object; building it takes one stack frame
++   * of about 50 KB, at the moment the library is loaded, on the thread of the
++   * host program (dwm.exe). Now it is built at first use, on a thread of our
++   * own with its own stack. */
++  static ProfileList pipaBuildProfiles() { return ProfileList {
+     /**********************************************/
+     /* D3D12 GAMES (vkd3d-proton with dxvk dxgi)  */
+     /**********************************************/
+@@ -1415,7 +1422,17 @@
+       { "d3d9.maxFrameRate",                 "-60" },
+     }} },
+ 
+-  };
++  }; }
++
++  static const ProfileList& pipaProfiles() {
++    static ProfileList s_list;
++    static std::once_flag s_once;
++    std::call_once(s_once, [] {
++      dxvk::thread worker([] { s_list = pipaBuildProfiles(); });
++      worker.join();
++    });
++    return s_list;
++  }
+ 
+ 
+   const static ProfileList g_deckProfiles = {
+@@ -1732,7 +1749,7 @@
+       config = findProfile(g_deckProfiles, appName);
+ 
+     if (!config)
+-      config = findProfile(g_profiles, appName);
++      config = findProfile(pipaProfiles(), appName);
+ 
+     if (!config)
+       config = findHashedProfile(g_hashedProfiles, appName);
+--- a/src/dxvk/dxvk_adapter.cpp	2026-12-24 22:45:57.377199000 +0200
++++ b/src/dxvk/dxvk_adapter.cpp	2026-12-24 22:45:57.644823600 +0200
+@@ -1,3 +1,4 @@
++#include <memory>
+ #include <cstring>
+ #include <unordered_set>
+ 
+@@ -216,7 +217,10 @@
+   Rc<DxvkDevice> DxvkAdapter::createDevice(bool safeMode) {
+     auto vk = m_instance->vki();
+ 
+-    DxvkDeviceCapabilities caps(*m_instance, m_handle, nullptr, safeMode);
++    /* pipa: on the heap; the object alone made this stack frame about 42 KB,
++     * on the thread of the host program (dwm.exe) */
++    auto capsHeap = std::make_unique<DxvkDeviceCapabilities>(*m_instance, m_handle, nullptr, safeMode);
++    DxvkDeviceCapabilities& caps = *capsHeap;
+ 
+     Logger::info("Creating device:");
+     caps.logDeviceInfo();
+@@ -326,7 +330,9 @@
+     deviceInfo.queueCreateInfoCount = 1u;
+     deviceInfo.pQueueCreateInfos = &queueInfo;
+ 
+-    DxvkDeviceCapabilities importCaps(*m_instance, m_handle, &deviceInfo);
++    /* pipa: on the heap, as in createDevice */
++    auto importCapsHeap = std::make_unique<DxvkDeviceCapabilities>(*m_instance, m_handle, &deviceInfo);
++    DxvkDeviceCapabilities& importCaps = *importCapsHeap;
+ 
+     Logger::info("Importing device:");
+     importCaps.logDeviceInfo();
+--- a/src/d3d11/d3d11_shader.cpp	2026-12-24 22:45:57.522802500 +0200
++++ b/src/d3d11/d3d11_shader.cpp	2026-12-24 22:45:57.644823600 +0200
+@@ -1,3 +1,4 @@
++#include <memory>
+ #include <optional>
+ #include <utility>
+ 
+@@ -47,7 +48,10 @@
+       dxbc_spv::dxbc::ShaderInfo shaderInfo =
+         dxbc_spv::dxbc::Parser(container.getCodeChunk()).getShaderInfo();
+ 
+-      dxbc_spv::dxbc::Converter converter(std::move(container), options);
++      /* pipa: on the heap; this stack frame was about 35 KB, and shaders are
++       * converted on the thread that creates them (in dwm.exe: its own) */
++      auto converterHeap = std::make_unique<dxbc_spv::dxbc::Converter>(std::move(container), options);
++      dxbc_spv::dxbc::Converter& converter = *converterHeap;
+ 
+       // Determine whether to create a regular shader or a pass-through GS
+       auto dstIsGs = m_key.stage() == VK_SHADER_STAGE_GEOMETRY_BIT;

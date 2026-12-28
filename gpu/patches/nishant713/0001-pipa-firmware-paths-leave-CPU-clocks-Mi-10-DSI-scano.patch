@@ -1,0 +1,169 @@
+From: nishant713 (https://github.com/nishant713)
+Date: Wed, 23 Dec 2026 23:17:44 +0530
+Subject: [PATCH 01/10] pipa: firmware paths, leave CPU clocks, Mi 10
+ DSI/scanout/MDSS IRQ off, one-shot boot guard
+
+Origin: https://github.com/nishant713/woa-pipa-v2 at 7a39903ca305,
+ gpu/a650/kmd-patches, without the build outputs carried there.
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+
+diff --git a/build.sh b/build.sh
+new file mode 100755
+index 0000000000000000000000000000000000000000..4842f856d1356087040a721f4e153fc191e429fa
+--- /dev/null
++++ b/build.sh
+@@ -0,0 +1,14 @@
++#!/bin/bash
++# umi Adreno 650 KMD for pipa: cross-build with clang-cl (same setup as dbykmd)
++set -e
++cd "$(dirname "$0")"
++W=/home/claude/wdk; mkdir -p out
++F="--target=aarch64-pc-windows-msvc /nologo /c /kernel /O2 /GS- /Gy /W2 -Wno-microsoft-anon-tag -Wno-pragma-pack -Wno-ignored-pragma-intrinsic -Wno-unknown-pragmas -Wno-nonportable-include-path -Wno-ignored-attributes -Wno-unused-function -fms-compatibility-version=19.40 /D_ARM64_ /DARM64 /D_WIN64 /D_KERNEL_MODE /DWINNT=1 /D_WIN32_WINNT=0x0A00 /DWINVER=0x0A00 /DNTDDI_VERSION=0x0A000010 /DPOOL_ZERO_DOWN_LEVEL_SUPPORT=1 /D_USE_DECLSPECS_FOR_SAL=0 -D__ptr32= -D__ptr64= /Ikmd /Ikmd/src /imsvc $W/inc/km /imsvc $W/inc/km/crt /imsvc $W/inc/shared /imsvc $W/inc/wdkshared"
++OBJS=""
++for f in ddi hw disp disp_mpo dp eng msm a740_sched log; do
++  clang-cl-18 $F kmd/src/$f.c /Foout/$f.obj
++  OBJS="$OBJS out/$f.obj"
++done
++clang-18 --target=aarch64-pc-windows-msvc -c kmd/src/smc_arm64.S -o out/smc.obj
++lld-link-18 /nologo /driver /subsystem:native,10.00 /entry:DriverEntry /machine:arm64 /nodefaultlib /incremental:no /release /tsaware:no /merge:.impcall=.rdata /merge:.00cfg=.rdata /libpath:$W/lib/km_arm64 /out:out/Adreno650.sys $OBJS out/smc.obj ntoskrnl.lib hal.lib displib.lib libcntpr.lib bufferoverflowfastfailk.lib
++ls -la out/Adreno650.sys
+diff --git a/kmd/src/adreno740.h b/kmd/src/adreno740.h
+index 54b7f82c242a080bc0bdff573bd60c2db323f8fb..15c73e4982834ee74a57f59d173301c20e443b0d 100644
+--- a/kmd/src/adreno740.h
++++ b/kmd/src/adreno740.h
+@@ -7,6 +7,8 @@
+ 
+ #define DXGKDDI_INTERFACE_VERSION DXGKDDI_INTERFACE_VERSION_WDDM2_7
+ 
++/* Xiaomi Pad 6 (pipa) port: 1800x2880 dual-DSI panel, pipagpu firmware, pipadvfs for CPU clocks. */
++#define PIPA_PORT 1
+ #include <ntifs.h>
+ #include <ntstrsafe.h>
+ #include <dispmprt.h>
+diff --git a/kmd/src/ddi.c b/kmd/src/ddi.c
+index 5d02502ac826cef997b7c5659f38c38eeced673e..614bd442b5a652a85cc775e8d42a12a47e2a8086 100644
+--- a/kmd/src/ddi.c
++++ b/kmd/src/ddi.c
+@@ -2680,11 +2680,43 @@ static VOID TgSystemDisplayWrite(PVOID Ctx, PVOID Src, UINT W, UINT H, UINT Stri
+ 
+ DRIVER_INITIALIZE DriverEntry;
+ 
++/* pipa: one-shot boot guard.  Parameters\Armed = 1 lets this driver start once; the value is cleared
++ * and flushed before anything else, so a crash or hang cannot repeat on the next boot.  Parameters\
++ * Confirmed = 1 (set after a good boot) lets it start every time. */
++static BOOLEAN PipaStartAllowed(PUNICODE_STRING RegistryPath)
++{
++    OBJECT_ATTRIBUTES oa; UNICODE_STRING sub, name; HANDLE svc = NULL, key = NULL;
++    ULONG len = 0, zero = 0; BOOLEAN ok = FALSE;
++    UCHAR buf[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 8];
++    PKEY_VALUE_PARTIAL_INFORMATION v = (PKEY_VALUE_PARTIAL_INFORMATION)buf;
++    InitializeObjectAttributes(&oa, RegistryPath, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
++    if (!NT_SUCCESS(ZwOpenKey(&svc, KEY_READ, &oa))) return FALSE;
++    RtlInitUnicodeString(&sub, L"Parameters");
++    InitializeObjectAttributes(&oa, &sub, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, svc, NULL);
++    if (NT_SUCCESS(ZwOpenKey(&key, KEY_READ | KEY_SET_VALUE, &oa))) {
++        RtlInitUnicodeString(&name, L"Confirmed");
++        if (NT_SUCCESS(ZwQueryValueKey(key, &name, KeyValuePartialInformation, buf, sizeof(buf), &len)) &&
++            v->Type == REG_DWORD && *(ULONG *)v->Data == 1u) ok = TRUE;
++        RtlInitUnicodeString(&name, L"Armed");
++        if (!ok && NT_SUCCESS(ZwQueryValueKey(key, &name, KeyValuePartialInformation, buf, sizeof(buf), &len)) &&
++            v->Type == REG_DWORD && *(ULONG *)v->Data == 1u &&
++            NT_SUCCESS(ZwSetValueKey(key, &name, 0, REG_DWORD, &zero, sizeof(zero))) &&
++            NT_SUCCESS(ZwFlushKey(key))) ok = TRUE;
++        ZwClose(key);
++    }
++    ZwClose(svc);
++    return ok;
++}
++
+ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
+ {
+     DRIVER_INITIALIZATION_DATA d;
+     NTSTATUS st;
+ 
++    if (PIPA_PORT && !PipaStartAllowed(RegistryPath)) {
++        return STATUS_UNSUCCESSFUL;
++    }
++
+     LogOpen();
+     LogPrint("==== Adreno 740 WDDM 2.7 KMD v2.19.14.2 (MPO3 scanout release) ====\n");
+     LogFlush();
+diff --git a/kmd/src/disp.c b/kmd/src/disp.c
+index ebaf3d00cd31fce4a6de0c63f944be064c9c8e9b..8282dc053cc9ece777f44a1c767df8bfcb03ab92 100644
+--- a/kmd/src/disp.c
++++ b/kmd/src/disp.c
+@@ -657,6 +657,7 @@ static BOOLEAN DispSetIntfVsyncIrqMask(BOOLEAN Enable)
+  * confirmed connection. A failed connect does not establish Dxgkrnl ownership. */
+ static VOID DispConnectMdssInterrupt(VOID)
+ {
++    if (PIPA_PORT) return;   /* software vsync only; leave the MDSS line alone */
+     DXGK_DEVICE_INFO info;
+     PCM_RESOURCE_LIST res;
+     PCM_PARTIAL_RESOURCE_DESCRIPTOR desc;
+@@ -2325,6 +2326,7 @@ static LONG            g_UmiDsiLockInit = 0;
+ 
+ static BOOLEAN UmiDsiSendPacketLocked(const UCHAR *Pkt, ULONG Len)
+ {
++    if (PIPA_PORT) return FALSE;   /* Mi 10 AMOLED DCS; pipa uses the KTZ8866 backlight */
+     if (g_UmiDsi0 == NULL) {
+         PHYSICAL_ADDRESS pa;
+         pa.QuadPart = (LONGLONG)UMI_DSI0_PHYS_BASE;
+@@ -3704,7 +3706,7 @@ NTSTATUS DispStart(PDXGKRNL_INTERFACE Dxgk)
+             ULONG vig0Addr = MmioR32(g_Sm8250MdssVa, SM8250_VIG0_SRC0_ADDR_OFF);
+             ULONG vig0Unpack = MmioR32(g_Sm8250MdssVa, SM8250_VIG0_UNPACK_OFF);
+             ULONG fbPa = (ULONG)g_PostInfo.PhysicAddress.QuadPart;
+-            if (hwVer == 0x60000000u && vig0Addr == fbPa) {
++            if (!PIPA_PORT && hwVer == 0x60000000u && vig0Addr == fbPa) {   /* pipa: VIG0+VIG1, not yet handled */
+                 g_Sm8250OrigUnpack = vig0Unpack;
+                 g_Sm8250CurUnpack = vig0Unpack;
+                 g_Sm8250ZeroCopyReady = TRUE;
+diff --git a/kmd/src/hw.c b/kmd/src/hw.c
+index ba3f0e3265a023f9a6b9065b1b2ce86ca30c9eff..50ef0747835d973979ae98189faca13be590f944 100644
+--- a/kmd/src/hw.c
++++ b/kmd/src/hw.c
+@@ -1626,7 +1626,7 @@ static BOOLEAN BootPowerAndGmuLocked(PUCHAR fwBuf)
+     }
+     LogPrint("hw: [3d] GMU & CB2 clean, loading a650_gmu.bin\n");
+ 
+-    if (!ReadFwPair(L"\\??\\C:\\Windows\\System32\\drivers\\adreno650\\a650_gmu.bin",
++    if (!ReadFwPair(L"\\??\\C:\\Windows\\pipagpu\\a650_gmu.bin",
+                     L"\\??\\C:\\Users\\Public\\a650_gmu.bin",
+                     fwBuf, 131072u, &fwLen)) {
+         LogPrint("hw: missing a650_gmu.bin\n");
+@@ -1914,7 +1914,7 @@ static BOOLEAN BootPowerAndGmuLocked(PUCHAR fwBuf)
+      * REG_PERF_STATE (+0x320) safely unlocks full 1.80 / 2.42 / 2.84 GHz with autonomous LMh protection. */
+     {
+         static const ULONGLONG kEpssBase[3] = { 0x18591000ULL, 0x18592000ULL, 0x18593000ULL };
+-        for (ULONG d = 0u; d < 3u; d++) {
++        for (ULONG d = 0u; d < (PIPA_PORT ? 0u : 3u); d++) {   /* pipa: pipadvfs owns CPU clocks */
+             volatile UCHAR *epss = MapIo(kEpssBase[d], 0x1000u);
+             if (epss == NULL) {
+                 continue;
+@@ -2189,7 +2189,7 @@ static BOOLEAN ProgramA740AndStartCpLocked(PUCHAR fwBuf)
+     }
+ 
+     if (KgslR32(0xF400u) != 0u) {
+-        if (!ReadFwPair(L"\\??\\C:\\Windows\\System32\\drivers\\adreno650\\a650_zap.mbn",
++        if (!ReadFwPair(L"\\??\\C:\\Windows\\pipagpu\\a650_zap.elf",
+                         L"\\??\\C:\\Users\\Public\\a650_zap.mbn",
+                         fwBuf, 131072u, &zapLen) || zapLen < 52u ||
+             fwBuf[0] != 0x7F || fwBuf[1] != 'E' || fwBuf[2] != 'L' || fwBuf[3] != 'F') {
+@@ -2935,7 +2935,7 @@ static BOOLEAN HwStartLocked(VOID)
+ 
+     if (!BootPowerAndGmuLocked(fwBuf)) goto fail;
+ 
+-    if (!ReadFwPair(L"\\??\\C:\\Windows\\System32\\drivers\\adreno650\\a650_sqe.fw",
++    if (!ReadFwPair(L"\\??\\C:\\Windows\\pipagpu\\a650_sqe.fw",
+                     L"\\??\\C:\\Users\\Public\\a650_sqe.fw",
+                     fwBuf, 131072u, &sqeLen) || sqeLen < 8u || (sqeLen - 4u) > 0x13000u) {
+         LogPrint("hw: missing/invalid a650_sqe.fw\n");
+@@ -5492,7 +5492,7 @@ static VOID HwSm8250AutoFreqThread(PVOID Context)
+ 
+     RtlZeroMemory(prevPerf, sizeof(prevPerf));
+     for (ULONG d = 0u; d < 3u; d++) {
+-        epss[d] = MapIo(kEpssBase[d], 0x1000u);
++        epss[d] = PIPA_PORT ? NULL : MapIo(kEpssBase[d], 0x1000u);
+         if (epss[d] != NULL) {
+             ULONG prevLval = 0xFFFFFFFFu, prevCc = 0xFFFFFFFFu, m = 0u;
+             for (ULONG i = 0u; i < 40u; i++) {
