@@ -6,7 +6,7 @@ param(
     [string]$Manifest = '',
     [string]$Folder = '',
     [string]$Fastboot = '',
-    [double]$MinFreeGB = 20,
+    [string]$MinFreeGB = '20',
     [switch]$Json
 )
 
@@ -22,38 +22,48 @@ function Get-FileLine {
     if ($null -eq $name -or $name -isnot [string] -or $name.Trim() -eq '') {
         return 'BAD file (unnamed): missing name field'
     }
-    if ($name -match '[\\/:]' -or $name -like '*..*') {
-        return "BAD file $name: unsafe name"
+    if ($name.IndexOfAny([System.IO.Path]::GetInvalidFileNameChars()) -ge 0 -or $name -like '*..*') {
+        $shown = $name -replace '[\x00-\x1f]', '?'
+        return "BAD file ${shown}: unsafe name"
     }
     $bNum = $Entry.bytes -as [double]
-    if ($null -eq $bNum -or $bNum -lt 0 -or $bNum -ne [math]::Floor($bNum)) {
-        return "BAD file $name: bad bytes field"
+    if ($null -eq $Entry.bytes -or $null -eq $bNum -or $bNum -lt 0 -or $bNum -ne [math]::Floor($bNum)) {
+        return "BAD file ${name}: bad bytes field"
     }
     $bytes = $bNum -as [long]
     if ($null -eq $bytes) {
-        return "BAD file $name: bad bytes field"
+        return "BAD file ${name}: bad bytes field"
     }
     $sha = $Entry.sha256
     if ($null -eq $sha -or $sha -isnot [string] -or $sha -notmatch '^[0-9a-fA-F]{64}$') {
-        return "BAD file $name: bad sha256 field"
+        return "BAD file ${name}: bad sha256 field"
     }
     $full = Join-Path -Path $BaseDir -ChildPath $name
     if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
-        return "MISSING file $name: not found"
+        return "MISSING file ${name}: not found"
     }
-    $actual = (Get-Item -LiteralPath $full -ErrorAction Stop).Length
-    if ($actual -ne $bytes) {
-        return "BAD file $name: size $actual, expected $bytes"
+    try {
+        $actual = (Get-Item -LiteralPath $full -ErrorAction Stop).Length
+        if ($actual -ne $bytes) {
+            return "BAD file ${name}: size $actual, expected $bytes"
+        }
+        $hash = (Get-FileHash -LiteralPath $full -Algorithm SHA256 -ErrorAction Stop).Hash
+        if (-not [string]::Equals($hash, $sha, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return "BAD file ${name}: sha256 mismatch"
+        }
+        return "OK file ${name}: size $bytes, sha256 ok"
+    } catch {
+        return "BAD file ${name}: cannot read"
     }
-    $hash = (Get-FileHash -LiteralPath $full -Algorithm SHA256 -ErrorAction Stop).Hash
-    if (-not [string]::Equals($hash, $sha, [System.StringComparison]::OrdinalIgnoreCase)) {
-        return "BAD file $name: sha256 mismatch"
-    }
-    return "OK file $name: size $bytes, sha256 ok"
 }
 
-if ($MinFreeGB -le 0) {
-    Fail-Params '-MinFreeGB must be greater than 0'
+if ($args.Count -gt 0) {
+    Fail-Params "unknown parameter: $($args[0])"
+}
+
+$need = 0.0
+if (-not [double]::TryParse($MinFreeGB, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$need) -or -not ($need -gt 0)) {
+    Fail-Params '-MinFreeGB must be a number greater than 0'
 }
 
 if ($Manifest -ne '') {
@@ -138,20 +148,28 @@ if ($fbPath -eq '') {
 } elseif (-not (Test-Path -LiteralPath $fbPath -PathType Leaf)) {
     $fbLine = 'MISSING fastboot: the given path does not exist'
 } else {
-    $raw = & $fbPath --version 2>&1
-    $fbExit = $LASTEXITCODE
+    try {
+        $raw = & $fbPath --version 2>&1
+        $fbExit = $LASTEXITCODE
+    } catch {
+        $raw = @()
+        $fbExit = $null
+    }
     $parts = @($raw | ForEach-Object {
         if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message }
         else { [string]$_ }
     })
-    $clean = @()
+    # Only the version line: real fastboot also prints "Installed as <path>", which holds the user name.
+    $fbText = ''
     foreach ($p in $parts) {
-        if (-not [string]::IsNullOrWhiteSpace($p)) {
-            $clean += $p.Trim()
+        if ($p.Trim() -like 'fastboot version *') {
+            $fbText = $p.Trim()
+            break
         }
     }
-    $fbText = ($clean -join ' ')
-    if ($fbExit -ne 0) {
+    if ($null -eq $fbExit) {
+        $fbLine = 'BAD fastboot: could not be run'
+    } elseif ($fbExit -ne 0) {
         $fbLine = "BAD fastboot: --version failed (exit $fbExit)"
     } elseif ($fbText -eq '') {
         $fbLine = 'BAD fastboot: no version text'
@@ -165,10 +183,10 @@ $driveName = [System.IO.Path]::GetPathRoot($folderFull)
 $drive = New-Object System.IO.DriveInfo($driveName)
 $freeGB = $drive.AvailableFreeSpace / 1073741824.0
 $freeWhole = [math]::Floor($freeGB)
-if ($freeGB -ge $MinFreeGB) {
-    $spaceLine = "OK space: $freeWhole GB free (need $MinFreeGB GB)"
+if ($freeGB -ge $need) {
+    $spaceLine = "OK space: $freeWhole GB free (need $need GB)"
 } else {
-    $spaceLine = "BAD space: $freeWhole GB free, need $MinFreeGB GB"
+    $spaceLine = "BAD space: $freeWhole GB free, need $need GB"
 }
 
 # 5. Every file of the manifest: present, the right size, the right SHA-256.
@@ -191,11 +209,13 @@ if ($Manifest -ne '') {
         $fileLines = @('BAD manifest: not valid JSON')
     } elseif ($data -isnot [System.Management.Automation.PSCustomObject]) {
         $fileLines = @('BAD manifest: not a JSON object')
-    } elseif ($data.example -eq $true) {
+    } elseif ($data.example -isnot [bool]) {
+        $fileLines = @('BAD manifest: example field must be true or false')
+    } elseif ($data.example) {
         $fileLines = @('BAD manifest: example is true (this is the example manifest, not a real one)')
     } elseif (-not ($data.PSObject.Properties.Name -contains 'files')) {
         $fileLines = @('BAD manifest: missing files field')
-    } elseif ($null -eq $data.files) {
+    } elseif ($null -eq $data.files -or @($data.files).Count -eq 0) {
         $fileLines = @('BAD manifest: file list is empty')
     } else {
         foreach ($entry in @($data.files)) {

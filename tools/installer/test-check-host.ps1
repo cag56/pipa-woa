@@ -16,6 +16,7 @@ $script:caseNum = 0
 
 function Run-Check {
     param([string[]]$CheckArgs, [string]$NewPath)
+    $ErrorActionPreference = 'Continue'   # native stderr must not abort the test run
     $oldPath = $env:Path
     try {
         if ($null -ne $NewPath) {
@@ -97,7 +98,7 @@ try {
     $hello = Join-Path $tempRoot 'hello.bin'
     $emptyPathDir = Join-Path $tempRoot 'no-fastboot'
 
-    Set-Content -LiteralPath $goodFastboot -Encoding Ascii -Value '@echo off', 'echo fastboot version 1.2.3-fake', 'exit /b 0'
+    Set-Content -LiteralPath $goodFastboot -Encoding Ascii -Value '@echo off', 'echo fastboot version 1.2.3-fake', 'echo Installed as C:\Users\someone\fastboot.exe', 'exit /b 0'
     Set-Content -LiteralPath $failFastboot -Encoding Ascii -Value '@echo off', 'echo fastboot: cannot run', 'exit /b 1'
     $null = New-Item -ItemType Directory -Path $emptyPathDir
 
@@ -131,6 +132,19 @@ try {
     $mNoFiles = Join-Path $tempRoot 'nofiles.json'
     Write-ManifestFile -Path $mNoFiles -Json '{"example": false}'
 
+    $entry = '{"name": "hello.bin", "bytes": ' + $fileBytes + ', "sha256": "' + $fileSha + '"}'
+    $mNoExample = Join-Path $tempRoot 'no-example.json'
+    Write-ManifestFile -Path $mNoExample -Json ('{"files": [' + $entry + ']}')
+
+    $mBadChars = Join-Path $tempRoot 'bad-chars.json'
+    Write-ManifestFile -Path $mBadChars -Json ('{"example": false, "files": [{"name": "a\nREADY", "bytes": 1, "sha256": "' + $fileSha + '"}]}')
+
+    $mNoBytes = Join-Path $tempRoot 'no-bytes.json'
+    Write-ManifestFile -Path $mNoBytes -Json ('{"example": false, "files": [{"name": "hello.bin", "sha256": "' + $fileSha + '"}]}')
+
+    $junkFastboot = Join-Path $tempRoot 'junk.exe'
+    Write-ManifestFile -Path $junkFastboot -Json 'junk'
+
     $winLine = Get-WinLine
     $archLine = Get-ArchLine
     $fbGood = 'OK fastboot: fastboot version 1.2.3-fake'
@@ -153,6 +167,11 @@ try {
 
     Assert-Case -Name 'bad-name' -CheckArgs @('-Manifest', $mBadName, '-Fastboot', $goodFastboot, '-MinFreeGB', '1') -WantCode 1 -WantAll @($winLine, $archLine, $fbGood, $spaceOK, 'BAD file ..\evil.bin: unsafe name', 'NOT READY: 1 of 5')
 
+    $mDots = Join-Path $tempRoot 'dots.json'
+    Write-ManifestFile -Path $mDots -Json ('{"example": false, "files": [{"name": "a..b", "bytes": 1, "sha256": "' + $fileSha + '"}]}')
+
+    Assert-Case -Name 'dots-in-name' -CheckArgs @('-Manifest', $mDots, '-Fastboot', $goodFastboot, '-MinFreeGB', '1') -WantCode 1 -WantAll @($winLine, $archLine, $fbGood, $spaceOK, 'BAD file a..b: unsafe name', 'NOT READY: 1 of 5')
+
     Assert-Case -Name 'broken-json' -CheckArgs @('-Manifest', $mBroken, '-Fastboot', $goodFastboot, '-MinFreeGB', '1') -WantCode 1 -WantAll @($winLine, $archLine, $fbGood, $spaceOK, 'BAD manifest: not valid JSON', 'NOT READY: 1 of 5')
 
     Assert-Case -Name 'empty-list' -CheckArgs @('-Manifest', $mEmpty, '-Fastboot', $goodFastboot, '-MinFreeGB', '1') -WantCode 1 -WantAll @($winLine, $archLine, $fbGood, $spaceOK, 'BAD manifest: file list is empty', 'NOT READY: 1 of 5')
@@ -162,6 +181,25 @@ try {
     Assert-Case -Name 'too-little-space' -CheckArgs @('-Manifest', $mGood, '-Fastboot', $goodFastboot, '-MinFreeGB', '999999999') -WantCode 1 -WantAll @($winLine, $archLine, $fbGood, $spaceHuge, $fileOK, 'NOT READY: 1 of 5')
 
     Assert-Case -Name 'example-manifest' -CheckArgs @('-Manifest', $exampleManifest, '-Fastboot', $goodFastboot, '-MinFreeGB', '1') -WantCode 1 -WantAll @($winLine, $archLine, $fbGood, $spaceHere, 'BAD manifest: example is true (this is the example manifest, not a real one)', 'NOT READY: 1 of 5')
+
+    Assert-Case -Name 'example-field-missing' -CheckArgs @('-Manifest', $mNoExample, '-Fastboot', $goodFastboot, '-MinFreeGB', '1') -WantCode 1 -WantAll @($winLine, $archLine, $fbGood, $spaceOK, 'BAD manifest: example field must be true or false', 'NOT READY: 1 of 5')
+
+    Assert-Case -Name 'control-chars-in-name' -CheckArgs @('-Manifest', $mBadChars, '-Fastboot', $goodFastboot, '-MinFreeGB', '1') -WantCode 1 -WantAll @($winLine, $archLine, $fbGood, $spaceOK, 'BAD file a?READY: unsafe name', 'NOT READY: 1 of 5')
+
+    Assert-Case -Name 'bytes-missing' -CheckArgs @('-Manifest', $mNoBytes, '-Fastboot', $goodFastboot, '-MinFreeGB', '1') -WantCode 1 -WantAll @($winLine, $archLine, $fbGood, $spaceOK, 'BAD file hello.bin: bad bytes field', 'NOT READY: 1 of 5')
+
+    $lock = [System.IO.File]::Open($hello, 'Open', 'ReadWrite', 'None')
+    try {
+        Assert-Case -Name 'file-locked' -CheckArgs @('-Manifest', $mGood, '-Fastboot', $goodFastboot, '-MinFreeGB', '1') -WantCode 1 -WantAll @($winLine, $archLine, $fbGood, $spaceOK, 'BAD file hello.bin: cannot read', 'NOT READY: 1 of 5')
+    } finally {
+        $lock.Close()
+    }
+
+    Assert-Case -Name 'fastboot-not-a-program' -CheckArgs @('-Manifest', $mGood, '-Fastboot', $junkFastboot, '-MinFreeGB', '1') -WantCode 1 -WantAll @($winLine, $archLine, 'BAD fastboot: could not be run', $spaceOK, $fileOK, 'NOT READY: 1 of 5')
+
+    Assert-Case -Name 'unknown-parameter' -CheckArgs @('-Bogus', '1') -WantCode 2 -WantAll @('check-host: unknown parameter: -Bogus')
+
+    Assert-Case -Name 'min-free-not-a-number' -CheckArgs @('-MinFreeGB', 'abc') -WantCode 2 -WantAll @('check-host: -MinFreeGB must be a number greater than 0')
 
     # -Json: the JSON object must carry the same lines and verdict as the text output.
     $script:caseNum++
