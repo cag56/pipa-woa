@@ -21,8 +21,8 @@ Then create a catalog for each package with `Inf2Cat /driver:<folder> /os:10_CO_
 test certificate **that you make yourself**. This repository offers none, and you should not install anybody else's
 ([why](SAFETY.md#6-test-signing)). Windows must be in test-signing mode.
 
-[.github/workflows/drivers.yml](../.github/workflows/drivers.yml) only checks that the code compiles. It does not publish the
-built drivers.
+[.github/workflows/drivers.yml](../.github/workflows/drivers.yml) is the recipe that these steps follow. It builds and
+tests, and does not publish the built drivers. A build of this exact state from a clean clone has not been confirmed yet.
 
 `pipadsp` contains exactly one `smc` instruction, in `dspsmc.asm`, in its own `DSPSMC` section;
 `drivers/pipadsp/tools/no_smc.py --expect 1 --section DSPSMC pipadsp.sys` checks that the built binary has no other.
