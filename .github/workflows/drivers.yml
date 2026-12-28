@@ -53,28 +53,42 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install cross toolchain and QEMU user mode
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+      # every part runs to its end, so that one red part does not hide another
       - name: pipasmmu host tests
+        if: ${{ !cancelled() }}
         run: bash drivers/pipasmmu/tests/run.sh
       - name: pipaprobe host tests
+        if: ${{ !cancelled() }}
         run: bash drivers/pipaprobe/tests/run.sh "$RUNNER_TEMP"
       - name: pipaprobe mutation check (every mutant must be killed)
+        if: ${{ !cancelled() }}
         run: bash drivers/pipaprobe/tests/mutate.sh
       - name: pipabl host test
+        if: ${{ !cancelled() }}
         run: cc -std=gnu11 -w -Idrivers/pipabl/test/fake -Idrivers/pipabl -o "$RUNNER_TEMP/bl" drivers/pipabl/test/test_dispoff.c && "$RUNNER_TEMP/bl"
       - name: pipachg host tests
+        if: ${{ !cancelled() }}
         run: bash drivers/pipachg/test/run.sh
       - name: pipa-audio and pipa-common host tests
+        if: ${{ !cancelled() }}
         run: bash drivers/pipa-audio/tests/run.sh
-      - name: pipa-sensors host tests and mutants
+      - name: pipa-sensors host tests
+        if: ${{ !cancelled() }}
+        run: bash drivers/pipa-sensors/tests/run.sh
+      - name: pipa-sensors mutants
+        if: ${{ !cancelled() }}
+        run: bash drivers/pipa-sensors/tests/mutate.sh
+      - name: pipa-sensors model of the sensors
+        if: ${{ !cancelled() }}
         run: |
-          bash drivers/pipa-sensors/tests/run.sh
-          bash drivers/pipa-sensors/tests/mutate.sh
           cc -w -o "$RUNNER_TEMP/sns" drivers/pipa-sensors/tests/sensors_host_test.c && "$RUNNER_TEMP/sns"
       - name: pipadsp host tests and mutants
+        if: ${{ !cancelled() }}
         run: |
           python3 -I drivers/pipadsp/test/dspmut.py
           DSP_TWIN_CC=aarch64-linux-gnu-gcc DSP_TWIN_RUN=qemu-aarch64 python3 -I drivers/pipadsp/test/dspmut.py --twin-only
       - name: pipapep host tests and mutants
+        if: ${{ !cancelled() }}
         run: bash drivers/pipapep/test/run.sh
 
   uefi-modules:
