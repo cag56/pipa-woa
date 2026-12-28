@@ -220,5 +220,6 @@ Where an older claim was later withdrawn by the independent review of 2026-12-02
 - **[hw]** First GPU try of the day: STOP after about 3 minutes. A shared-surface test failed because of a fault in our Direct3D 11 library; the screen returned cleanly.
 - **[hw]** **GPU for 73 minutes: 20,501 frames, 0 hangs, up to 670 MHz, memory at 2736 MHz for the last 26 minutes, highest 70.5 °C: PASS.** GPU package 1.0.108.1. Start menu, touch keyboard, Explorer, Edge and one x64 test program drawn by the GPU. Started by hand. See [boot-reports/gpu.md](boot-reports/gpu.md).
 - **[maintainer]** **Automatic rotation works while the GPU driver runs, and only then.** The log of the start shows the first turn; the four sides are the maintainer's observation. What turns the picture is not proven. See [boot-reports/sensors.md](boot-reports/sensors.md).
+- **[maintainer]** Mobile hotspot in Windows works.
 - **[hw]** Palm counter over two days: 4 palms reported by the touch chip in 199 minutes; palm rejection is off.
 - **[build]** Newer GPU packages than the one that ran (1.0.108.1), Direct3D 12 and OpenGL files and the first read-only video probe are ready, but none of them has run on the tablet.

@@ -19,7 +19,7 @@ In Windows, on one tablet. The date in each line is the day of the test that sho
 | **Speakers** | 2026-12-17 | All four, clean up to 100 % by ear, with test tone and music. Still clean on 2026-12-28. [Report](docs/boot-reports/sound.md) |
 | **Microphone** | 2026-12-20 | One short test: a 10-second recording was audible and normal. Off by default. [Report](docs/boot-reports/microphone.md) |
 | Touch | 2026-12-28 | Multi-touch; the touch keyboard opens on a tap |
-| Wi-Fi | 2026-12-28 | Starts by itself. Needs our UEFI image and a Qualcomm driver that is not included |
+| Wi-Fi | 2026-12-28 | Wi-Fi client and mobile hotspot: works (checked by the owner). The client starts by itself. Needs our UEFI image and a Qualcomm driver that is not included |
 | Bluetooth headphones (A2DP) | 2026-12-04 | More than 60 minutes together with Wi-Fi. The radio starts by itself, last checked on 2026-12-26 |
 | Automatic rotation | 2026-12-28 | **Only while the GPU driver runs**; without it, no. [Report](docs/boot-reports/sensors.md) |
 | Light sensor | 2026-12-26 | One test: 135 readings from 0 to 4361 lux |

@@ -20,6 +20,7 @@ This version: code and documents. No ready-made drivers and no installer.
 - **Automatic rotation**, only while the GPU driver runs.
 - **Microphone (one short test)**: off by default.
 - **Fast memory** at 2736 MHz through `pipapep`, switched on by hand.
+- Mobile hotspot in Windows works (checked by the owner on 2026-12-28).
 - Brightness through the Windows slider, with the GPU driver (`pipabl` 1.0.0.5).
 - Documents: [journey](docs/JOURNEY.md), reports on sound, pen, sensors, microphone and GPU,
   [THIRD_PARTY.md](THIRD_PARTY.md).
