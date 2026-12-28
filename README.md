@@ -1,87 +1,94 @@
-# pipa-woa: Windows 11 ARM64 on the Xiaomi Pad 6 (pipa, SM8250)
+# pipa-woa: Windows 11 ARM64 on the Xiaomi Pad 6
 
-**What this is:** an experimental, research-grade port of Windows 11 ARM64 to the Xiaomi Pad 6 (Snapdragon 870), booted
-from RAM with `fastboot boot`: our own UEFI modules, ACPI tables and Windows drivers, with evidence for every claim.
+Windows 11 for ARM on the Xiaomi Pad 6 (`pipa`, Snapdragon 870 / SM8250), with our own UEFI modules, ACPI tables and
+drivers. Windows is started from a computer with `fastboot boot`: the start image lives in memory and is never flashed.
 
-## Highlights
+Touch, pen, sound, Wi-Fi, Bluetooth headphones, charging and the motion sensors work. The GPU draws the Windows desktop
+too, but it has to be started by hand and is not ready for daily use.
 
-- **Wi-Fi under the QHEE hypervisor, brought up from our UEFI**: stream-ID routing in the SMMU and the PCIe BDF-to-SID
-  table are programmed before Windows starts; 60+ minutes of stable Wi-Fi in a timed test, zero WHEA errors.
-- **Our own PEP** (platform extension plugin, `pipapep`) with switchable modules: CPU performance states, thermal
-  limiter, Bluetooth UART clock.
-- **Charging about 14 W** from the charger (about 9.8 W into the battery measured), with Android-like temperature steps
-  (`pipachg`).
-- **Wi-Fi and Bluetooth autostart** on the Wi-Fi UEFI image: 3 of 3 cold starts passed (Wi-Fi: 2 of 2 armed).
-- **RTC** 🔧: Correct offline on boot (verified: NTP correction +0 s); the offset file is written from Linux and must be refreshed after a full battery drain — automation pending.
+> **This is a first version: code and documents only.** There are no ready-made drivers, no start image and no installer
+> yet. It is experimental work on a single tablet, without any promise of support. It can make your tablet unusable or
+> destroy your data. Read [the risks](#risks) first.
 
-**Quick links:** Install (coming in v0.2) · [Releases](https://github.com/cag56/pipa-woa/releases) ·
-[Docs](docs/README.md) · [Roadmap](docs/ROADMAP.md) · [Safety](docs/SAFETY.md) · [FAQ](#faq) ·
-[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Glossary](#glossary)
+**Read on:** [Status](#status) · [What does not work](#what-does-not-work) · [Build](#how-to-build) · [Risks](#risks) ·
+[Journey](docs/JOURNEY.md) · [Roadmap](docs/ROADMAP.md) · [FAQ](#faq) · [Thanks](#thanks) · [All documents](docs/README.md)
 
-[![build-drivers](https://github.com/cag56/pipa-woa/actions/workflows/drivers.yml/badge.svg)](https://github.com/cag56/pipa-woa/actions/workflows/drivers.yml)
-[![docs-lint](https://github.com/cag56/pipa-woa/actions/workflows/docs-lint.yml/badge.svg)](https://github.com/cag56/pipa-woa/actions/workflows/docs-lint.yml)
+## Photos
 
-Windows starts from a [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) UEFI image that is loaded into
-RAM with `fastboot boot`; on top of it this project adds its own UEFI DXE modules, ACPI tables and Windows drivers.
-The project uses [Semantic Versioning](https://semver.org/) for tagged releases; see [CHANGELOG.md](CHANGELOG.md).
+Photos will be added here. Planned:
 
-Repository: https://github.com/cag56/pipa-woa · Maintainer: cag56
+| Picture | What it will show |
+|---|---|
+| *Photo 1, to be added* | The whole tablet with the Windows 11 desktop |
+| *Photo 2, to be added* | The pen drawing in a Windows program |
+| *Photo 3, to be added* | Edge running on the GPU, with the test log beside it |
+| *Photo 4, to be added* | The tablet turned upright, with the picture turned as well |
 
-> **Disclaimer.** This is experimental, unsupported work on a single tablet. It can make your device unbootable,
-> corrupt partitions or lose data. Everything here is started with `fastboot boot` only: **nothing is flashed**,
-> no partition, slot or boot image is ever written by this project. If you try anything from this repository you do
-> so entirely at your own risk. Read [docs/SAFETY.md](docs/SAFETY.md) first.
+## Status
 
----
+As of **2026-12-28**, on one tablet. "Works" means it was seen working on the tablet more than once, or checked by a log.
+"Partly" means it works with a limit that matters, or was seen only once. The date is the last check or the test behind the
+line.
 
-## What works (with evidence)
+| Part | State | Date | Details |
+|---|---|---|---|
+| Start and shutdown | **Works** | 2026-12-28 | Every start needs a computer and `fastboot boot`. Shutdown without a blue screen since 2026-12-19 |
+| Touch | **Works** | 2026-12-28 | Multi-touch, own driver `pipaprobe`. The touch keyboard opens on a tap |
+| Pen (Xiaomi Smart Pen 2) | **Works** | 2026-12-16 | Drawing, pressure, buttons. No pen charging, palm rejection off. [Report](docs/boot-reports/pen.md) |
+| Speakers | **Works** | 2026-12-28 | Four speakers, clean at all levels. [Report](docs/boot-reports/sound.md) |
+| Wi-Fi | **Works** | 2026-12-28 | Starts by itself. Needs our UEFI image and a Qualcomm driver that is not included. Sleep with Wi-Fi not tested |
+| Bluetooth | **Works** | 2026-12-26 | Headphones (A2DP), last heard on 2026-12-05; the radio starts by itself. No headset microphone |
+| Charging | **Works** | 2026-12-05 | 5 V only: about 14 W from the charger, 9.8 W measured into the battery. [Report](docs/boot-reports/a3.md) |
+| Battery readings | **Works** | 2026-12-28 | Level, voltage, current, temperature |
+| Processor speed | **Works** | 2026-12-04 | All cores reach their maximum, with a temperature limiter. Own power plugin `pipapep` |
+| USB (host) | **Works** | 2026-11-30 | Hub, keyboard, storage, phone tethering |
+| Buttons | **Works** | 2026-12-03 | Power and volume |
+| Clock without network | **Works** | 2026-12-17 | Correct at start. After a full discharge the offset must be written again by hand |
+| Brightness | **Partly** | 2026-12-25 | Own driver `pipabl`, set by a script. The Windows slider works only with the GPU driver |
+| Accelerometer, gyroscope | **Works** | 2026-12-25 | Live data. [Report](docs/boot-reports/sensors.md) |
+| Light sensor | **Partly** | 2026-12-26 | Readings in one test. Automatic brightness not tried |
+| Automatic rotation | **Partly** | 2026-12-28 | **Only with the GPU driver**, checked by the maintainer. Without the GPU driver: no |
+| Microphone | **Partly** | 2026-12-20 | One 10-second recording was normal. Off by default since then. [Report](docs/boot-reports/microphone.md) |
+| GPU (Adreno 650) | **Partly** | 2026-12-28 | **Started by hand, not for daily use.** Best run: 73 minutes, 20,501 frames, no hang. [Report](docs/boot-reports/gpu.md) |
+| Fast memory (2736 MHz) | **Partly** | 2026-12-28 | Longest runs 47 minutes, and 26 minutes together with the GPU. Switched on by hand, ends with the session |
+| Sleep | **Partly** | 2026-12-11 | Goes to sleep and wakes up, but uses far too much power: no real deep sleep |
 
-Hardware runs are checked by scripted PASS/FAIL analysers where one exists (the analyser reports are published with
-identifiers removed), otherwise by logs and maintainer observation. Newest first:
+### The GPU in one paragraph
 
-| Date | Run | Image | Result | Evidence |
-|---|---|---|---|---|
-| 2026-12-05 | **RTC (🔧)** | `win-r13` | **PASS (maintainer check):** Correct offline on boot (verified: NTP correction +0 s); the offset file is written from Linux and must be refreshed after a full battery drain — automation pending. Windows time read from the RTC matched NTP exactly (RTCInfo.bin written to the ESP from Linux) | [docs/ROADMAP.md](docs/ROADMAP.md#3-rtc-offline-clock), [uefi/README.md](uefi/README.md) |
-| 2026-12-05 | **Wi-Fi and Bluetooth autostart** | `win-r13` | **3 of 3 cold starts PASS (Wi-Fi: 2 of 2 armed).** A scheduled task brings Bluetooth up (about 22-52 s) and, behind the BDF-to-SID and SMMU gates, Wi-Fi; one-file off switch; no crash or WHEA events. Needs the `win-r13` image; sleep with Wi-Fi not tested | [docs/boot-reports/radio-autostart.md](docs/boot-reports/radio-autostart.md), scripts in [tools/windows/autostart](tools/windows/autostart/) |
-| 2026-12-05 | **A3: charging 14 W step** (`pipachg` 1.0.0.6) | `D2` | **PASS.** Input limit 2800 mA (about 14 W from the charger), **about 9.8 W into the battery** in a 10-minute test at 31 °C; temperature steps, no trips | [docs/boot-reports/a3.md](docs/boot-reports/a3.md), source in [drivers/pipachg](drivers/pipachg/) |
-| 2026-12-04 | **A3: charging about 6 W** (`pipachg` 1.0.0.5) | `D2` | **PASS.** High-current charging on by default: about 5.9 W into the battery at 32 °C, against about 1.5 W on stock | [docs/boot-reports/a3.md](docs/boot-reports/a3.md) |
-| 2026-12-04 | **Boot EPSS A: log-only EPSS module** | `D2` | **PASS**, all main criteria: charger snapshot same as D2-a, hardware JEITA on, battery temperature = fuel gauge (31 °C); `EpssMode=1` (no hardware writes) ran under 5+ min load without hangs, tick counter 308 to 772, set back to 0 live; no WHEA / 41 / 1001 / 6008, no dumps; two clean shutdowns | [docs/boot-reports/epss-a.md](docs/boot-reports/epss-a.md) |
-| 2026-12-04 | **Boot .27 A: first start of PEP 3.0.0.27** | `D2` | **PASS**, all main criteria: install exit 0, `pnputil` 3010; build `0x3001b`, EPSS and TSENS-cap modules present but off; the Windows-side check scripts (run right after start and again after 705 s) gave the same values as .22; touch, scrolling and BT headphones OK; no WHEA / 41 / 1001 / 6008, no dumps; two clean shutdowns | [docs/boot-reports/p27a.md](docs/boot-reports/p27a.md) |
-| 2026-12-04 | **D2-b: first start of PEP 3.0.0.25** | `D2` | **PASS**, all main criteria: build `0x30019` with all new modes 0; the Windows-side check scripts (run right after start and again after 703 s) gave the same values as .22; touch, scrolling and BT headphones OK; no WHEA / 41 / 1001 / 6008, no dumps; clean shutdown | [docs/boot-reports/d2b.md](docs/boot-reports/d2b.md) |
-| 2026-12-04 | **Install 25: `pipapep` 3.0.0.25 installed** | `D2` | **PASS**, all main criteria: install script exit 0, `pnputil` 3010 (reboot needed), proven by the install log; no WHEA / 41 / 1001 / 6008, no new dumps; Wi-Fi service at Start=4; clean shutdown | [docs/boot-reports/install-25.md](docs/boot-reports/install-25.md) |
-| 2026-12-04 | **Boot 7: Wi-Fi in one step (`wifi-on`)** | `win-r13` | **PASS by maintainer decision.** Both gates OK, one attempt, 11 steps in order, `qcwlan` back at Start=4; heartbeat largest gap **2.22 s**; probes **39/40** (97.5 %) over 19 min; **WHEA 0**, no new dumps, clean shutdown. The analyser said FAIL on duration only (21 min < 30 min): the run was shortened on purpose, 60 min were already proven in boot 6 | [docs/boot-reports/boot7.md](docs/boot-reports/boot7.md) |
-| 2026-12-04 | **Boot 6: Wi-Fi stability** | `win-r13` | **PASS, 11/11 criteria.** Wi-Fi driver running for **1:02:17** of timed run; HTTP probes **127/127** OK (100 %); heartbeat **1933** lines, largest gap **2.27 s**; **WHEA 0**, no new crash dumps; clean shutdown with the Wi-Fi service back at Start=4 | [docs/boot-reports/boot6.md](docs/boot-reports/boot6.md) |
-| 2026-12-04 | **D2-a: PEP baseline + charger snapshot** | `D2` | **PASS**, all main criteria: PEP 3.0.0.22 values as expected, read-only charger snapshot in 3 cable states, no WHEA / 41 / 1001 / 6008, no new dumps, clean shutdown | [docs/boot-reports/d2a.md](docs/boot-reports/d2a.md) |
+On 2026-12-28 the GPU drew the Windows desktop, the Start menu, the touch keyboard, Explorer, Edge and one x64 test program
+for 73 minutes: 20,501 frames, no hang, up to 670 MHz, with memory at 2736 MHz for the last 26 minutes. Only programs on a
+list may use it. After a restart Windows is back on the ordinary, unaccelerated display. The
+source in [gpu/](gpu/) is the one of that run. Newer builds exist but have never run on the tablet.
 
----
+## What does not work
 
-## Component status
+- **Video decoding in hardware**: only prepared; no such driver has run.
+- **Cameras and flashlight**: drivers were built, none has been shown to work on the tablet.
+- **Magnetometer and proximity sensor**: no data.
+- **Direct3D 12, Direct3D 9, OpenGL and games** on the GPU: files exist, but no ordinary program has used them on the tablet.
+- **Fast charging at 9 V**: not supported and not planned.
+- **Charging the pen, headset microphones, the keyboard cover.**
+- **Deep sleep.**
+- **Starting without a computer.**
 
-Legend: ✅ works (hardware evidence) · 🔧 works with limitations or a workaround, or partly proven (some stages passed, the function itself is not there yet) · ⏳ in progress / built but not run · ❌ not working.
+## How to build
 
-| Component | Status | How |
-|---|---|---|
-| UEFI | ✅ | Mu-Silicium build for pipa, binary-patched with our DXE modules ([uefi/](uefi/)). Daily image `D2`; Wi-Fi image `win-r13`. Loaded with `fastboot boot` every time. |
-| ACPI | ✅ | Modified DSDT (not published, it is derived from the vendor table) + our SSDT for PCIe0 installed by `PipaPcieDxe` ([acpi/](acpi/)). |
-| **Wi-Fi** (QCA6390, PCIe0) | ✅ | Autostart: Wi-Fi came up by autostart in 2 of 2 cold starts where it was armed (3 of 3 cold starts passed overall) (note: needs the `win-r13` UEFI image on every boot; sleep with Wi-Fi is not tested). Boot 6 ran **60+ minutes stable**; boot 7 enabled it in one step (`wifi-on`). Our UEFI brings up PCIe0, programs the SMMU under the hypervisor and writes the BDF→SID table; Windows uses Qualcomm's `qcwlan6800` driver (not included). A scheduled task starts Wi-Fi behind two gates (BDF→SID marker and SMMU readback of this boot), with a failure counter (by design; not exercised in tests) and a one-file off switch ([report](docs/boot-reports/radio-autostart.md)). See [qcwlan-on-pipa](docs/findings/qcwlan-on-pipa.md). |
-| Bluetooth (QCA6390, UART) | ✅ | A2DP headphones at 3 Mbaud without dropouts; autostart after the PEP is ready (cold-boot race workaround), 3 of 3 cold starts passed (Bluetooth up in about 22-52 s). Note: HFP/SCO (microphone) does not work yet, so the Audio Gateway service is disabled; the headphone audio endpoint now appears in 11 s instead of about 1 minute ([report](docs/boot-reports/radio-autostart.md)). See [bt-cold-boot-race](docs/findings/bt-cold-boot-race.md). |
-| Bluetooth + Wi-Fi at the same time | ✅ | Boot 6: **60+ minutes of Wi-Fi with A2DP headphones connected** (maintainer observation). Boot 5: YouTube over Wi-Fi with Bluetooth A2DP audio. |
-| Touch (Novatek NT36532, SPI) | ✅ | Own KMDF HID driver `pipaprobe` (tested on device as 1.0.0.30; source here is 1.0.0.52 with pen support): firmware load, multi-touch, watchdog recovery. After-sleep stability not fully proven. Source: [drivers/pipaprobe](drivers/pipaprobe/) (MIT). |
-| Pen | ⏳ | Pen mode in `pipaprobe` (builds, host tests pass), not yet run on hardware. Source: [drivers/pipaprobe](drivers/pipaprobe/) (MIT). |
-| Power and volume buttons | ✅ | ACPI button device; checked by the maintainer. |
-| Backlight / brightness | ✅ | Own driver `pipabl` for the KTZ8866 over I2C (GENI, direct FIFO); level survives reboot ([drivers/pipabl](drivers/pipabl/)). |
-| RTC | 🔧 | Correct offline on boot (verified: NTP correction +0 s); the offset file is written from Linux and must be refreshed after a full battery drain — automation pending. `PipaRtcTimeDxe` reads the PM8150 RTC counter read-only; the offset file is `RTCInfo.bin` (GPS-epoch offset) on the ESP. See [uefi/README.md](uefi/README.md). |
-| Power management (PEP) | ✅ | Own platform extension plugin `pipapep` (CPU performance states, thermal sampling, BT clock): 3.0.0.22 was the daily build; 3.0.0.28 dry run PASS (read-only); 3.0.0.29 adds ADSP QMP and voltage votes, off by default (code of .28/.29 is not published); EPSS and TSENS-cap modules stay off; all CPU clusters reach their maximum, the boost on the prime core is capped by LMh at 2841.6 MHz part of the time, see [findings](docs/findings/cpu-frequencies-epss.md). Source: [drivers/pipapep](drivers/pipapep/) (MIT). See [pep](docs/findings/pep.md). |
-| USB (OTG host) | ✅ | Hub, keyboard, mass storage, phone tethering via INF-only packages over inbox drivers ([drivers/inf-only](drivers/inf-only/)). USB-C PD controller intentionally disabled. |
-| Charging | ✅ | 5 V, input current limit up to 2.8 A (~14 W from the charger), measured ~9.8 W into the battery (10-minute test at 31 °C). Android-like temperature steps (≤40 °C 3 A, 40–43 °C 2 A, 43–45 °C stock, >45 °C emergency). 9 V fast charging (PD/QC) is not supported. A long soak test from low charge is still pending. See [boot-reports/a3](docs/boot-reports/a3.md) and [charging-900ma](docs/findings/charging-900ma.md). |
-| Battery | ✅ | Level, voltage, current, temperature. A WMI battery query crashes Windows (0x1000007E) and is avoided; the Battery class IOCTL is used. |
-| Sleep (Modern Standby) | 🔧 | Enters and resumes. Hardware DRIPS not reached; sleep power not measured reliably; **sleep with Wi-Fi active has not been tested**. |
-| Audio (4× AW88261 via ADSP) | 🔧 | Read-only stages of the ADSP/SLPI loader `pipadsp` have run on the tablet (2026-12-05), all PASS: S1-A (node PIPA0008, firmware read); A2 (SMEM readable from Windows, SocId 356); B (TrustZone answers SCM calls); D (`pipadsp` 0.1.0.5, SMEM TOC read with the host filter: TocBad 0, SkipHost 4, SmemParts 6, SocId 0x164, RdErr 0); C (AOP QMP `load_state adsp` on/off, ack 2 ms; LCX/LMX voltage votes raised and reset to 0). **The ADSP has NOT been started yet, there is no sound.** The amplifier probe `pipaaw` is built, not run. |
-| Sensors (SLPI) | ⏳ | Research and offline checks only. Auto-rotation not available. |
-| GPU (Adreno 650) | ❌ | Microsoft Basic Display only: no acceleration, no 144 Hz, no rotation. |
-| Cameras, keyboard cover | ❌ | Not started. |
+You can build the drivers and the UEFI modules from this repository; [docs/BUILDING.md](docs/BUILDING.md) has the steps and
+versions. You will **not** get a working Windows tablet from that alone. You would also need:
 
-The full dated history is in [docs/STATUS_LOG.md](docs/STATUS_LOG.md).
+- Windows 11 ARM64 and test-signing with your own certificate;
+- a UEFI base image for this tablet, which is not included;
+- Qualcomm's platform and Wi-Fi drivers, and the firmware from your own tablet, which are not included.
+
+## Risks
+
+- **Use `fastboot boot` only.** Never flash an image, never change the boot slot, never write to other partitions.
+- A faulty driver can crash Windows and damage its files. There is no recovery console on this tablet.
+- The charging driver changes the current that goes into a lithium battery. A mistake there can damage the battery or
+  worse. The limits are in [docs/SAFETY.md](docs/SAFETY.md#7-battery-and-charging).
+- The GPU driver switches clocks and power of the chip. It has stopped the screen several times during the tests.
+- Everything was tested on one tablet. Yours may behave differently.
+- You act at your own risk. Nobody can promise to help if something breaks.
 
 ---
 
@@ -98,11 +105,13 @@ Each point below is backed by a log or report from this project; where something
   60+ minutes of Wi-Fi with zero WHEA errors.
   [smmu-under-qhee](docs/findings/smmu-under-qhee.md) · [bdf-sid-table](docs/findings/bdf-sid-table.md) ·
   [msi-gic-frame](docs/findings/msi-gic-frame.md)
+- **Clean shutdown and restart.** Windows' kernel reset path clashed with the hypervisor and ended every shutdown in a
+  blue screen (0xA0). A changed boot-time patch in our UEFI image fixed it (2026-12-19).
 - **Own PEP with switchable modules.** Instead of the Qualcomm PEP (not usable on this device), a small PEP of our own;
   every new module (RPMh read, TSENS cap, EPSS) ships disabled and is turned on one switch per boot.
   [pep](docs/findings/pep.md)
-- **Modern Standby** enters and resumes on the daily image. Not yet proven: deep platform idle (DRIPS), real sleep
-  power, sleep with Wi-Fi.
+- **Modern Standby** enters and resumes on the daily image. Deep platform idle (DRIPS) has not
+  been reached, and sleep with Wi-Fi is not tested.
 - **Bluetooth A2DP** at 3 Mbaud on the shared QCA6390, **together with Wi-Fi**: boot 6 ran 60+ minutes of Wi-Fi with A2DP headphones connected (maintainer observation); boot 5 played YouTube over Wi-Fi with Bluetooth A2DP audio.
 - **A safety process built for a device without a recovery console.** One risky change per boot; every Windows
   payload is staged with a dry run, a review and checksums; every test boot has written PASS criteria and an analyser
@@ -115,43 +124,47 @@ Each point below is backed by a log or report from this project; where something
 
 ### Can I install this?
 
-Not yet: there is no ready image and no installer (an install guide is planned for v0.2). To reproduce this today you
-would need to build and combine several pieces yourself:
-
-- the community [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) UEFI build for pipa as the base image;
-- the Qualcomm `kona` (SM8250) board support package from [WOA-Project](https://github.com/WOA-Project), which is not
-  redistributed here;
-- our DXE modules, ACPI sources and Windows drivers from this repository, built by you;
-- Windows test signing enabled, because our drivers are not signed for production.
-
-Build notes: [docs/BUILDING.md](docs/BUILDING.md). Safety rules: [docs/SAFETY.md](docs/SAFETY.md).
+Not yet. There are no ready-made drivers, no start image and no installer. The texts under `release/` are drafts for a later
+version and cannot be followed today.
 
 ### Which devices does it support?
 
-Only the Xiaomi Pad 6 (`pipa`, SM8250-AC, 8 GB RAM), and only the one unit it was developed on. Other SM8250 devices
-(for example the Mi 10) differ in rails, pins and ACPI; nothing here has been tried on them. Reports of other hardware
-are welcome as issues, but no support is promised.
+Only the Xiaomi Pad 6 (`pipa`, 8 GB RAM), and only the one unit it was developed on. Other devices with the same chip,
+for example the Mi 10, have different power rails, pins and tables. Nothing here has been tried on them.
 
 ### Is it safe?
 
-Safer than flashing, not safe. Nothing is ever flashed: every image is started with `fastboot boot` and is gone at
-the next power cycle, and the Android slot is never touched. But a bad driver can still crash Windows, corrupt the
-Windows partition, and the charging filter changes the input current limit of a lithium battery. There is no recovery
-console. Read [docs/SAFETY.md](docs/SAFETY.md) and do not try it on a device you cannot afford to lose.
+Safer than flashing, but not safe. The start image is gone at the next power cycle and the Android slot is not touched.
+A bad driver can still crash Windows, damage the Windows partition or stress the battery. Do not try it on a tablet you
+cannot afford to lose. Read [docs/SAFETY.md](docs/SAFETY.md).
 
-### Why no GPU?
+### Does the GPU work?
 
-There is no working Windows GPU driver for the Adreno 650 on this device. The Qualcomm GPU driver stack appears to
-need secure-world cooperation (zap shader, secure-mode exit); another public project reports being blocked there, and
-we have not solved it either. The screen runs on Microsoft Basic Display (framebuffer from UEFI): no acceleration, no 144 Hz, no
-rotation. Static research is in [tools/gpuprobe](tools/gpuprobe/); see also the [roadmap](docs/ROADMAP.md).
+For one session, after it is started by hand. See [the status](#status) and [the report](docs/boot-reports/gpu.md). It is
+not a driver to install and forget: it does not start by itself, has not been tested through sleep, and only listed programs
+may use it. Earlier versions of this page said that no GPU driver was possible yet; that changed on 2026-12-22.
 
-### Where are the Qualcomm drivers and firmware?
+### Can I play games on it?
 
-Not here, by design. This repository contains no Qualcomm, Xiaomi or Microsoft binary (firmware, BSP drivers, UEFI
-images, `.sys`, `.cat`, `.mbn`, `.elf`, `.img`). The Wi-Fi driver `qcwlan6800` and the Bluetooth stack are Qualcomm's
-and must come from the Qualcomm/WOA-Project packages and from your own device; touch firmware comes from the device
-itself. [docs/BUILDING.md](docs/BUILDING.md) says where each third-party piece comes from.
+Nobody has tried a game. One x64 test program has run on the GPU.
+
+### Does the screen turn by itself?
+
+Yes, while the GPU driver runs. With the ordinary display it does not.
+
+### Why does it need a computer at every start?
+
+The start image is loaded into memory with `fastboot boot` and is never written to the tablet. That is a safety rule of this
+project, not a technical limit.
+
+### Where are the Qualcomm drivers and the firmware?
+
+Not here, on purpose. This repository contains no Qualcomm, Xiaomi or Microsoft binaries. [docs/BUILDING.md](docs/BUILDING.md)
+says where each piece comes from; firmware comes from your own tablet.
+
+### When is the next version?
+
+There are no dates. The [roadmap](docs/ROADMAP.md) shows the order of the work.
 
 ---
 
@@ -164,6 +177,10 @@ itself. [docs/BUILDING.md](docs/BUILDING.md) says where each third-party piece c
 | **SMMU** | System MMU (ARM MMU-500): translates and isolates DMA addresses of devices such as the Wi-Fi card. |
 | **BDF→SID** | Mapping of a PCIe Bus/Device/Function to an SMMU Stream ID, held in a table in the PCIe wrapper; it is random after every cold boot until our UEFI writes it. |
 | **DRIPS** | Deepest Runtime Idle Platform State: the lowest-power state of Windows Modern Standby; not reached on this device yet. |
+| **ADSP, SLPI** | Two signal processors in the chip: the ADSP handles sound, the SLPI handles the sensors. Each needs its own firmware, started through TrustZone. |
+| **GMU** | The small processor that switches the GPU's power and clocks. |
+| **Zap shader** | A signed piece of GPU code that takes the GPU out of secure mode. |
+| **Turnip, DXVK** | Turnip is the open Vulkan driver for Adreno GPUs in Mesa; DXVK translates Direct3D to Vulkan. |
 | **ESP** | EFI System Partition: the small FAT partition where UEFI keeps files (here, the RTC offset file). |
 | **fastboot boot** | Starts an image directly from RAM over USB without writing it to storage; the image disappears at power-off. |
 
@@ -194,8 +211,11 @@ flowchart TD
     PCIE --> WLAN["qcwlan6800 (Qualcomm, not included)<br/>Wi-Fi QCA6390"]
     PEP --> BT["Qualcomm BT UART stack (not included)<br/>Bluetooth QCA6390"]
     PEP -.modules, off by default.-> MOD[".25 RPMh read · .26 TSENS cap · .27 EPSS"]
-    ACPI -.not run yet.-> AW["pipaaw<br/>AW88261 amplifiers (read-only probe)"]
-    ACPI -.read-only stages run.-> DSP["pipadsp<br/>ADSP/SLPI loader, read-only stages run, ADSP not started"]
+    ACPI --> AUDIO["pipa-audio<br/>starts the ADSP, speakers (4x AW88261), microphone"]
+    ACPI --> SENS["pipa-sensors<br/>starts the SLPI: motion and light sensors"]
+    PEP -.vote by hand.-> DDR["fast memory, 2736 MHz"]
+    GPU["GPU driver Adreno650, started by hand<br/>+ DXVK (Direct3D 11) + Turnip (Vulkan)"] -.replaces Basic Display for one session.-> SCREEN["screen"]
+    UEFI --> BASIC["Microsoft Basic Display"] --> SCREEN
     RAUTO["radio-auto (scheduled task)<br/>gates, then BT, then Wi-Fi"] -.starts.-> BT
     RAUTO -.starts, behind gates.-> WLAN
     WINTOOLS["pipasmmu (Windows)<br/>SMMU / BDF read-back gate"] -.checks.-> PCIE
@@ -226,47 +246,65 @@ How to build and where to get each third-party piece: [docs/BUILDING.md](docs/BU
 
 ---
 
-## Ecosystem / related work
+## Thanks
 
-Status of other pipa and SM8250/SM8150 Windows projects, as far as we could check. **[claim]** = stated in the
-project's own README or notes, not verified by us. **[code]** = source available, hardware result not shown.
-**[shown]** = backed by logs or releases.
+This port stands on work that other people published. Where their code is in this repository, their licence and
+notices stay with it; the exact list is in [THIRD_PARTY.md](THIRD_PARTY.md).
 
-| Project | What it is | State (as we understand it) |
-|---|---|---|
-| [nishant713/woa-pipa-v2](https://github.com/nishant713/woa-pipa-v2) | Windows on pipa: drivers (touch, backlight, battery, BT/Wi-Fi power), PEP based on QualcommPEP, UEFI PCIe init, GPU bring-up notes | [claim] PEP, touch and backlight working; GPU adapter started with a patched Qualcomm KMD, blocked on the zap-shader secure-mode exit. Detailed, valuable engineering notes. No license file yet. |
-| [Project Silicium / Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) | UEFI for Snapdragon phones and tablets, including pipa | [shown] the base of our images (a community pipa build). |
-| [WOA-Project](https://github.com/WOA-Project) | Windows on ARM for Lumia and Surface Duo; Qualcomm platform packages (e.g. `windows_silicon_qcom_kona` for SM8250) and guides | [shown] general reference for Windows-on-Snapdragon bring-up. |
-| [Project Aloha](https://github.com/Project-Aloha/windows_xiaomi_platforms) (nabu, Xiaomi Pad 5, SM8150) | the most complete Windows port for a Xiaomi tablet | [claim] stereo speakers, sensors and pen working; our reference for INF/ACPI layout. |
-| [DevEslam1/woa-pipa](https://github.com/DevEslam1/woa-pipa) | continuation of woa-pipa-v2 with extra drivers (amplifiers, fuel gauge, Type-C, GPU helper) | [claim]/[code] new drivers without published hardware logs at the time we checked (2026-12-03). |
-| [SILENT-KERNEL404/windows_oem_xiaomi_pipa](https://github.com/SILENT-KERNEL404/windows_oem_xiaomi_pipa) | packaging of the woa-pipa-v2 drivers | [code] same drivers as woa-pipa-v2. |
-| [JopangJovan/windows_oem_xiaomi_umi](https://github.com/JopangJovan/windows_oem_xiaomi_umi) (Xiaomi Mi 10, SM8250) | Windows on SM8250 with ADSP/SLPI bring-up | [claim]/[code] main reference for our audio/sensor design (BSD-2-Clause-Patent). |
-| [inciAli/UsbNabu](https://github.com/inciAli/UsbNabu) | Type-C / PD driver for PM8150B on nabu | [shown] releases; template for our charging plan (GPL-2.0, not copied). |
-| [pipa-mainline/linux](https://github.com/pipa-mainline/linux), [sm8250-mainline](https://gitlab.com/sm8250-mainline/linux) | mainline Linux for pipa and SM8250 | [shown] our main hardware reference (device tree, rails, pins). |
+**Sound, sensors and the GPU would not exist here without:**
 
-Thank you to everyone above: much of what is known about this hardware comes from their published work.
+| Project | What we owe to it |
+|---|---|
+| [nishant713/woa-pipa-v2](https://github.com/nishant713/woa-pipa-v2) | The first public Windows work on this tablet, the audio driver we adapted, and the Adreno 650 work our GPU driver builds on |
+| [lgs3137/windows_oem_xiaomi_elish](https://github.com/lgs3137/windows_oem_xiaomi_elish) | Audio and sensor drivers for the Xiaomi Pad 5 Pro, the origin of ours, and the base of our first GPU driver |
+| [SharkyWoA](https://github.com/SharkyWoA) | The Adreno 740 driver for Windows (kernel driver, Mesa, DXVK and VKD3D parts), from which our GPU driver descends |
+| [JopangJovan/windows_oem_xiaomi_umi](https://github.com/JopangJovan/windows_oem_xiaomi_umi) | The Adreno 650 version for the Xiaomi Mi 10, and a reference for audio and sensors |
+| [sjkxciuciu/WOA-AT-ELISH](https://github.com/sjkxciuciu/WOA-AT-ELISH) | Mesa's Turnip driver on Windows for the Adreno 650 |
+| [Mesa](https://www.mesa3d.org/) | Turnip (Vulkan) and Zink, the open drivers for Adreno |
+| [DXVK](https://github.com/doitsujin/dxvk), [anonymix007/dxvk](https://github.com/anonymix007/dxvk) | Direct3D on top of Vulkan, and the version that works as a Windows display driver library |
+| [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton) | Direct3D 12 on top of Vulkan (not yet used on the tablet) |
+| [NikkaGames/QualcommPEP](https://github.com/NikkaGames/QualcommPEP) | An open power plugin for Qualcomm chips, our reference for the Windows power interfaces |
 
----
+**Starting Windows at all:**
+
+| Project | What we owe to it |
+|---|---|
+| [Project Silicium / Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) | UEFI for Snapdragon devices, the family our base image belongs to |
+| [RandomUx69/Port-Windows-11-Xiaomi-Pad-6](https://github.com/RandomUx69/Port-Windows-11-Xiaomi-Pad-6) | The community UEFI image for this tablet that our images are patched from |
+| [Project Mu](https://microsoft.github.io/mu/), [EDK II](https://github.com/tianocore/edk2) | The build system of the UEFI modules |
+| [WOA-Project](https://github.com/WOA-Project) | Windows on Snapdragon in general, and guides to the platform packages |
+| [Project Aloha](https://github.com/Project-Aloha/windows_xiaomi_platforms) | The Windows port for the Xiaomi Pad 5, our reference for device layout |
+| [map220v/nt36523_win](https://github.com/map220v/nt36523_win) and Gustave Monce | The model for a Windows touch driver on this family of controllers |
+| [microsoft/Windows-driver-samples](https://github.com/microsoft/Windows-driver-samples) | The samples behind `pipadod` and other drivers |
+
+**Knowledge about the hardware:** [pipa-mainline/linux](https://github.com/pipa-mainline/linux),
+[sm8250-mainline](https://gitlab.com/sm8250-mainline/linux), the Linux kernel,
+[LineageOS](https://github.com/LineageOS/android_device_xiaomi_pipa),
+[linux-msm/hexagonrpc](https://github.com/linux-msm/hexagonrpc),
+[libssc](https://codeberg.org/DylanVanAssche/libssc).
+
+**Projects we read and learned from:** [DevEslam1/woa-pipa](https://github.com/DevEslam1/woa-pipa),
+[SILENT-KERNEL404/windows_oem_xiaomi_pipa](https://github.com/SILENT-KERNEL404/windows_oem_xiaomi_pipa),
+[inciAli/UsbNabu](https://github.com/inciAli/UsbNabu),
+[map220v/MiPad5-Drivers](https://github.com/map220v/MiPad5-Drivers),
+[FerrisMind/nabu-charger](https://github.com/FerrisMind/nabu-charger),
+[Minedows/NabuPen-Windows](https://github.com/Minedows/NabuPen-Windows),
+[CLF184/NabuPrimeCore](https://github.com/CLF184/NabuPrimeCore),
+[jungdesign/alioth-woa-drivers](https://github.com/jungdesign/alioth-woa-drivers),
+[hhdy/matepad11-dby-w09-woa-drivers](https://github.com/hhdy/matepad11-dby-w09-woa-drivers),
+[aTechGeekDev/renegade-apollo](https://github.com/aTechGeekDev/renegade-apollo),
+[qcom-toolbox/ios-umi](https://github.com/qcom-toolbox/ios-umi),
+[scx110a/xiaomi-elish-driver-pack](https://github.com/scx110a/xiaomi-elish-driver-pack),
+woa-alioth by bubblegg and instantnoodle-woa by Evsio0n.
+
+If you are missing here, or would like to be named differently, please open an issue.
 
 ## How to follow
 
-- Watch or star this repository; progress lands in [docs/STATUS_LOG.md](docs/STATUS_LOG.md) and
-  [docs/ROADMAP.md](docs/ROADMAP.md).
-- Each test boot gets a report in [docs/boot-reports/](docs/boot-reports/).
-- Issues are welcome for hardware facts, corrections and reproducible results (templates are provided). Please read
-  [SECURITY.md](SECURITY.md) first and never post logs that contain network names, MAC addresses, serial numbers or
-  other personal data.
-
-## Credits
-
-- [Project Silicium / Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) (BSD-2-Clause-Patent and others) and the community pipa UEFI build our images are patched from.
-- [Project Mu](https://microsoft.github.io/mu/) and [EDK II](https://github.com/tianocore/edk2) (BSD-2-Clause-Patent): build system for the DXE modules.
-- [pipa-mainline/linux](https://github.com/pipa-mainline/linux), [sm8250-mainline](https://gitlab.com/sm8250-mainline/linux) and the Linux kernel (GPL-2.0): hardware reference; the PCIe PHY table is generated from Linux at build time and not shipped.
-- [nishant713/woa-pipa-v2](https://github.com/nishant713/woa-pipa-v2): the first public Windows work on pipa and its notes.
-- [DevEslam1/woa-pipa](https://github.com/DevEslam1/woa-pipa), [JopangJovan/windows_oem_xiaomi_umi](https://github.com/JopangJovan/windows_oem_xiaomi_umi) (BSD-2-Clause-Patent), [inciAli/UsbNabu](https://github.com/inciAli/UsbNabu) (GPL-2.0), [Project Aloha](https://github.com/Project-Aloha/windows_xiaomi_platforms), [WOA-Project](https://github.com/WOA-Project).
-- [NikkaGames/QualcommPEP](https://github.com/NikkaGames/QualcommPEP) (MIT): studied as a reference for PEP interfaces; no code from it is in this repository.
-
-None of the code in this repository is copied from the projects above; they are linked, not included.
+- Progress lands in the [status log](docs/STATUS_LOG.md) and the [roadmap](docs/ROADMAP.md); larger steps get a
+  [report](docs/boot-reports/README.md).
+- Issues are welcome for hardware facts, corrections and reproducible results. Read [SECURITY.md](SECURITY.md) first and
+  never post network names, addresses, serial numbers or other personal data.
 
 ## License
 
