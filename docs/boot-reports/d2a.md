@@ -18,7 +18,7 @@ PASS only when every main criterion (marked *) is PASS. One FAIL makes the boot 
 | k1: checks on build .22 * | **PASS** | the step script itself reported PASS | k1 state file `STATE=PASS`; k1 log, line 11 |
 | k1: PEP values (.22, E2 on, no fail-safe) * | **PASS** | all values as expected | `Pep_Build=0x30016`; `Pep_E2On=0x1`; `Pep_FailSafe=0x0`; `Pep_E2TryPend=0x0` |
 | A0 (three cable states) * | **PASS** | PMIC revision OK, `END rc=0`, no ALARM and no ERR | A0 state `DONE`; state 1: 63 lines, plug 0; state 2: 64 lines, plug 0; state 3: 44 lines, plug 1 |
-| install-25 * | **INFO** | not run in this boot (moved to the end of the follow-up boot D2-a2) | install state file |
+| install-25 * | **INFO** | not run in this boot (moved to the follow-up boot, see [install-25](install-25.md)) | install state file |
 | No faults (WHEA, 41, 1001, 6008, dumps) * | **PASS** | no new WHEA, 41, 1001, 6008 events and no new dumps | 9013 System records before k1; 20 new, WHEA 0, 41/1001/6008: 0; dumps: 5 before, 4 after (none new) |
 | Wi-Fi disabled (Start=4) * | **PASS** | Start=4 in every k9 run | k9 logs: `4/0x4`, `4/0x4` |
 | Clean shutdown through k9 * | **PASS** | clean shutdown present (1074/6006) | 2 k9 runs before shutdown; after the last k9: 10 records, 1074/6006: 2 |

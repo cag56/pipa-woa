@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-This port stands on work that other people published. Where their code is in this repository, their licence and
+This port builds on work that other people published. Where their code is in this repository, their licence and
 notices stay with it; the exact list is in [THIRD_PARTY.md](../THIRD_PARTY.md).
 
 **Sound, sensors and the GPU would not exist here without:**

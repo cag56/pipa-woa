@@ -6,7 +6,7 @@ Claim labels: **[measured]** = hardware readback or Windows log; **[inferred]** 
 
 ## Summary
 
-SM8250 has a GICv3 without an ITS, and the stock `pipa` MADT describes 8 GICC, GICD and GICR only. Windows therefore had no way to deliver PCIe MSIs. We append one **Generic MSI Frame** structure (MADT type `0x0D`) to the firmware's static MADT:
+SM8250 has a GICv3 without an ITS, and the stock `pipa` MADT has only GICC (8), GICD and GICR entries. Windows therefore had no way to deliver PCIe MSIs. We append one **Generic MSI Frame** structure (MADT type `0x0D`) to the firmware's static MADT:
 
 | Field | Value |
 |---|---|
@@ -41,7 +41,7 @@ The DesignWare controller's internal MSI receiver (iMSI-RX, DBI `0x820..0x828`) 
 | 2026-12-03 | boot 5, Windows logs | The Wi-Fi card got **16 MSI messages** (`MessageCount 0x10`, flags LATCHED + MESSAGE), not INTx. The Wi-Fi driver's INF caps the request at 16 (`MessageNumberLimit = 16`). Driver ran 7 min 20 s with no WHEA record and no bugcheck. | measured |
 | 2026-12-04 | boot 6, resource map | Device `NTPNP_PCI0001`: MSI, 16 messages, flags `0x3`; 62-minute Wi-Fi run with traffic, WHEA 0. | measured |
 
-Traffic over 62 minutes without driver errors means interrupts are being delivered. Whether all 16 vectors fire, and which GSIVs Windows chose, is not visible in the logs we collect. [inferred: delivery works; unknown: per-vector use]
+Traffic over 62 minutes without driver errors means interrupts are being delivered. Whether all 16 vectors fire, and which GSIVs Windows chose, are not visible in the logs we collect. [inferred: delivery works; unknown: per-vector use]
 
 ## What failed or is not done
 

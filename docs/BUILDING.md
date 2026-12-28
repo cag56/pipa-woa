@@ -62,7 +62,7 @@ The commands, the tools and their versions are in [gpu/README.md](../gpu/README.
 the kernel driver built from a clean clone is, apart from the signature and the checksum field, byte for byte the driver that ran.
 
 **The libraries too:** the Direct3D 11 and Vulkan libraries built from the fetched sources are byte for byte the files that ran on
-2026-12-28. The Vulkan build had to be continued by hand once, after a crash of build programs. Details: [gpu/README.md](../gpu/README.md).
+2026-12-28. The Vulkan build had to be continued by hand once, after a crash of the build programs. Details: [gpu/README.md](../gpu/README.md).
 
 ## 4. UEFI modules (`uefi/`)
 
@@ -73,7 +73,7 @@ Requirements: Linux, `gcc-aarch64-linux-gnu`, `uuid-dev`, `acpica-tools` (`iasl`
    `python3 -I uefi/tools/genphy.py <linux>/drivers/phy/qualcomm > uefi/PipaRtcPkg/PipaPcieDxe/PipaPciePhyTbl.h`
    (tested against Linux v7.1: 95 entries).
 2. Build the DXE modules. `uefi/patcher/build-dxe.sh` builds all five; on 2026-12-28 it did so with `edk2-stable202405` and the
-   Linux v7.1 table. The modules built that way have not been started on a tablet. Another compiler than ours gives other bytes than the reference hashes in the patcher. By hand
+   Linux v7.1 table. The modules built that way have not been started on a tablet. A compiler other than ours produces different bytes from the reference hashes in the patcher. By hand
    (`PACKAGES_PATH=<edk2>:<repo>/uefi`):
    ```sh
    build -a AARCH64 -t GCC5 -b RELEASE -p PipaRtcPkg/PipaRtcPkg.dsc
@@ -112,7 +112,7 @@ table and is not published.
 | Windows 11 ARM64 | Microsoft | Deployment to the tablet is outside the scope of this repository; see the guides of [WOA-Project](https://github.com/WOA-Project) and [Project Silicium](https://github.com/Project-Silicium). |
 | Qualcomm SM8250 platform drivers (PMIC, battery, UART, BT, GPIO, I2C/SPI) | [WOA-Project/windows_silicon_qcom_kona](https://github.com/WOA-Project/windows_silicon_qcom_kona) and related platform packages | not redistributed here |
 | Wi-Fi driver `qcwlan6800` (QCA6390) | [WOA-Project/Qualcomm-Reference-Drivers](https://github.com/WOA-Project/Qualcomm-Reference-Drivers) (8180 package) | enable only with the gates described in [qcwlan-on-pipa](findings/qcwlan-on-pipa.md) |
-| Wi-Fi/BT board data and firmware | your own device / linux-firmware | never committed |
+| Wi-Fi/BT board data and firmware | your own device or linux-firmware | never committed |
 | Sound: DSP firmware (`adsp.*`), amplifier profiles | your own device | never committed |
 | Sensors: DSP firmware and calibration | your own device | never committed |
 | GPU microcode (`qcom/a650_sqe.fw`, `a650_gmu.bin`) | [linux-firmware](https://gitlab.com/kernel-firmware/linux-firmware) | fetch at build time with `tools/host/fetch-linux-firmware.sh`; never committed |

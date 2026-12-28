@@ -58,6 +58,6 @@ On 2026-12-28 the GPU drew the Windows desktop, the Start menu, the touch keyboa
 for 73 minutes: 20,501 frames, no hang, up to 670 MHz, with memory at 2736 MHz for the last 26 minutes. Only programs on a
 list may use it. In the evening a newer build ran for 41 minutes, also without a hang, with x86, Vulkan and Direct3D 9 test
 programs as well; for its last minutes every program was allowed on the GPU. After a restart Windows is back on the ordinary, unaccelerated display.
-The source in [gpu/](../gpu/) is the one of the 73-minute run: our patches and a script that fetches the public base. The base is not copied
+The source in [gpu/](../gpu/) is the source of the 73-minute run: our patches and a script that fetches the public base. The base is not copied
 here because it carries files marked as ports of Linux code (GPL-2.0-only), and their licence is a question for the authors
 of the base. The newer build is not published yet.

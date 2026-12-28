@@ -50,7 +50,7 @@ On 28 December 2026 the Adreno 650 drew the Windows desktop, the Start menu, Exp
 frames, no hang, up to 670 MHz. That evening a newer build ran 32-bit, Vulkan and Direct3D 9 test programs as well, and
 for its last minutes every program was allowed on the GPU.
 
-It is not a daily driver yet. It has to be started by hand, recovery after a hang has never run on the tablet, and nobody
+It is not a daily driver yet. It has to be started by hand; recovery after a hang has never run on the tablet, and nobody
 has tried a game. [Read the report](docs/boot-reports/gpu.md) or [see the patches](gpu/).
 
 ## How it starts
@@ -87,9 +87,9 @@ also need a UEFI base image, Qualcomm's platform and Wi-Fi drivers, and the firm
 
 - Use `fastboot boot` only. Never flash an image, change the boot slot or write to other partitions.
 - A faulty driver can crash Windows and damage its files. There is no recovery console on this tablet.
-- The charging driver changes the current into a lithium battery. A mistake there can damage the battery or worse. The
-  limits are in [docs/SAFETY.md](docs/SAFETY.md#8-battery-and-charging).
-- The GPU driver switches clocks and power of the chip. It has stopped the screen several times during the tests.
+- The charging driver changes the current that flows into the lithium battery. A mistake there can damage the battery or
+  worse. The limits are in [docs/SAFETY.md](docs/SAFETY.md#8-battery-and-charging).
+- The GPU driver switches the chip's clocks and power. It has stopped the screen several times during the tests.
 - You act at your own risk.
 
 ## FAQ
@@ -129,7 +129,7 @@ There are no dates. The [roadmap](docs/ROADMAP.md) shows the order of the work.
 
 ## Thanks
 
-Sound, sensors and the GPU stand on work that others published:
+Sound, sensors and the GPU build on work that others published:
 [nishant713](https://github.com/nishant713/woa-pipa-v2),
 [lgs3137](https://github.com/lgs3137/windows_oem_xiaomi_elish),
 [SharkyWoA](https://github.com/SharkyWoA),
@@ -142,7 +142,7 @@ Windows would not start at all without [Project Silicium](https://github.com/Pro
 
 **[Everyone we owe something to, and for what](docs/THANKS.md)**
 
-## License
+## Licence
 
 Our own code is [MIT](LICENSE), sound and sensors are BSD-2-Clause-Patent, the GPU part is AGPL-3.0-or-later, and the
 documents are CC BY 4.0. [THIRD_PARTY.md](THIRD_PARTY.md) lists every folder with its origin.

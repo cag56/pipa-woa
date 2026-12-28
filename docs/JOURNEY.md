@@ -4,7 +4,7 @@ The story of this port by date, from an empty driver project on 7 November 2026 
 GPU on 28 December. This page is the short version. The full record is the [status log](STATUS_LOG.md); the evidence
 for the larger steps is in the [boot reports](boot-reports/README.md).
 
-Failures are part of the story: most steps below worked only after something else had not.
+Failures are part of the story: most steps below worked only after an earlier attempt had failed.
 
 | Date (2026) | Milestone |
 |---|---|
@@ -121,5 +121,5 @@ Windows on this tablet has touch, pen, sound, Wi-Fi, charging and sensors. The G
 by hand. Making it start with Windows, survive sleep and recover from a hang is the next part of the journey: see the
 [roadmap](ROADMAP.md).
 
-The largest steps, sound, sensors and the GPU, stand on work that others published. Everyone is named in
+The largest steps, sound, sensors and the GPU, build on work that others published. Everyone is named in
 [THANKS.md](THANKS.md).

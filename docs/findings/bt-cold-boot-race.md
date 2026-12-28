@@ -8,7 +8,7 @@ Status: root cause identified from logs (2026-12-01); a scheduled-task workaroun
 
 - Bluetooth on pipa is a QCA6390 (WCN) radio attached to UART QUP0 SE6 (`\_SB.UAR7`). The Qualcomm stack is `qcbtfmuart` (HCI transport) on top of `qcuart` (GENI UART).
 - On a cold boot Bluetooth does not come up. It fails **before a single byte reaches the chip**: `qcbtfmuart` opens the UART in `FdoDevPrepareHardware` and gets `STATUS_DEVICE_NOT_READY` (0xC00000A3). PnP does not retry, so the BT device stays in a failed-start state with no radio child.
-- 0xC00000A3 is returned by **our own PEP** (`pipapep`, see [pep.md](./pep.md)). The PEP refuses the UART power-control request (`PoFxPowerControl`) until its anti-boot-loop counter has been flushed to disk ("durable"). Durability arrives ~15.8 s after kernel start (28.9 s on one boot); `qcbtfmuart` opens the port 0.5-3 s earlier. Score on logged boots: 3 out of 3 lost.
+- 0xC00000A3 is returned by **our own PEP** (`pipapep`, see [pep.md](./pep.md)). The PEP refuses the UART power-control request (`PoFxPowerControl`) until its anti-boot-loop counter has been flushed to disk ("durable"). Durability arrives ~15.8 s after kernel start (28.9 s on one boot); `qcbtfmuart` opens the port 0.5-3 s earlier. Result on logged boots: 3 of 3 failed.
 - A single `pnputil /restart-device` on the BT device after the PEP is durable always works. The workaround (`bt-coldfix`) does exactly that from a boot-triggered scheduled task, only if the radio child is missing.
 - Once up, BT works well: 3 Mbaud host link, A2DP audio without stutter, range >5 m on the D2 UEFI image (about 1 m before the L16A rail was enabled).
 
