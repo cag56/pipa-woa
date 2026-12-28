@@ -29,7 +29,7 @@ no promise that such an installer will exist.
 - Never start the GPU driver and a new low-level driver for the first time in the same session
   ([docs/SAFETY.md](SAFETY.md#9-the-gpu-driver)).
 
-## Which parts the user has to get himself, and why
+## Which parts the user has to get themselves, and why
 
 - Windows 11 ARM64 from Microsoft; deploying it is outside the scope of this repository
   ([docs/BUILDING.md](BUILDING.md#6-third-party-pieces-you-need-for-a-working-system)).
@@ -54,12 +54,14 @@ These pieces are not ours to give or are tied to one device. The repository is s
 
 ## How the way back would look
 
-- Because nothing is flashed and the boot slot never changes, the Android side stays intact and the next power cycle
-  removes the start image from memory ([docs/SAFETY.md](SAFETY.md#1-never-write-firmware-partitions-or-slots)).
+- Because nothing is flashed and the boot slot never changes, the next power cycle removes the start image from memory
+  ([docs/SAFETY.md](SAFETY.md#1-never-write-firmware-partitions-or-slots)). This does not cover installing Windows on the
+  tablet, which is outside the scope of this repository ([docs/BUILDING.md](BUILDING.md#6-third-party-pieces-you-need-for-a-working-system)).
 - A known-good image is kept as the fallback; after a crash or unexpected behaviour the next boot uses it
   ([docs/SAFETY.md](SAFETY.md#1-never-write-firmware-partitions-or-slots)).
-- Files reach the Windows disk through a staged apply that makes a backup and compares every SHA-256 after the copy, so a
-  bad step can be undone ([docs/SAFETY.md](SAFETY.md#3-staging-process-for-anything-written-to-the-windows-disk)).
+- Files reach the Windows disk through a staged apply that makes a backup and compares every SHA-256 after the copy
+  ([docs/SAFETY.md](SAFETY.md#3-staging-process-for-anything-written-to-the-windows-disk)). The backup can restore replaced
+  files; it does not undo damage that a bad driver causes after Windows starts.
 - After a GPU hang, the only sure way out is a complete power-off ([docs/SAFETY.md](SAFETY.md#9-the-gpu-driver)).
 
 ## Open questions for the maintainer

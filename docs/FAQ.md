@@ -19,9 +19,11 @@ that is only recoverable from a computer. See [SAFETY.md](SAFETY.md#1-never-writ
 
 ## What happens to Android?
 
-Nothing is written to the tablet: the start image runs from RAM, the boot slot is never changed, and `persist`, the
-inactive slot and `userdata` are never touched, so the Android side stays intact. See
-[SAFETY.md](SAFETY.md#1-never-write-firmware-partitions-or-slots).
+The start image is not written to the tablet: it runs from RAM and the boot slot is not changed. The project's rules
+forbid touching `persist`, the inactive slot and `userdata`. See
+[SAFETY.md](SAFETY.md#1-never-write-firmware-partitions-or-slots). Windows itself does live on the tablet's storage;
+installing it is outside the scope of this repository, so nothing here promises that this step leaves Android intact. See
+[BUILDING.md](BUILDING.md#6-third-party-pieces-you-need-for-a-working-system).
 
 ## Where do I get the drivers?
 
@@ -34,7 +36,7 @@ this repository.
 ## What works with the GPU today?
 
 Started by hand for one session, the GPU draws the Windows desktop, the Start menu, the touch keyboard, Explorer, Edge,
-Store, Settings and Notepad, and runs x64 and x86 test programs. Direct3D 9 and Vulkan have passed only with small test
+Store, Settings and Notepad, and runs x64 and x86 test programs. It is not for daily use. Direct3D 9 and Vulkan have passed only with small test
 programs; Direct3D 12, OpenGL and games have not been tried on the tablet. See the [status table](STATUS.md#works) and
 [what is not yet](STATUS.md#not-yet).
 
@@ -76,4 +78,4 @@ second person who follows the guide on another tablet. See [ROADMAP.md](ROADMAP.
 ## What can break my tablet?
 
 A bad driver can crash Windows and damage its files, and there is no recovery console for Windows on this tablet. That is
-why the project never flashes anything and tests one risky change per boot. See [SAFETY.md](SAFETY.md).
+why the project never flashes anything and, as a rule, tests one risky change per boot. See [SAFETY.md](SAFETY.md).
