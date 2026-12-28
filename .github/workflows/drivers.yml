@@ -1,13 +1,13 @@
 name: build-drivers
 
-# Builds the published Windows drivers (ARM64, Release, unsigned) and creates catalogs with Inf2Cat.
+# Builds the published Windows drivers (ARM64, Release, unsigned) with their catalogs, and our UEFI modules. The GPU driver: gpu/README.md.
 # A run only proves that the code builds and that the host tests pass: nothing is signed and nothing is uploaded.
 # Test-signing is done locally by whoever installs the drivers.
 
 on:
   workflow_dispatch:
   push:
-    paths: [ 'drivers/**', 'tools/pipa-rootdev/**', '.github/workflows/drivers.yml' ]
+    paths: [ 'drivers/**', 'tools/pipa-rootdev/**', 'tools/build-drivers.ps1', 'uefi/**', '.github/workflows/drivers.yml' ]
 
 permissions:
   contents: read
@@ -15,10 +15,6 @@ permissions:
 jobs:
   build:
     runs-on: windows-2022
-    strategy:
-      fail-fast: false
-      matrix:
-        drv: [ pipabl, pipaaw, pipasmmu, pipadsp, pipapep, pipaprobe, pipachg, pipa-audio, pipa-sensors ]
     steps:
       - uses: actions/checkout@v4
 
@@ -34,47 +30,17 @@ jobs:
 
       - uses: microsoft/setup-msbuild@v2
 
-      - name: Build
-        shell: cmd
-        run: msbuild drivers\${{ matrix.drv }}\${{ matrix.drv }}.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:SignMode=Off /m
-
-      - name: pipadsp - exactly one SMC, in its own section
-        if: matrix.drv == 'pipadsp'
+      - name: Tool versions
         shell: pwsh
         run: |
-          $sys = Get-ChildItem -Recurse drivers\pipadsp -Filter pipadsp.sys | Select-Object -First 1
-          python -I drivers\pipadsp\tools\no_smc.py --selftest
-          python -I drivers\pipadsp\tools\no_smc.py --expect 1 --section DSPSMC $sys.FullName
+          msbuild -version -nologo; ""
+          (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\*\VC\Tools\MSVC").Name
+          (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include").Name
 
-      - name: Collect and Inf2Cat
+      - name: Build every driver, catalogs, SMC checks
         shell: pwsh
-        run: |
-          $d = "${{ matrix.drv }}"
-          New-Item -ItemType Directory -Force out\$d | Out-Null
-          $sys = Get-ChildItem -Recurse drivers\$d -Filter "$d.sys" | Select-Object -First 1
-          if (-not $sys) { throw "$d.sys not built" }
-          Copy-Item $sys.FullName out\$d\
-          Get-ChildItem drivers\$d, drivers\$d\pkg -Filter *.inf -ErrorAction SilentlyContinue | Copy-Item -Destination out\$d\
-          if (Get-ChildItem out\$d -Filter *.inf) {
-            $i2c = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter Inf2Cat.exe |
-                   Where-Object { $_.FullName -match '\\x86\\' } | Select-Object -First 1
-            & $i2c.FullName /driver:"$PWD\out\$d" /os:10_CO_ARM64 /uselocaltime
-            if ($LASTEXITCODE -ne 0) { throw "Inf2Cat exit $LASTEXITCODE" }
-          }
-          Get-FileHash out\$d\* -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $(Split-Path $_.Path -Leaf)" }
+        run: ./tools/build-drivers.ps1
 
-      - name: pipa-audio and pipa-sensors - exactly one SMC
-        if: matrix.drv == 'pipa-audio' || matrix.drv == 'pipa-sensors'
-        shell: pwsh
-        run: |
-          $b = [IO.File]::ReadAllBytes("$PWD\out\${{ matrix.drv }}\${{ matrix.drv }}.sys"); $n = 0
-          for ($i = 0; $i -le $b.Length - 4; $i += 4) { if ($b[$i] -eq 3 -and $b[$i+1] -eq 0 -and $b[$i+2] -eq 0 -and $b[$i+3] -eq 0xD4) { $n++ } }
-          if ($n -ne 1) { throw "smc instructions: $n" }
-
-  rootdev:
-    runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v4
       - name: Build pipa-rootdev (ARM64)
         shell: cmd
         run: |
@@ -110,3 +76,23 @@ jobs:
           bash drivers/pipa-sensors/tests/run.sh
           bash drivers/pipa-sensors/tests/mutate.sh
           cc -w -o "$RUNNER_TEMP/sns" drivers/pipa-sensors/tests/sensors_host_test.c && "$RUNNER_TEMP/sns"
+
+  uefi-modules:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu uuid-dev build-essential python3
+      - name: edk2, and the folder of Linux that genphy.py reads
+        run: |
+          git clone -q --depth 1 --branch edk2-stable202405 https://github.com/tianocore/edk2.git "$RUNNER_TEMP/edk2"
+          git -C "$RUNNER_TEMP/edk2" submodule update --init --depth 1 BaseTools/Source/C/BrotliCompress/brotli MdePkg/Library/MipiSysTLib/mipisyst
+          make -C "$RUNNER_TEMP/edk2/BaseTools" -j"$(nproc)" > /dev/null
+          git clone -q --depth 1 --branch v7.1 --filter=blob:none --sparse https://github.com/torvalds/linux.git "$RUNNER_TEMP/linux"
+          git -C "$RUNNER_TEMP/linux" sparse-checkout set drivers/phy/qualcomm
+      - name: Build our DXE modules
+        run: GCC5_AARCH64_PREFIX=aarch64-linux-gnu- bash uefi/patcher/build-dxe.sh "$RUNNER_TEMP/edk2" "$RUNNER_TEMP/inputs" "$RUNNER_TEMP/linux"
+      - name: Tests of the patcher and of the clock conversion
+        run: |
+          bash uefi/tests/timeconv-test.sh
+          python3 -I uefi/patcher/tests/test_refusals.py

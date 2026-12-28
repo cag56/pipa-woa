@@ -1,5 +1,5 @@
 {
-  "comment": "Patch chain for pipa UEFI images. Everything here is OUR data: hashes, GUIDs, byte-patch descriptions, build recipes. No vendor tables, no images, no blobs. Reference hashes come from images/uefi/*/SHA256SUMS in our private work tree.",
+  "comment": "Patch chain for pipa UEFI images. Everything here is OUR data: hashes, GUIDs, byte-patch descriptions, build recipes. No vendor tables, no images, no blobs. Reference hashes come from our own builds.",
   "base": {
     "name": "pipa_uefi-v1.img (third-party community build, supplied by the user; source URL unknown)",
     "sha256": "312a1efd264bd5f1261afe6fad79fa431a1d7d4caf82362ddaec742a001b1d22"
