@@ -4,12 +4,14 @@ Start with the [project README](../README.md), then read [SAFETY.md](SAFETY.md) 
 
 | Document | What it is |
 |---|---|
+| [JOURNEY.md](JOURNEY.md) | The whole story by date, from the first touch to the GPU |
 | [SAFETY.md](SAFETY.md) | Rules for experimenting: never flash, one risky change per boot, rollback |
 | [BUILDING.md](BUILDING.md) | How to build the UEFI modules and drivers, and where each third-party piece comes from |
 | [ROADMAP.md](ROADMAP.md) | What is done, what is next, and what would count as done |
 | [STATUS_LOG.md](STATUS_LOG.md) | Dated chronology of the work |
 | [../CHANGELOG.md](../CHANGELOG.md) | Release history in Keep a Changelog format |
-| [boot-reports/](boot-reports/) | One report per hardware test boot, with PASS/FAIL criteria and evidence |
+| [boot-reports/](boot-reports/README.md) | Test reports, by topic and by boot, with evidence |
+| [../THIRD_PARTY.md](../THIRD_PARTY.md) | Where every part comes from, and its licence |
 | [findings/](findings/) | Technical write-ups: SMMU under the hypervisor, BDF-to-SID table, PEP, charging, Wi-Fi, Bluetooth, CPU frequencies |
 
 Other entry points: [drivers/](../drivers/README.md) (one README per driver, same layout),
@@ -20,6 +22,10 @@ Other entry points: [drivers/](../drivers/README.md) (one README per driver, sam
 
 | Report | Topic |
 |---|---|
+| [sound](boot-reports/sound.md), [microphone](boot-reports/microphone.md) | Speakers and the first recording |
+| [pen](boot-reports/pen.md) | Xiaomi Smart Pen 2 |
+| [sensors](boot-reports/sensors.md) | Motion and light sensors, automatic rotation |
+| [gpu](boot-reports/gpu.md) | Adreno 650, from the first probe to 73 minutes |
 | [d2a](boot-reports/d2a.md), [d2b](boot-reports/d2b.md) | PEP baseline and first start of PEP 3.0.0.25 |
 | [install-25](boot-reports/install-25.md), [p27a](boot-reports/p27a.md), [epss-a](boot-reports/epss-a.md) | PEP 3.0.0.25 / .27 install and read-only modules |
 | [boot6](boot-reports/boot6.md), [boot7](boot-reports/boot7.md) | Wi-Fi 60-minute stability and one-step enable |
@@ -36,6 +42,9 @@ Older reports and scripts use short internal names. They mean:
   read-only check scripts run right after Windows starts and again about 700 s later.
 - **s9**: the folder of the maintainer's helper scripts (`common.cmd`, `guard.cmd`); not published.
 - **D2, win-r13**: UEFI images. `D2` is the daily image, `win-r13` the image that brings up the Wi-Fi PCIe device.
+  `r13a` and `r13a-kep-ge80-p1` follow `win-r13`; the second one also fixes the blue screen at shutdown.
 - **Terms** (PEP, QHEE, SMMU, BDF to SID, DRIPS, ESP, fastboot boot): see the [glossary](../README.md#glossary).
 
 Versioning: tagged releases follow [Semantic Versioning](https://semver.org/); tags are set by the maintainer.
+
+The files under `release/` are drafts for a later installable version. They are not usable today.

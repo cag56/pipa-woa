@@ -1,5 +1,9 @@
 # Charging under Windows: why it is stuck at USB3 900 mA
 
+> **Update 2026-12-28.** The plan on this page was carried out. `pipachg` 1.0.0.6 has been in use since 2026-12-05: input limit
+> 2.8 A at 5 V, 9.8 W measured into the battery. Results: [boot-reports/a3.md](../boot-reports/a3.md). The text below is the
+> state before the first write.
+
 Status (2026-12-04): cause proven by a read-only register snapshot (A0) and static disassembly (A1). The fix (A3, ~2 A at 5 V) is planned and reviewed; **nothing has been written to the PMIC**.
 
 ## Summary

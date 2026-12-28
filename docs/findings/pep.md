@@ -2,6 +2,11 @@
 
 Source: [drivers/pipapep](../../drivers/pipapep/). This page describes design, behaviour, versions and evidence only.
 
+> **Update 2026-12-28.** This page describes the state of 2026-12-04. Since then 3.0.0.25 to .27 have run, and the tablet uses
+> **3.0.0.46**. New since this page: the audio DSP can ask the plugin for power (2026-12-11), and memory can be raised to
+> 2736 MHz by a bandwidth vote (first 2026-12-20, by hand, off by default). The "NO-GO" for bandwidth votes below was
+> lifted for that one reviewed vote only. Deep sleep is still not reached. See the [status log](../STATUS_LOG.md).
+
 Status (2026-12-04): 3.0.0.22 r2 is the production build and passed the D2-a boot. 3.0.0.25, .26 and .27 are built, reviewed and unit-tested on the host, **not installed**. Every new module is off by default.
 
 ## Summary

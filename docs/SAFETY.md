@@ -1,5 +1,8 @@
 # Safety rules
 
+> **This can break your tablet.** You act at your own risk. The project cannot promise support or a repair. There are no
+> ready-made drivers and no installer: whatever you try, you built it yourself and are responsible for it.
+
 These are the rules this project follows on its only test device. They exist because the Xiaomi Pad 6 has no
 recovery console for Windows, the Android side of the tablet must stay intact, and a bad driver in Windows can
 leave the device in a state that is only recoverable from a computer. If you experiment with anything from this
@@ -21,8 +24,9 @@ repository, adopt at least the first section.
 
 ## 2. One risky change per boot
 
-- A boot tests one change that could crash Windows (a new driver, a new driver mode, a new UEFI step). Read-only
-  data collection may ride along; a second risky change may not.
+- As a rule, a boot tests one change that could crash Windows (a new driver, a new driver mode, a new UEFI step). Read-only
+  data collection may ride along; a second risky change may not. (In mid-December 2026 the maintainer
+  tested several drivers per boot, each with its own off switch. That is faster, but a failure is harder to place.)
 - New driver features ship **disabled** (registry switch = 0). They are enabled one at a time in later boots.
 - Drivers that can interfere with the next boot (for example the Wi-Fi service on an image without the SMMU route)
   are kept at `Start=4` (disabled) on disk and enabled only for the session, then set back to `Start=4` before
@@ -32,14 +36,13 @@ repository, adopt at least the first section.
 
 ## 3. Staging process for anything written to the Windows disk
 
-Files are placed on the Windows partition from Linux only through a staging script, in this order:
+Files go to the Windows partition from another computer only through a staging script, in this order:
 
-1. `--dry-run`: builds the payload, runs the linters, prints what would be copied and their SHA-256. It mounts
-   nothing and writes nothing.
-2. Review of the dry-run output and the diff by someone other than the author.
-3. `--apply`: run by the maintainer in a terminal, only after typing an explicit confirmation word. It copies
-   into a dedicated folder (`C:\pipa\<kit>\`), verifies every SHA-256 after the copy, unmounts and syncs.
-4. Only after unmount and sync is the device considered safe to reboot.
+1. Dry run: builds the payload, runs the linters, prints what would be copied and its SHA-256. It writes nothing.
+2. Review of the output and the change by someone other than the author.
+3. Apply: started by the maintainer in a terminal, only after typing a confirmation word. It checks that it has the right
+   partition (identifier, label, size, file system), makes a backup, copies, and compares every SHA-256 after the copy.
+4. Only after the partition is unmounted is the tablet considered safe to restart.
 
 Rules for the NTFS volume: never `ntfsfix -d`; never mount a volume that Windows marked dirty; after a bugcheck,
 run `chkdsk` in Windows first. Between test boots the Windows partition is mounted from Linux only read-only, and
@@ -73,7 +76,23 @@ only to collect logs.
 - Raw logs contain network names, MAC addresses and serial numbers and are never published; only redacted
   analyser reports go into [boot-reports/](boot-reports/).
 
-## 7. Charge gates
+## 7. Battery and charging
 
-Boot Windows only with enough charge: > 10 % for short boots, ≥ 40 % and a charger connected for long Wi-Fi
-sessions (Windows charges at only ~1–2 W, see [charging-900ma](findings/charging-900ma.md)). Stop at ≤ 10 %.
+- **Voltage:** the float voltage must never exceed 4.35 V. Windows charges to 4.32 V, and our driver does not change that.
+- **Current:** `pipachg` raises only the input current limit, up to 2.8 A at 5 V. It steps down above 40 °C, returns to the
+  stock limit above 43 °C and stops above 45 °C. The longest measured test is 10 minutes
+  ([report](boot-reports/a3.md)); a full charge cycle has not been measured.
+- **9 V charging is off limits** here. Nothing in this repository enables it, and nobody should add it casually.
+- Any write to the power chip (charging, USB power output, flashlight, camera supplies) needs its own review first.
+- **Charging in Linux needs supervision.** On this tablet the Linux charger driver was found to compute the float voltage
+  with a wrong formula: the register value it left means 4.78 V instead of the intended 4.37 V (register read on
+  2026-11-28). Do not leave the tablet charging in Linux unless something else limits the voltage.
+- Start Windows with enough charge: more than 10 % for a short test, 40 % or more for a long one. Stop at 10 %.
+
+## 8. The GPU driver
+
+- It is started by hand and ends with the session. After a restart Windows is back on the ordinary display. Keep it so
+  until recovery after a hang has been proven on the tablet.
+- After a GPU hang the only sure way out is a complete power-off.
+- Raise the clock and the memory speed in steps, watch the temperature, and stop at a limit set beforehand.
+- Do not run the GPU driver and a new low-level driver for the first time in the same start.
