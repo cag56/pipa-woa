@@ -27,7 +27,7 @@ built drivers.
 `pipadsp` contains exactly one `smc` instruction, in `dspsmc.asm`, in its own `DSPSMC` section;
 `drivers/pipadsp/tools/no_smc.py --expect 1 --section DSPSMC pipadsp.sys` checks that the built binary has no other.
 
-The INF-only packages in `drivers/inf-only/` contain no code: they bind inbox Windows drivers (USB hub, HID, storage,
+The INF-only packages in `drivers/inf-only/` contain no code: they bind inbox Windows drivers (USB hub, HID, storage (not tested),
 RNDIS/NCM) to device IDs that the stock image does not index. They only need `Inf2Cat` and a test signature.
 
 Host tests run on Linux without the tablet:

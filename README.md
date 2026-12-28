@@ -29,7 +29,7 @@ In Windows, on one tablet. The date in each line is the day of the test that sho
 | Battery readings | 2026-12-28 | Level and temperature; voltage and current were checked on 2026-12-05 |
 | Clock without a network | 2026-12-17 | Correct at start. If the clock chip loses its count, a file must be rewritten by hand (last needed after 2026-12-06) |
 | Power and volume buttons | 2026-12-03 | Checked by the maintainer |
-| USB host | 2026-12-17 | Keyboard (2026-12-17), phone tethering (2026-11-29), hub (November). Storage: the driver is there, but we have no dated test |
+| USB host | 2026-12-17 | Keyboard (2026-12-17), phone tethering (2026-11-29), hub (November) |
 | GPU: desktop, Explorer, Edge, one x64 test program | 2026-12-28 | **Started by hand for one session, not for daily use.** [Report](docs/boot-reports/gpu.md) |
 | Processor speed | 2026-12-04 | All cores reach their maximum, with a temperature limiter |
 | Shutdown and restart | 2026-12-28 | Without a blue screen since 2026-12-19. Every start needs a computer and `fastboot boot` |
@@ -53,6 +53,7 @@ In Windows, on one tablet. The date in each line is the day of the test that sho
 - Direct3D 12, Direct3D 9, OpenGL and games on the GPU: no ordinary program has used them on the tablet
 - Magnetometer and proximity sensor: no data
 - Keyboard cover
+- USB storage (sticks, drives): the driver is there, not tested
 - Starting without a computer
 
 **Last checked: 2026-12-28.** On this day the table was compared with the test log.
@@ -206,7 +207,7 @@ flowchart TD
     ACPI --> PEP["pipapep (PEP)<br/>CPU perf, thermal, BT UART clock"]
     ACPI --> TOUCH["pipaprobe<br/>touch / pen (NT36532)"]
     ACPI --> BL["pipabl<br/>backlight KTZ8866"]
-    ACPI --> USB["INF-only USB packages<br/>hub, HID, storage, tethering"]
+    ACPI --> USB["INF-only USB packages<br/>hub, HID, tethering; storage not tested"]
     ACPI --> PMICEXT["PMIC extension device<br/>qcpmicext8250"]
     PMICEXT --> CHG["pipachg<br/>upper filter on the PMIC extension<br/>device: FA0/FD0 input-limit path"]
     CHG --> BATT["qcbattmngr<br/>battery manager, charge path"]
