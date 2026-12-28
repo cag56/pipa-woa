@@ -46,7 +46,7 @@ f = pathlib.Path(sys.argv[1]); s = f.read_bytes().decode(); a = 'ENABLE_FEATURE(
 assert s.count(a % 'true') == 1; f.write_bytes(s.replace(a % 'true', a % 'false').encode())
 PY
   for p in r/umd-patches/dxvk/*.patch; do git -C dxvk apply --whitespace=nowarn "$M/$p"; echo "     $(basename "$p")"; done
-  cp -r r/d3d11-dxvk g/umd
+  cp -r r/d3d11-dxvk g/umd; cp -r "$SRC/kmd" kmd      # the library includes headers of the kernel driver by ../../kmd
   export LB_MAP="$I=/home/runner/third/inc;$M=/home/runner/third"     # fixed names in the version of the shader cache
   t=$(date +%s); rc=0
   nice -n 19 mingw32-make -C "$M/g/umd" -k -j "$J" PREFIX=aarch64-w64-mingw32 "BUILD_DIR=$M/g/build" "DXVK_PATH=$M/dxvk" "WDK_INC=$I" \

@@ -36,13 +36,13 @@ awk '/if \(c->PenMode != PEN_MODE_OFF\) \{/{f=1} f&&/^    \}/{f=0} /L"Pen(Dock|B
 grep -q 'c->HallEn = (PrbReadParam(L"PenHall", 0) == 1) ? TRUE : FALSE;' "$D/../probe.c" && grep -q '^HKR,Parameters,PenHall,0x00010003,0$' "$D/../pipaprobe.inf" \
   || { echo "FAIL: PenHall default is not 0"; exit 1; }
 # 1.0.0.54: touch - the real PrbReportOnce / PrbWdLiftAll / PrbWdResetTouch / PrbIdleWait; for 1.0.0.53 the stand-in of the last one is two old lines
-if [ -f "$D/../touch.h" ]; then echo "#include \"$D/../touch.h\"" > "$O/touch_h.inc"; else : > "$O/touch_h.inc"; fi
+if [ -f "$D/../touch.h" ]; then echo '#include "touch.h"' > "$O/touch_h.inc"; else : > "$O/touch_h.inc"; fi
 { echo '#define RID_FINGER 0x01'; sed -n '/^#pragma pack(push/,/^#pragma pack(pop/p' "$D/../probe.c"; } > "$O/touch_rpt.inc"
-{ sed -n '/^static BOOLEAN PrbWdLiftAll(/,/^}/p;/^static VOID PrbWdResetTouch(/,/^}/p;/^static VOID PrbReportOnce(/,/^}/p' "$D/../probe.c"
+{ grep '^#define NVT_MAX_ID ' "$D/../probe.c"; sed -n '/^static BOOLEAN PrbWdLiftAll(/,/^}/p;/^static VOID PrbWdResetTouch(/,/^}/p;/^static VOID PrbReportOnce(/,/^}/p' "$D/../probe.c"
   if grep -q '^static VOID PrbIdleWait(' "$D/../probe.c"; then sed -n '/^static VOID PrbIdleWait(/,/^}/p' "$D/../probe.c"
   else echo 'static VOID PrbIdleWait(PRB_CTX *c, BOOLEAN irqMode) { LARGE_INTEGER due;'
     sed -n '/^        due.QuadPart = irqMode ? -10000 : -100000;/,/^        KeWaitForSingleObject/p' "$D/../probe.c"; echo '}'; fi; } > "$O/touch_code.inc"
-cc -std=c11 -I"$O" -Wall -Wextra -Werror -Wno-unused -Wno-unused-parameter -o "$O/touch_test" "$D/touch_test.c"
+cc -std=c11 -I"$O" -I"$D/.." -Wall -Wextra -Werror -Wno-unused -Wno-unused-parameter -o "$O/touch_test" "$D/touch_test.c"
 # the new names are read in one place each, value absent = 1.0.0.53; the thread waits only through PrbIdleWait
 if [ -f "$D/../touch.h" ]; then
   grep -q 'c->OffPollMs = TchOffPoll(PrbReadParam(L"OffPollMs", 0));' "$D/../probe.c" && grep -q 'c->PalmOn = (PrbReadParam(L"PalmReject", 0) == 1) ? 1UL : 0UL;' "$D/../probe.c" \

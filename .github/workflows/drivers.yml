@@ -55,12 +55,6 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
       - name: pipasmmu host tests
         run: bash drivers/pipasmmu/tests/run.sh
-      - name: pipadsp host tests and mutants
-        run: |
-          python3 -I drivers/pipadsp/test/dspmut.py
-          DSP_TWIN_CC=aarch64-linux-gnu-gcc DSP_TWIN_RUN=qemu-aarch64 python3 -I drivers/pipadsp/test/dspmut.py --twin-only
-      - name: pipapep host tests and mutants
-        run: bash drivers/pipapep/test/run.sh
       - name: pipaprobe host tests
         run: bash drivers/pipaprobe/tests/run.sh "$RUNNER_TEMP"
       - name: pipaprobe mutation check (every mutant must be killed)
@@ -76,6 +70,12 @@ jobs:
           bash drivers/pipa-sensors/tests/run.sh
           bash drivers/pipa-sensors/tests/mutate.sh
           cc -w -o "$RUNNER_TEMP/sns" drivers/pipa-sensors/tests/sensors_host_test.c && "$RUNNER_TEMP/sns"
+      - name: pipadsp host tests and mutants
+        run: |
+          python3 -I drivers/pipadsp/test/dspmut.py
+          DSP_TWIN_CC=aarch64-linux-gnu-gcc DSP_TWIN_RUN=qemu-aarch64 python3 -I drivers/pipadsp/test/dspmut.py --twin-only
+      - name: pipapep host tests and mutants
+        run: bash drivers/pipapep/test/run.sh
 
   uefi-modules:
     runs-on: ubuntu-24.04
