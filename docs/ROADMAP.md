@@ -1,7 +1,7 @@
 # Roadmap
 
 What comes next, in order, and what would count as done. There are no dates: this is spare-time research on one tablet.
-What already works is in the [README](../README.md#status); how it got there is in the [journey](JOURNEY.md).
+What already works is in the [status table](STATUS.md); how it got there is in the [journey](JOURNEY.md).
 
 ## Next
 

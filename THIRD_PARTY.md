@@ -20,7 +20,7 @@ If you find your work here without credit, or with the wrong license, please ope
 | `tools/gpuprobe/vendor/unixnu/pipa` | [xVanTuring/UniXNU-pipa](https://github.com/xVanTuring/UniXNU-pipa), commit cdb3d62; two files changed, see its `README-pipa.txt` | BSD-2-Clause-Patent, UniXNU contributors |
 | `tools/gpuprobe/vendor/unixnu/AdrenoFirmware` | [UniXNU/AdrenoFirmware](https://github.com/UniXNU/AdrenoFirmware), commit 20ad3d7 | BSD-2-Clause-Patent, ArmVirtPlatform contributors |
 | `uefi/`, `acpi/` | own DXE modules, tables, patcher and tests. No UEFI image. `uefi/tools/genphy.py` writes a header from your own Linux tree; that header is GPL-2.0-only and is not here | MIT |
-| `tools/` (the rest), `release/`, `.github/` | own code | MIT |
+| `tools/` (the rest), `.github/` | own code | MIT |
 | `docs/` and the other texts | own | CC BY 4.0 |
 
 Register addresses, bit fields and values in our drivers were read in the Linux kernel, in the Xiaomi kernel sources and in public device

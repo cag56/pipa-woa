@@ -26,7 +26,7 @@ TOOLS = os.path.join(HERE, '..', 'tools')
 sys.path.insert(0, HERE)
 
 EXPERIMENTAL_NOTE = ('EXPERIMENTAL: this image has NOT been booted on the tablet. Boot only with `fastboot boot`, '
-                     'only after the checks in INSTALL-WINDOWS say GO.')
+                     'only after you have read docs/SAFETY.md.')
 
 
 def die(msg, code=2):

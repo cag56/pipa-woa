@@ -4,7 +4,7 @@ One page per test boot or per topic. Older pages describe a single boot with its
 mid-December cover one component over several starts, because each start tested several things.
 
 "PASS" means that the criteria written before the start were met. It does not mean that a component is finished; the
-current state is in the [README](../../README.md#status).
+current state is in the [status table](../STATUS.md).
 
 ## By topic (December 2026)
 

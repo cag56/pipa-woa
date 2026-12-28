@@ -4,6 +4,9 @@ Start with the [project README](../README.md), then read [SAFETY.md](SAFETY.md) 
 
 | Document | What it is |
 |---|---|
+| [STATUS.md](STATUS.md) | What works, partly works and does not work, with the date of the test for each line |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | How the parts fit together, repository layout, glossary, licences in detail |
+| [THANKS.md](THANKS.md) | Everyone whose work this stands on, and for what |
 | [JOURNEY.md](JOURNEY.md) | The whole story by date, from the first touch to the GPU |
 | [SAFETY.md](SAFETY.md) | Rules for experimenting: never flash, one risky change per boot, rollback |
 | [BUILDING.md](BUILDING.md) | How to build the UEFI modules and drivers, and where each third-party piece comes from |
@@ -43,8 +46,6 @@ Older reports and scripts use short internal names. They mean:
 - **s9**: the folder of the maintainer's helper scripts (`common.cmd`, `guard.cmd`); not published.
 - **D2, win-r13**: UEFI images. `D2` is the daily image, `win-r13` the image that brings up the Wi-Fi PCIe device.
   `r13a` and `r13a-kep-ge80-p1` follow `win-r13`; the second one also fixes the blue screen at shutdown.
-- **Terms** (PEP, QHEE, SMMU, BDF to SID, DRIPS, ESP, fastboot boot): see the [glossary](../README.md#glossary).
+- **Terms** (PEP, QHEE, SMMU, BDF to SID, DRIPS, ESP, fastboot boot): see the [glossary](ARCHITECTURE.md#glossary).
 
 Versioning: tagged releases follow [Semantic Versioning](https://semver.org/); tags are set by the maintainer.
-
-The files under `release/` are drafts for a later installable version. They are not usable today.

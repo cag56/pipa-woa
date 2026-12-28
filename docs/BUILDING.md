@@ -59,8 +59,11 @@ carries files marked as ports of Linux code (GPL-2.0-only), and their licence is
 The commands, the tools and their versions are in [gpu/README.md](../gpu/README.md). The GPU firmware comes from your own tablet.
 
 **Checked on 2026-12-28:** base and patches together are the source that ran for 73 minutes that day (package 1.0.108.1), and
-the kernel driver built from a clean clone is, apart from the signature and the checksum field, byte for byte the driver that ran. The same check for
-the Direct3D 11 and Vulkan libraries is not finished, so nothing is claimed for them.
+the kernel driver built from a clean clone is, apart from the signature and the checksum field, byte for byte the driver that ran.
+
+**Not proven yet:** building the Direct3D 11 and Vulkan libraries from a clean copy. Their sources are fetched and match, and the
+build script is there, but no complete build from a clean copy has succeeded so far (one attempt on 2026-12-28 ended with a
+crash of the build tool). Expect to find problems there.
 
 ## 4. UEFI modules (`uefi/`)
 

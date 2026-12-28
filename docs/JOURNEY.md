@@ -121,5 +121,5 @@ Windows on this tablet has touch, pen, sound, Wi-Fi, charging and sensors. The G
 by hand. Making it start with Windows, survive sleep and recover from a hang is the next part of the journey: see the
 [roadmap](ROADMAP.md).
 
-The largest steps, sound, sensors and the GPU, stand on work that others published. They are named in the
-[README](../README.md#thanks).
+The largest steps, sound, sensors and the GPU, stand on work that others published. Everyone is named in
+[THANKS.md](THANKS.md).

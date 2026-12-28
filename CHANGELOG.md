@@ -31,10 +31,17 @@ This version: code and documents. No ready-made drivers and no installer.
 
 ### Changed
 
-- README, roadmap, safety rules, building notes and FAQ rewritten for the state of 2026-12-28. Statements that there is no
+- README shortened. The dated table is now [docs/STATUS.md](docs/STATUS.md); diagram, layout and glossary are in
+  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and all credits in [docs/THANKS.md](docs/THANKS.md).
+- Roadmap, safety rules, building notes and FAQ rewritten for the state of 2026-12-28. Statements that there is no
   sound, pen, sensor or GPU support are gone.
 - Our own audio DSP loader `pipadsp` is frozen; `pipa-audio` replaced it.
 - Bluetooth Audio Gateway (HFP) is disabled by the autostart; A2DP is unaffected.
+
+### Removed
+
+- The `release/` folder: drafts of an installer that does not work yet. It stays in the history and comes back with a real
+  release.
 
 ### Fixed
 
