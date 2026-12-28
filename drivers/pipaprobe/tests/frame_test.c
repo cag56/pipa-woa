@@ -172,6 +172,7 @@ int main(void)
 
     /* PenMode = 0 (both switches 0): PrbReportOnce does not call the function; checked in run.sh with grep */
     CK(PenModeFromReg(0) == PEN_MODE_OFF && PenModeFromReg(1) == PEN_MODE_HID && PenModeFromReg(2) == PEN_MODE_WATCH);
+    CK(PenModeEffective(PEN_ENABLE_DEF, 1) == PEN_MODE_HID && PenModeEffective(0, 1) == PEN_MODE_OFF);   /* pen-sprint */
     CK(PenModeFromReg(3) == PEN_MODE_OFF && PenModeFromReg(0xFFFFFFFFu) == PEN_MODE_OFF && PenModeFromReg(0x101) == PEN_MODE_OFF);
     printf("frame %s: %d checks, %d failed\n", fails ? "FAIL" : "OK", checks, fails);
     return fails != 0;

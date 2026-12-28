@@ -167,6 +167,14 @@ static ULONG PenModeFromReg(ULONG v)
     return (v == PEN_MODE_HID || v == PEN_MODE_WATCH) ? v : PEN_MODE_OFF;
 }
 
+/* pen-sprint (1.0.0.53): Parameters\PenEnable is the main switch above PenMode. Value absent -> 1 (PenMode decides).
+ * 0 or anything else but 1 -> off (exactly v31: no pen collection, no reports, no 0x7B). Takes effect after restart-device. */
+#define PEN_ENABLE_DEF   1UL
+static ULONG PenModeEffective(ULONG enable, ULONG mode)
+{
+    return (enable == 1UL) ? PenModeFromReg(mode) : PEN_MODE_OFF;
+}
+
 static USHORT PenBe16(const UCHAR *b) { return (USHORT)(((USHORT)b[0] << 8) | b[1]); }
 
 static signed char PenTilt(UCHAR v)

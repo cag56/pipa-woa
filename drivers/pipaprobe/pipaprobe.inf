@@ -10,6 +10,7 @@
 ; v31: DispCheck without reload on verdict 5 and with WdMode; heartbeat every HbSec (60 s) and on events; DispSuspend without double reload.
 ; pen-01: NT36532 pen, Parameters\PenEnable (default 0 = exactly touch v31).
 ; pen-mode: switch Parameters\PenMode: 0 = v31, 1 = HID Pen + 0x7B, 2 = Pen_* statistics only (no write).
+; pen-sprint (1.0.0.53): main switch Parameters\PenEnable (0 = exactly v31, above PenMode); the INF turns the pen on (PenEnable=1, PenMode=1).
 ;
 [Version]
 Signature   = "$WINDOWS NT$"
@@ -17,7 +18,7 @@ Class       = HIDClass
 ClassGuid   = {745A17A0-74D3-11D0-B6FE-00A0C90F57DA}
 Provider    = %Prov%
 CatalogFile = pipaprobe.cat
-DriverVer   = 12/03/2026,1.0.0.52
+DriverVer   = 12/24/2026,1.0.0.54
 PnpLockdown = 1
 
 [DestinationDirs]
@@ -74,9 +75,15 @@ HKR,Parameters,RestartReflash,0x00010003,1
 HKR,Parameters,DispCheck,0x00010003,0
 HKR,Parameters,DispSuspend,0x00010003,0
 HKR,Parameters,HbSec,0x00010003,60
-; pen-mode: PenMode 1 = HID Pen + HOST_CMD 0x7B 0x01; 2 = statistics only; 0 (default) = off. Takes effect after restart-device or reboot. NOCLOBBER.
-; PenEnable (pen-01) is not read by driver 1.0.0.52.
-HKR,Parameters,PenMode,0x00010003,0
+; 1.0.0.54: OffPollMs 50 = while the display is off the thread wakes 20 times a second, not 1000 (10..200; 0 = as 1.0.0.53). NOCLOBBER.
+HKR,Parameters,OffPollMs,0x00010003,50
+; 1.0.0.54: PalmReject 1 = a contact the firmware calls a palm goes out with confidence 0 (Windows drops it); 0 = as 1.0.0.53. NOCLOBBER.
+HKR,Parameters,PalmReject,0x00010003,1
+; pen-mode: PenMode 1 = HID pen + HOST_CMD 0x7B 0x01; 2 = counters only; 0 = off. Takes effect after restart-device or a reboot.
+; pen-sprint: PenEnable 0 = pen fully off (main switch); value absent in the driver = 1. Both are overwritten at installation
+;   (0x00010001): installing this version = pen on; to turn it off: reg add ...\Parameters /v PenEnable /d 0 + restart-device.
+HKR,Parameters,PenEnable,0x00010001,1
+HKR,Parameters,PenMode,0x00010001,1
 ; D2-2 (read only with PenMode 1/2): PenDock 0 Hall statistics, 1 "on magnet" filter on LOW, 2 on HIGH; PenBtn2 1 = b1 eraser;
 ; PenTilt bit0/bit1 = invert X/Y tilt sign. All 0 = behaviour of 1.0.0.51. NOCLOBBER.
 HKR,Parameters,PenDock,0x00010003,0

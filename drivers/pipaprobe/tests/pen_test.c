@@ -62,6 +62,11 @@ int main(void)
         }
         CK(PEN_F_INVERT == 0x08 && PEN_F_ERASER == 0x10);       /* usage order: Tip b0, Barrel b1, InRange b2, Invert b3, Eraser b4 */
         CK(PenModeFromReg(1) == PEN_MODE_HID && PenModeFromReg(7) == PEN_MODE_OFF);
+        /* pen-sprint: PenEnable above PenMode; only 1 lets PenMode decide, 0 and junk = off */
+        CK(PEN_ENABLE_DEF == 1UL);
+        CK(PenModeEffective(1, 1) == PEN_MODE_HID && PenModeEffective(1, 2) == PEN_MODE_WATCH && PenModeEffective(1, 0) == PEN_MODE_OFF);
+        CK(PenModeEffective(0, 1) == PEN_MODE_OFF && PenModeEffective(0, 2) == PEN_MODE_OFF);
+        CK(PenModeEffective(2, 1) == PEN_MODE_OFF && PenModeEffective(0xFFFFFFFFUL, 1) == PEN_MODE_OFF);
     }
 
     /* combined descriptor as in PrbEvtDeviceAdd: touch collection + pen collection; touch report = 62 bytes */
