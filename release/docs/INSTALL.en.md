@@ -1,5 +1,10 @@
 # pipa-woa v0.1 (DRAFT) - install from zero
 
+> [!WARNING]
+> **Draft, not available.** This text was written on 2026-12-21 for a planned version 0.1. There is no installer, no package
+> and no ready-made driver to download, so the steps below cannot be followed. It is kept as a record. Versions and results
+> in it are out of date: the current state is in the [project README](../../README.md).
+
 Windows 11 ARM64 on the Xiaomi Pad 6 ("pipa", SM8250), own drivers. This is a PRIVATE DRAFT: nothing here is published or supported.
 Test-signed drivers only. You use it at your own risk; read "Known risks" first.
 
@@ -19,7 +24,7 @@ Test-signed drivers only. You use it at your own risk; read "Known risks" first.
 9. **Rollback**: section 4 (and INSTALL-WINDOWS section 9).
 10. **Known issues** and what is not done: section 5.
 
-Facts below come from our own notes (private `notes/log.md`); anything not seen on the tablet is marked as unverified.
+Facts below come from our own notes (not in this repository); anything not seen on the tablet is marked as unverified.
 
 ## 0a. Backups (do them first)
 - Unlocking the bootloader wipes the tablet (see 0, item 1). Copy off everything you want to keep before you start.

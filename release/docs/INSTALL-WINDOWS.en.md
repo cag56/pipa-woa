@@ -1,5 +1,10 @@
 # Putting Windows 11 ARM64 on the Xiaomi Pad 6 (v0.1 DRAFT, PRIVATE)
 
+> [!WARNING]
+> **Draft, not available.** This text was written on 2026-12-21 for a planned version 0.1. There is no installer, no package
+> and no ready-made driver to download, so the steps below cannot be followed. It is kept as a record. Versions and results
+> in it are out of date: the current state is in the [project README](../../README.md).
+
 Status: private draft, written from our own records (hand-off documents and our `pipa-win.sh` script). **It describes what we did on our one tablet.
 It is not a tested guide for yours.** Several steps are marked "not documented". Read all of it, including the warnings, before you touch anything.
 Nothing here is supported. You can lose Android/Fedora and the data on the tablet.

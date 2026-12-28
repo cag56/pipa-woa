@@ -1,5 +1,11 @@
 # Windows 11 ARM64 на Xiaomi Pad 6 (v0.1 ЧЕРНЕТКА, ПРИВАТНО)
 
+> [!WARNING]
+> **Draft, not available.** Old Ukrainian text, kept as a record; the English file next to it says the same. There is no
+> installer and no package. The current state is in the [project README](../../README.md).
+>
+> **Чернетка, недоступно.** Старий текст, збережений як запис. Інсталятора й пакета немає.
+
 Статус: приватна чернетка за нашими записами (хендоффи й наш скрипт `pipa-win.sh`). **Вона описує, що ми робили на нашому єдиному планшеті.
 Це не перевірений посібник для вашого.** Кілька кроків позначено «не задокументовано». Прочитайте все, разом із попередженнями, до будь-яких дій.
 Підтримки немає. Ви можете втратити Android/Fedora і дані на планшеті.

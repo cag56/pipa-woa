@@ -1,5 +1,10 @@
 # Building the UEFI image r13a yourself (v0.1 DRAFT, PRIVATE)
 
+> [!WARNING]
+> **Draft, not available.** This text was written on 2026-12-21 for a planned version 0.1. There is no installer, no package
+> and no ready-made driver to download, so the steps below cannot be followed. It is kept as a record. Versions and results
+> in it are out of date: the current state is in the [project README](../../README.md).
+
 Status: private draft written from our own build records. Nothing here is published. We ship **no firmware image**: every pipa UEFI image
 contains Qualcomm/Xiaomi blobs inherited from the base. We would ship only a **patcher** (our DXE sources, our SSDT sources, `w2patch.py`,
 `acpicheck.py`) and you bring the base image yourself. Images are started with `fastboot boot` only (see INSTALL-WINDOWS, safeguards).
@@ -11,7 +16,7 @@ contains Qualcomm/Xiaomi blobs inherited from the base. We would ship only a **p
   (reference: github.com/RandomUx69/Port-Windows-11-Xiaomi-Pad-6). It is a Mu-Silicium/Mu-Qcom derivative (era Mu-Qcom 2.2-2.3, inferred from
   the contents, not from a label). Our records say: "no sources, release URL unknown".
 - Upstream repo and commit/tag of that base: **to be confirmed** (not recorded). Project: github.com/Project-Silicium/Mu-Silicium. Our private
-  mirror `cag56/Mu-Silicium-base` is only a copy for reading; its HEAD is not the commit the base was built from.
+  private mirror is only a copy for reading; its HEAD is not the commit the base was built from.
 - Three Mu-Silicium release images for pipa (`Mu-pipa.img` 2.2 sha `9bd1a70a...`, `Mu-pipa_6GB.img` / `Mu-pipa_8GB.img` 2.3) are in our
   archive, but our chain was **never built on them**. Whether `w2patch.py` accepts them (it needs the same FV layout) is **untested**. `w2patch.py`
   refuses a base whose hash differs from `--base-sha256`; with another base you must supply your own hash and judge the result with `acpicheck.py`
