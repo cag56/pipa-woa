@@ -2,7 +2,7 @@
 /*
  * l3sim.c -- host test of 3.0.0.46: the real pipapep_l3.h with stand-ins for the kernel.
  * The hardware page is an array; the stand-in READ logs the offsets; the stand-ins have no write (WRITE_REGISTER_* in the module = a build error), and the content of the page
- * is compared after every tick.
+ * is compared after every tick. Run by l3mut.py, which turns the wide names of the header into char strings for these stand-ins.
  */
 #include <stdint.h>
 #include <stdio.h>

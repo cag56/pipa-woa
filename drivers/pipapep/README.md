@@ -73,7 +73,7 @@ Diagnostics: `Pep_*`, `Se6_*`, `Rpmh_*`, `TsCap_*`, `Epss_*` values under the de
 `tools/rpmh_read.py` decodes the `Rpmh_*` values, `test/pep18read.py` the thermal ring.
 
 Host tests (Linux, gcc/cc + Python 3): `bash test/run.sh` builds the pure-logic headers into host simulators
-(`helptest`, `thrsim`, `tscapsim`, `l3sim`, `rpmhtest`, `rpmhdrv`, `epsssim`, `sstsim`, `bcmsim`, `slp0sim`) and runs the mutant checks (`pepboth.py`, `epssmut.py`,
+(`helptest`, `thrsim`, `tscapsim`, `l3sim`, `rpmhtest`, `rpmhdrv`, `epsssim`, `sstsim`, `bcmsim`, `slp0sim`) and runs the mutant checks (`pepboth.py`, `epssmut.py`, `l3mut.py`,
 `tscapmut.py`, `adspmut.py`): every mutant must be caught. `tools/gen_se6_rcg.py` regenerates `se6_rcg_tbl.h`.
 
 PPM structures and IDs were checked against `pepfx.h` from WDK 10.0.26100. cmd-db layout facts come from the public

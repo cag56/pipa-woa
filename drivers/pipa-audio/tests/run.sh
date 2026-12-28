@@ -7,8 +7,8 @@ F="-g -O1 -fshort-wchar -fno-strict-aliasing -Wall -Wno-unused -Wno-multichar -W
 clang $F -fsanitize=undefined -fno-sanitize=alignment -fno-sanitize-recover=all -o "$t/sound" "$N/sound_test.c"
 clang $F -Wl,--unresolved-symbols=ignore-all -no-pie -o "$t/apr" "$N/apr_test.c"
 for x in coldstart mic lockmode; do clang -w -fshort-wchar -o "$t/$x" "$N/${x}_test.c"; done
-clang -w -fshort-wchar -o "$t/soclock" "$N/../../pipa-common/tests/soclock_test.c"
+c=$N/../../pipa-common/tests; clang -w -fshort-wchar -pthread -I"$c/linux" -o "$t/soclock" "$c/soclock_test.c"   # linux/windows.h: the Win32 calls of the test on pthreads
 for x in sound apr coldstart mic lockmode soclock; do
-  if "$t/$x" > "$t/$x.txt" 2>&1; then echo "PASS $x: $(grep -ci '^ok' "$t/$x.txt") ok"; else echo "FAIL $x"; grep -E 'FAIL|RED' "$t/$x.txt" | head; bad=1; fi
+  if timeout 300 "$t/$x" > "$t/$x.txt" 2>&1; then echo "PASS $x: $(grep -ci '^ok' "$t/$x.txt") ok"; else echo "FAIL $x"; grep -E 'FAIL|RED' "$t/$x.txt" | head; bad=1; fi
 done
 exit $bad

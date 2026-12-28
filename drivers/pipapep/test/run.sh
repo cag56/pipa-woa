@@ -23,7 +23,7 @@ echo "helptest: 4 mutants caught"
 run sstsim -std=gnu99 -O1 -g -Wall -Wextra -Werror "${SAN[@]}"
 run bcmsim -std=gnu99 -O1 -g -Wall -Wextra -Werror -Wno-unused-function "${SAN[@]}"
 run slp0sim -std=gnu99 -O1 -g -Wall -Wextra -Werror "${SAN[@]}"
-run l3sim -std=gnu99 -O1 -g -Wall -Wextra -Wno-unused-function "${SAN[@]}"
+python3 -I "$T/l3mut.py"        # builds l3sim.c with the real header, then its mutants
 python3 -I "$T/adspmut.py" "$B/adsp"
 python3 -I "$T/epssmut.py" "$B/epss"
 python3 -I "$T/tscapmut.py" "$B/tscap"
