@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 /*
- * tscapsim.c — хост-тести модуля «TSENS-кап» pipapep 3.0.0.26 (NOTES.md §10.26). Тестує ТОЙ САМИЙ код, що в драйвері
- * (../peptscap.h). Не входить у збірку драйвера. Мутанти — tscapmut.py.
+ * tscapsim.c — host tests of the "TSENS cap" module of pipapep 3.0.0.26. Tests THE SAME code as the driver
+ * (../peptscap.h). Not part of the driver build. Mutants — tscapmut.py.
  *
  *   cc -std=c99 -O2 -Wall -Wextra -Wconversion -Werror -DTSC_CAP_ALLOWED=1 -o /tmp/tscapsim pipapep/test/tscapsim.c && /tmp/tscapsim
  *
- * Код виходу 0 — усі перевірки пройдено.
+ * Exit code 0 — all checks passed.
  */
 #include <stdio.h>
 #include <string.h>
@@ -16,7 +16,7 @@ static int gFail = 0, gChecks = 0;
                               printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static const unsigned int kRows[3] = { 17, 18, 21 };
-static const unsigned int kSafe[3] = { 13, 0, 0 };                 /* залізо 3.0.0.15: UEFI 13/0/0 */
+static const unsigned int kSafe[3] = { 13, 0, 0 };                 /* hardware 3.0.0.15: UEFI 13/0/0 */
 
 static TSC_CFG Def(void)
 {
@@ -32,7 +32,7 @@ static TSC_CFG Def(void)
 
 static unsigned int Raw(int deciC) { return ((unsigned int)deciC & 0xFFFu) | TSC_ST_VALID; }
 
-/* «кристал»: усі 14 датчиків справні й щотіку трохи змінюються */
+/* "die": all 14 sensors are valid and change slightly every tick */
 static void Die(unsigned int *raw, int s, int g, int p, unsigned int tick)
 {
     unsigned int n;
@@ -67,7 +67,7 @@ static void TestParse(void)
     r.Mode = 0xFFFFFFFFu; CHECK(TscMode(&r) == 0, "garbage mode -1");
     TscParse(&r, kRows, &c); CHECK((c.Rej & TSC_P_MODE) != 0, "mode garbage flagged");
 
-    /* межі 60..90 °C і порядок */
+    /* limits 60..90 °C and order */
     memset(&r, 0, sizeof(r));
     r.Have = TSC_P_T1 | TSC_P_T2;
     r.T1 = 600; r.T2 = 900; TscParse(&r, kRows, &c); CHECK(c.T1 == 600 && c.T2 == 900 && c.Rej == 0, "edge ok");
@@ -111,7 +111,7 @@ static void TestDecode(void)
     CHECK(TscDecode(0xFFFFFFFFu) == -1, "all ones decodes to -0.1 (caught as frozen)");
 }
 
-/* рівні, гістерезис, мінімальний час */
+/* levels, hysteresis, minimum time */
 static void TestLevels(void)
 {
     TSC_CFG c = Def();
@@ -129,26 +129,26 @@ static void TestLevels(void)
     for (k = 0; k < 100; k++) (void)TscDomStep(&c, &s, 751, 0);
     CHECK(s.Lvl == 2, "75.1 > T2-Hyst holds 2");
     for (k = 0; k < 9; k++) { (void)TscDomStep(&c, &s, 750, 0); CHECK(s.Lvl == 2, "min time"); }
-    (void)TscDomStep(&c, &s, 751, 0);                              /* зрив серії */
+    (void)TscDomStep(&c, &s, 751, 0);                              /* series broken */
     for (k = 0; k < 9; k++) { (void)TscDomStep(&c, &s, 750, 0); CHECK(s.Lvl == 2, "min time restarted"); }
     CHECK(TscDomStep(&c, &s, 750, 0) == 1 && s.Lvl == 1, "2 -> 1 after MinS");
     for (k = 0; k < 100; k++) (void)TscDomStep(&c, &s, 701, 0);
     CHECK(s.Lvl == 1, "70.1 holds 1");
     for (k = 0; k < 9; k++) { (void)TscDomStep(&c, &s, 700, 0); CHECK(s.Lvl == 1, "min time 1"); }
     CHECK(TscDomStep(&c, &s, 700, 0) == 1 && s.Lvl == 0, "1 -> 0");
-    /* одразу з 0 у 2; охолодження вниз лише по сходинці */
+    /* straight from 0 to 2; cooling down only one step at a time */
     (void)TscDomStep(&c, &s, 900, 0); CHECK(s.Lvl == 2, "0 -> 2 at once");
     for (k = 0; k < 10; k++) (void)TscDomStep(&c, &s, 300, 0);
     CHECK(s.Lvl == 1, "one level per MinS");
     for (k = 0; k < 9; k++) (void)TscDomStep(&c, &s, 300, 0);
     CHECK(s.Lvl == 1, "second level needs its own MinS");
     (void)TscDomStep(&c, &s, 300, 0); CHECK(s.Lvl == 0, "released");
-    /* пінг-понг 74/76 і 79/81 щосекунди: рівень не падає */
+    /* ping-pong 74/76 and 79/81 every second: the level does not drop */
     for (k = 0; k < 400; k++) { unsigned int p = s.Lvl; (void)TscDomStep(&c, &s, (k & 1) ? 810 : 740, 0); CHECK(s.Lvl >= p, "pingpong"); }
     CHECK(s.Lvl == 2, "pingpong at 2");
 }
 
-/* дірки у показах */
+/* holes in readings */
 static void TestHoles(void)
 {
     TSC_CFG c = Def();
@@ -168,7 +168,7 @@ static void TestHoles(void)
     for (k = 0; k < 9; k++) { (void)TscDomStep(&c, &s, 400, 0); CHECK(s.Fault == 1, "good run restarted by a hole"); }
     (void)TscDomStep(&c, &s, 400, 0); CHECK(s.Fault == 0 && s.Lvl == 2, "leaves fault through level 2");
 
-    /* дірка під час капу: не знімає, не підвищує; безпечний індекс 13 > Idx2=10 silver => лишається 10 */
+    /* hole during cap: does not release, does not raise; safe index 13 > Idx2=10 silver => stays 10 */
     TscDomInit(&s);
     (void)TscDomStep(&c, &s, 820, 0);
     for (k = 0; k < 9; k++) (void)TscDomStep(&c, &s, 500, 0);
@@ -181,7 +181,7 @@ static void TestHoles(void)
         CHECK(TscDomCap(&c, &s, 0, kSafe[0], kRows[0]) <= cap, "fault must not raise the cap");
     }
     CHECK(TscDomCap(&c, &s, 0, kSafe[0], kRows[0]) == 10, "silver keeps 10, not 13");
-    /* поганий тік, але справний датчик гарячий: підсилюємо одразу */
+    /* bad tick, but a valid sensor is hot: boost at once */
     TscDomInit(&s);
     (void)TscDomStep(&c, &s, 850, 1); CHECK(s.Lvl == 2 && s.Fault == 0, "escalate on a bad tick");
 }
@@ -194,13 +194,13 @@ static void TestSensors(void)
     unsigned int raw[TSC_SENS], k, n;
 
     TscSensInit(sn);
-    for (k = 0; k < 200; k++) {                                    /* тихий простій з шумом 0,1 — без хибних «застряг» */
+    for (k = 0; k < 200; k++) {                                    /* quiet idle with noise 0.1 — no false "stuck" */
         Die(raw, 360, 365, 370, k);
         TscSensStep(&c, sn, raw, &o);
         CHECK(o.BadMask == 0 && o.Frozen == 0 && !o.Bad[0] && !o.Bad[1] && !o.Bad[2], "idle ok");
     }
     CHECK(o.T[0] == 360 && o.T[1] == 365 && o.T[2] == 369, "per-domain max %d %d %d", o.T[0], o.T[1], o.T[2]);
-    /* домени: датчик лише свого домену; GPU/aoss не враховуються */
+    /* domains: only the domain's own sensor; GPU/aoss are not counted */
     for (n = 0; n < TSC_SENS; n++) {
         unsigned int d;
         Die(raw, 360, 365, 370, 1000 + n);
@@ -208,7 +208,7 @@ static void TestSensors(void)
         TscSensStep(&c, sn, raw, &o);
         for (d = 0; d < 3; d++) CHECK((o.T[d] == 900) == (gTscDomOf[n] == d), "sensor %u domain %u", n, d);
     }
-    /* невалідний / поза межами */
+    /* invalid / out of range */
     Die(raw, 360, 365, 370, 2000); raw[10] = 900; TscSensStep(&c, sn, raw, &o);
     CHECK(o.BadMask == (1u << 10) && o.Bad[2] && !o.Bad[0] && !o.Bad[1] && o.T[2] != TSC_NONE, "invalid 10 => only prime bad");
     Die(raw, 360, 365, 370, 2001); raw[3] = Raw(1300); TscSensStep(&c, sn, raw, &o);
@@ -218,7 +218,7 @@ static void TestSensors(void)
     memset(raw, 0, sizeof(raw)); TscSensStep(&c, sn, raw, &o);
     CHECK(o.Bad[0] && o.Bad[1] && o.Bad[2] && o.T[0] == TSC_NONE && o.BadMask == 0x7FFEu, "all holes");
 
-    /* застряг: №7 стоїть на 45.0, решта гріється */
+    /* stuck: #7 stays at 45.0, the rest heat up */
     TscSensInit(sn);
     for (k = 0; k < 200; k++) {
         int t = 400 + (int)k * 3;
@@ -230,7 +230,7 @@ static void TestSensors(void)
     }
     Die(raw, 990, 990, 990, 1); TscSensStep(&c, sn, raw, &o);
     CHECK(o.StuckMask == 0 && !o.Bad[1], "sensor revived");
-    /* дірка посеред застрягання не скидає історію */
+    /* a hole in the middle of sticking does not reset the history */
     TscSensInit(sn);
     for (k = 0; k < 80; k++) {
         Die(raw, 400 + (int)k * 3, 400, 400, k);
@@ -238,25 +238,25 @@ static void TestSensors(void)
         TscSensStep(&c, sn, raw, &o);
     }
     CHECK((o.StuckMask & (1u << 7)) != 0, "holes do not heal a stuck sensor");
-    /* стоїть рівно, але й решта майже не рухається => не «застряг» */
+    /* stays exactly, but the rest barely move too => not "stuck" */
     TscSensInit(sn);
     for (k = 0; k < 300; k++) { Die(raw, 400, 400, 400, k); raw[7] = Raw(400); TscSensStep(&c, sn, raw, &o); }
     CHECK(o.StuckMask == 0 && o.Frozen == 0, "quiet die is not stuck");
-    /* застряглий гарячий датчик не послаблює максимум */
+    /* a stuck hot sensor does not weaken the maximum */
     TscSensInit(sn);
     for (k = 0; k < 100; k++) { Die(raw, 400, 400 + (int)k, 400, k); raw[8] = Raw(850); TscSensStep(&c, sn, raw, &o); }
     CHECK(o.T[1] == 850 && (o.StuckMask & (1u << 8)), "stuck hot sensor still counts");
-    /* завмер увесь контролер */
+    /* the whole controller froze */
     TscSensInit(sn);
     Die(raw, 500, 600, 700, 0);
     for (k = 0; k <= 60; k++) { TscSensStep(&c, sn, raw, &o); CHECK(o.Frozen == (k >= 60 ? 1u : 0u), "frozen k=%u", k); }
     CHECK(o.Bad[0] && o.Bad[1] && o.Bad[2], "frozen => all domains bad");
-    for (n = 0; n < TSC_SENS; n++) raw[n] = 0xFFFFFFFFu;           /* шина повертає одиниці */
+    for (n = 0; n < TSC_SENS; n++) raw[n] = 0xFFFFFFFFu;           /* the bus returns ones */
     for (k = 0; k <= 61; k++) TscSensStep(&c, sn, raw, &o);
     CHECK(o.Frozen == 1, "all ones => frozen");
 }
 
-/* два домени незалежні: gold гарячий, silver холодний, prime без датчика */
+/* two domains are independent: gold hot, silver cold, prime without a sensor */
 static void TestDomains(void)
 {
     TSC_CFG c = Def();
@@ -278,7 +278,7 @@ static void TestDomains(void)
     CHECK(s[2].Lvl == 0 && s[2].Fault == 1, "prime fault");
     CHECK(TscDomCap(&c, &s[0], 0, 13, 17) == TSC_NOCAP && TscDomCap(&c, &s[1], 1, 0, 18) == 7 &&
           TscDomCap(&c, &s[2], 2, 0, 21) == 0, "caps");
-    /* silver 76 => 1, gold остигає і знімається, prime вилікувався через рівень 2 */
+    /* silver 76 => 1, gold cools down and is released, prime recovered through level 2 */
     for (k = 0; k < 45; k++) {
         Die(raw, 761, 500, 500, 100 + k);
         TscSensStep(&c, sn, raw, &o);
@@ -317,7 +317,7 @@ static void TestReadback(void)
     CHECK(TscRbStep(&run, TSC_RB_OK) == 0 && run == 0, "ok resets");
 }
 
-/* модель PepApplyDomain/PepDomCap: кап лише обмежує згори, після зняття запит повертається до бажання ядра */
+/* model of PepApplyDomain/PepDomCap: cap only limits from above, after release the request returns to the kernel's want */
 static unsigned int Apply(unsigned int want, unsigned int maxIdx, unsigned int oldCap, unsigned int tsc)
 {
     unsigned int cap = maxIdx;
@@ -337,7 +337,7 @@ static void TestRollbackAndFuzz(void)
 
     TscSensInit(sn);
     for (d = 0; d < 3; d++) { TscDomInit(&s[d]); prev[d] = TSC_NOCAP; }
-    for (k = 0; k < 40; k++) {                                     /* гаряче 10 с, потім холодно: до капу 17 -> 7 -> 17 */
+    for (k = 0; k < 40; k++) {                                     /* hot 10 s, then cold: up to cap 17 -> 7 -> 17 */
         Die(raw, 500, k < 10 ? 850 : 500, 500, k);
         TscSensStep(&c, sn, raw, &o);
         (void)TscDomStep(&c, &s[1], o.T[1], o.Bad[1]);
@@ -349,13 +349,13 @@ static void TestRollbackAndFuzz(void)
     CHECK(Apply(3, 17, TSC_NOCAP, 7) == 3, "cap never raises a lower request");
     CHECK(Apply(17, 17, 2, 7) == 2 && Apply(17, 5, TSC_NOCAP, 7) == 5, "never loosens other caps");
 
-    /* фаз: інваріанти. (1) стеля зростає лише на справному тіку; (2) T >= T2 справного датчика => стеля <= Idx2 */
+    /* phases: invariants. (1) ceiling rises only on a valid tick; (2) T >= T2 of a valid sensor => ceiling <= Idx2 */
     TscSensInit(sn);
     for (d = 0; d < 3; d++) TscDomInit(&s[d]);
     for (k = 0; k < 200000; k++) {
         for (n = 0; n < TSC_SENS; n++) {
             rng = rng * 1103515245u + 12345u;
-            if (((rng >> 16) & 63u) == 0) raw[n] = rng;            /* сміття */
+            if (((rng >> 16) & 63u) == 0) raw[n] = rng;            /* garbage */
             else raw[n] = Raw((int)(500 + ((k / 64u) % 8u) * 50u + ((rng >> 20) & 15u)));
         }
         TscSensStep(&c, sn, raw, &o);
@@ -371,7 +371,7 @@ static void TestRollbackAndFuzz(void)
     }
 }
 
-/* очікувана таблиця L (gExpL0..2) проти частот Linux cpufreq sysfs на цьому планшеті: формула src/L*19,2 МГц */
+/* expected L table (gExpL0..2) against Linux cpufreq sysfs frequencies on this tablet: formula src/L*19.2 MHz */
 static void TestLut(void)
 {
     static const unsigned char l0[17] = { 15, 21, 27, 32, 36, 41, 46, 51, 56, 61, 65, 70, 74, 79, 84, 89, 94 };

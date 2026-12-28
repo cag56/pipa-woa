@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: MIT
 /*
- * adspsim.c -- хост-модель модуля 4 «ADSP rails» (3.0.0.30, NOTES §10.28, §10.30): фейкові cmd-db, MSGRAM + AOP, IPCC SEND_ID, TCS0 APPS
- * DRV2. Перша половина -- чиста логіка ../pepadsp.h; друга -- ТОЙ САМИЙ ../pipapep_adsp.h із заглушками WDK (реєстр -- таблиця,
- * що переживає «бут»; відображення -- вказівники, які світ переводить назад у фізичні адреси).
- * Світ має ВЛАСНИЙ білий список за фізичними адресами (не PaWlOk): будь-який доступ поза ним, запис у відображення «лише
- * читання», запис у TCS під час транзакції, тригер без режиму -- порушення (gViol), тест падає.
+ * adspsim.c -- host model of module 4 "ADSP rails" (3.0.0.30): fake cmd-db, MSGRAM + AOP, IPCC SEND_ID, TCS0 APPS
+ * DRV2. The first half is the pure logic ../pepadsp.h; the second is the SAME ../pipapep_adsp.h with stand-ins for the WDK (the registry is a table
+ * that survives a "boot"; mappings are pointers which the world turns back into physical addresses).
+ * The world has its OWN whitelist by physical address (not PaWlOk): any access outside it, a write to a "read only"
+ * mapping, a write to the TCS during a transaction, a trigger without the mode is a violation (gViol) and the test fails.
  *
- *   cc -std=gnu99 -O1 -Wall -Wextra -Wno-unused-function -DADSP_WR_ALLOWED=1 -o adspsim adspsim.c && ./adspsim   # усе
- *   cc ... -o adspoff adspsim.c && ./adspoff                                # як драйвер: режими 2/3 лише dry / без pepif
- *   cc ... -DADSP_WR_ALLOWED=1 -DADSP_BUILD_C -o adspc adspsim.c            # як збірка бута C: лише ключ тесту, сервісу немає
- *   cc ... -DADSP_WR_ALLOWED=1 -DADSP_BUILD_E -o adspe adspsim.c            # лише ключ сервісу, самоперевірки немає
- *   cc -fsyntax-only -DADSP_WR_ALLOWED=1 -DADSP_NO_KEYS adspsim.c           # МАЄ не зібратись (#error: дозвіл без ключа)
- * У збірці без дозволу заглушок WRITE_REGISTER_ULONG і PAGE_READWRITE немає взагалі: будь-яке звернення до них у
- * pipapep_adsp.h поза #if ADSP_WR_ALLOWED -- помилка компіляції.
- * Запуск разом з мутантами: adspmut.py. Не входить у драйвер.
+ *   cc -std=gnu99 -O1 -Wall -Wextra -Wno-unused-function -DADSP_WR_ALLOWED=1 -o adspsim adspsim.c && ./adspsim   # everything
+ *   cc ... -o adspoff adspsim.c && ./adspoff                                # like the driver: modes 2/3 only dry / without pepif
+ *   cc ... -DADSP_WR_ALLOWED=1 -DADSP_BUILD_C -o adspc adspsim.c            # like the build for boot C: only the test key, no service
+ *   cc ... -DADSP_WR_ALLOWED=1 -DADSP_BUILD_E -o adspe adspsim.c            # only the service key, no self test
+ *   cc -fsyntax-only -DADSP_WR_ALLOWED=1 -DADSP_NO_KEYS adspsim.c           # MUST NOT compile (#error: permission without a key)
+ * A build without the permission has no stand-ins WRITE_REGISTER_ULONG and PAGE_READWRITE at all: any use of them in
+ * pipapep_adsp.h outside #if ADSP_WR_ALLOWED is a compile error.
+ * Run together with the mutants: adspmut.py. Not part of the driver.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,7 +21,7 @@
 #include <wchar.h>
 #include <setjmp.h>
 
-/* ================================================================== світ */
+/* ================================================================== the world */
 #define W_DB    0x80860000u
 #define W_MS    0x0C300000u
 #define W_IPCC  0x0040800Cu
@@ -33,13 +33,13 @@
 #define TRIG    (1u << 24)
 #define COMPL   (1u << 16)
 #define ISSUED  (1u << 8)
-#define LCX_A   0x00030030u                                  /* як на pipa (dry 5.12): lcx.lvl 0x30030, lmx.lvl 0x30040 */
+#define LCX_A   0x00030030u                                  /* as on pipa (dry, 5 Dec): lcx.lvl 0x30030, lmx.lvl 0x30040 */
 #define LMX_A   0x00030040u
 
 static unsigned char gDb[0x20000];
 static unsigned int gMs[0x100], gT[16], gRscId, gRscCfg;
 static unsigned long long gUs;
-static struct { unsigned int pa, val; } gWl[1024];           /* усі записи, що дійшли до світу */
+static struct { unsigned int pa, val; } gWl[1024];           /* all writes that reached the world */
 static unsigned int gWlN, gRdN, gViol, gKickN, gCloseN, gMsgN, gTxN;
 static char gViolWhy[96];
 static char gMsg[8][65];
@@ -48,11 +48,11 @@ static unsigned int gAopDead, gTxnUs, gTxnDead, gStaleClr, gIrqLatch, gLag, gCor
 static unsigned int gBusy, gLagOff, gLagOld, gLagN, gCurA, gCurD, gBusyLag;
 static unsigned long long gTxnEnd, gTxnStart;
 static void (*gOnFirstWr)(void);
-static unsigned int gNoCompl;                                /* 1 => транзакція завершується з IRQ_STATUS b0, але БЕЗ COMPL у CMD_STATUS */
-static unsigned int gNoIdle;                                /* 1 => STATUS після транзакції лишається не-idle (b0 = 0) */
-static unsigned int gNoIrq;                                  /* 1 => транзакція завершується БЕЗ IRQ_STATUS b0 (COMPL є) */
-static unsigned int gMsgLagUs, gMsgPend;                     /* AOP забирає повідомлення із затримкою (діагностика: час ack) */
-static unsigned int gMsgLate;                                /* AOP дійшов до скриньки, а довжина вже 0: повідомлення знято, не виконано */
+static unsigned int gNoCompl;                                /* 1 => a transaction ends with IRQ_STATUS b0 but WITHOUT COMPL in CMD_STATUS */
+static unsigned int gNoIdle;                                /* 1 => STATUS stays not idle after a transaction (b0 = 0) */
+static unsigned int gNoIrq;                                  /* 1 => a transaction ends WITHOUT IRQ_STATUS b0 (COMPL is there) */
+static unsigned int gMsgLagUs, gMsgPend;                     /* the AOP takes a message late (diagnostics: time of the ack) */
+static unsigned int gMsgLate;                                /* the AOP reached the mailbox and the length is already 0: the message was taken back, not carried out */
 static unsigned long long gMsgAt;
 static void AopMsg(unsigned int len);
 
@@ -68,7 +68,7 @@ static void Adv(void)
     if (gMsgPend && gUs >= gMsgAt) {
         gMsgPend = 0;
         if (gMs[BoxOff() / 4] != 0) AopMsg(gMs[BoxOff() / 4]);
-        else gMsgLate++;                                     /* відправник зняв повідомлення (довжина 0) до того, як AOP його прочитав */
+        else gMsgLate++;                                     /* the sender took the message back (length 0) before the AOP read it */
     }
     if (gBusy && !gTxnDead && gUs >= gTxnEnd) {
         gBusy = 0;
@@ -80,7 +80,7 @@ static void Adv(void)
     }
 }
 
-/* Незалежний білий список за фізичною адресою. */
+/* An independent whitelist by physical address. */
 static int WAllowed(unsigned int pa, int wr)
 {
     unsigned int o;
@@ -118,7 +118,7 @@ static int WorldRd(unsigned int pa, unsigned int *v)
     o = pa - W_TCS;
     if (gLagN && o == gLagOff) { gLagN--; *v = gLagOld; return 1; }
     *v = gT[o / 4];
-    if (o == 0x18 && gBusy && gUs < gTxnStart + gBusyLag) *v = 1;   /* STATUS ще не встиг показати «зайнято» */
+    if (o == 0x18 && gBusy && gUs < gTxnStart + gBusyLag) *v = 1;   /* STATUS has not shown "busy" yet */
     return 1;
 }
 
@@ -204,10 +204,10 @@ static int WorldWr(unsigned int pa, unsigned int val)
 static void Put16(unsigned char *p, unsigned int v) { p[0] = (unsigned char)v; p[1] = (unsigned char)(v >> 8); }
 static void Put32(unsigned char *p, unsigned int v) { Put16(p, v & 0xFFFF); Put16(p + 2, v >> 16); }
 
-static const unsigned short kLcx[8] = { 0, 16, 48, 64, 128, 192, 256, 384 };      /* верх -- індекс 7 (vlvl 384) */
-static const unsigned short kLmx[6] = { 0, 48, 64, 128, 256, 416 };               /* верх -- індекс 5 */
+static const unsigned short kLcx[8] = { 0, 16, 48, 64, 128, 192, 256, 384 };      /* the top is index 7 (vlvl 384) */
+static const unsigned short kLmx[6] = { 0, 48, 64, 128, 256, 416 };               /* the top is index 5 */
 
-/* cmd-db: заголовок ARC (slv 3) з cx/mx/lcx/lmx і VRM (slv 4) з smpa4. Aux рейок доповнено нулями до 16 рівнів. */
+/* cmd-db: an ARC header (slv 3) with cx/mx/lcx/lmx and a VRM one (slv 4) with smpa4. The aux of the rails is padded with zeros to 16 levels. */
 #define DB_NO_LMX   1u
 #define DB_DUP_DIFF 2u
 #define DB_SAME_A   4u
@@ -250,7 +250,7 @@ static void BuildDb(unsigned int f, const unsigned short *lcx, unsigned int nl, 
 #define Q_UP   1
 #define Q_PART 2
 #define Q_FOREIGN 3
-#define Q_PIPA 4                                             /* як показав dry на pipa: ULINK = UP, решта 7 слів стану DOWN */
+#define Q_PIPA 4                                             /* as dry showed on pipa: ULINK = UP, the other 7 state words DOWN */
 static void WorldReset(int q)
 {
     memset(gMs, 0, sizeof(gMs));
@@ -277,7 +277,7 @@ static int gFail, gChecks;
                            printf("\n"); } } while (0)
 #define NOVIOL() CHECK(gViol == 0, "world violation: %s (%u)", gViolWhy, gViol)
 
-/* ================================================================== 1. чиста логіка */
+/* ================================================================== 1. pure logic */
 #include "../pepadsp.h"
 
 static const unsigned int kBase[PA_W_N] = { W_DB, W_MS, W_IPCC, W_TCS, W_RSC };
@@ -291,14 +291,14 @@ static unsigned int gHdr[36];
 static RPDB_REC gRec[RPDB_REC_MAX];
 static PA_ST S;
 
-static void Start(int q, unsigned int live)                  /* світ + екземпляр із рейками й RSC */
+static void Start(int q, unsigned int live)                  /* the world + an instance with rails and RSC */
 {
     WorldReset(q);
     PaInit(&S, &kIo, live);
     CHECK(PaRailsScan(&S, gHdr, gRec) == 1, "rails scan");
     CHECK(PaRscCheck(&S) == 1, "rsc check");
 }
-static unsigned int WrIn(unsigned int lo, unsigned int n)    /* записів у світ у діапазоні [lo, lo + n) */
+static unsigned int WrIn(unsigned int lo, unsigned int n)    /* writes to the world in the range [lo, lo + n) */
 {
     unsigned int i, c = 0;
     for (i = 0; i < gWlN && i < 1024; i++) if (gWl[i].pa >= lo && gWl[i].pa - lo < n) c++;
@@ -306,7 +306,7 @@ static unsigned int WrIn(unsigned int lo, unsigned int n)    /* записів �
 }
 static unsigned int QWr(void) { return WrIn(W_MS, 0x400) + WrIn(W_IPCC, 4); }
 static unsigned int TWr(void) { return WrIn(W_TCS, 0x40); }
-static void UpAll(unsigned int live)                         /* on + голос top/top від ADSP */
+static void UpAll(unsigned int live)                         /* on + vote top/top from the ADSP */
 {
     Start(Q_FREE, live);
     CHECK(PaLoad(&S, 0, 1, 0) == PA_R_OK, "load on");
@@ -342,7 +342,7 @@ static void TestWhitelist(void)
         }
     }
     CHECK(PA_CMDDB_PHYS == W_DB && PA_MSGRAM_PHYS == W_MS && PA_IPCC_SEND == W_IPCC && PA_TCS_PHYS == W_TCS && PA_RSC_PHYS == W_RSC, "bases");
-    /* спроба поза списком через PaRd/PaWr: світ її не бачить, засувка */
+    /* an attempt outside the list through PaRd/PaWr: the world does not see it, latch */
     PaInit(&S, &kIo, 1);
     CHECK(PaWr(&S, PA_W_TCS, PA_T_IRQ_EN, 1) == 0 && S.P.ErrAll == PA_E_WL && gWlN == 0, "bad write refused before the world");
     CHECK(PaWr(&S, PA_W_IPCC, 0, 0) == 0 && gWlN == 0, "latched: nothing more is written");
@@ -382,15 +382,15 @@ static void TestLevels(void)
             CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) != PA_R_OK && gWlN == 0, "bad cmd-db %u: vote must not write", i);
         }
     }
-    PaInit(&S, &kIo, 1);                                     /* PaRailSet сам (без RpDbScan): чужий слейв, адреса, прапорець */
+    PaInit(&S, &kIo, 1);                                     /* PaRailSet alone (without RpDbScan): foreign slave, address, flag */
     CHECK(PaRailSet(&S, 0, 1, LCX_A, a, 32) == 1 && S.P.RTop[0] == 15, "rail set");
     CHECK(PaRailSet(&S, 0, 1, 0x40080u, a, 32) == 0 && S.P.RCnt[0] == 0, "VRM address is not a rail");
     CHECK(PaRailSet(&S, 0, 1, LCX_A + 2, a, 32) == 0 && PaRailSet(&S, 0, 1, 0, a, 32) == 0 && PaRailSet(&S, 0, 0, LCX_A, a, 32) == 0, "bad address / unusable");
     WorldReset(Q_FREE);
-    BuildDb(0, kLcx, 8, 31);                                 /* непарна довжина aux */
+    BuildDb(0, kLcx, 8, 31);                                 /* odd length of the aux */
     PaInit(&S, &kIo, 1);
     CHECK(PaRailsScan(&S, gHdr, gRec) == 0 && S.P.RCnt[0] == 0, "odd aux length");
-    gDb[4] = 0;                                              /* не cmd-db */
+    gDb[4] = 0;                                              /* not a cmd-db */
     PaInit(&S, &kIo, 1);
     CHECK(PaRailsScan(&S, gHdr, gRec) == 0 && S.P.DbRc == RPDB_E_MAGIC, "bad magic");
     NOVIOL();
@@ -402,7 +402,7 @@ static void TestRsc(void)
     unsigned int i;
     for (i = 0; i < 4; i++) {
         WorldReset(Q_FREE);
-        if (i < 3) gRscId = id[i]; else gRscCfg = 16u << 27;  /* у DRV2 жодного TCS */
+        if (i < 3) gRscId = id[i]; else gRscCfg = 16u << 27;  /* DRV2 has no TCS */
         PaInit(&S, &kIo, 1);
         (void)PaRailsScan(&S, gHdr, gRec);
         CHECK(PaRscCheck(&S) == 0 && S.P.ErrT == PA_E_RSC, "rsc case %u accepted", i);
@@ -479,7 +479,7 @@ static void TestHappy(void)
           WrIn(W_TCS + 0x08, 4) == 8, "IRQ_CLEAR: one per transaction (the completion bit is always latched)");
     NOVIOL();
 
-    /* дескриптор як на pipa (ULINK = UP, решта DOWN) => «вільно» => той самий повний handshake, що й з нулями */
+    /* descriptor as on pipa (ULINK = UP, the rest DOWN) => "free" => the same full handshake as with zeros */
     Start(Q_PIPA, 1);
     CHECK(PaLoad(&S, PA_CL_ADSP, 1, 0) == PA_R_OK && S.P.QState == PA_QS_FREE && S.P.QOpen == 1 && S.P.QStep == 4 && S.P.QLoad == 1, "pipa descriptor: full handshake");
     ok = 1;
@@ -493,7 +493,7 @@ static void TestHappy(void)
     CHECK(gWl[41].pa == W_MS + 0x100 && gWl[41].val == 64 && gWl[42].pa == W_IPCC && gWl[42].val == 0 && gMs[0x100 / 4] == 0, "off: length, kick, AOP took it");
     NOVIOL();
 
-    /* «усі UP»: без дозволу -- відмова без записів; з дозволом -- без handshake */
+    /* "all UP": without the permission a refusal without writes; with it -- no handshake */
     Start(Q_UP, 1);
     CHECK(PaLoad(&S, 0, 1, 0) == PA_R_FAIL && S.P.ErrQ == PA_E_QSTATE && gWlN == 0, "all-UP channel refused without AdspUpOk");
     Start(Q_UP, 1);
@@ -501,7 +501,7 @@ static void TestHappy(void)
     NOVIOL();
 }
 
-/* Після Drop/Load нічого не має змінитись у світі. */
+/* After Drop/Load nothing may change in the world. */
 #define QUIET(expr, res, what) do { unsigned int w0_ = gWlN; unsigned int r_ = (expr); \
         CHECK(r_ == (res) && gWlN == w0_, "%s: rc %u, %u world writes", what, r_, gWlN - w0_); } while (0)
 
@@ -509,7 +509,7 @@ static void TestDrop(void)
 {
     unsigned int w0, r;
 
-    /* без піна: Drop -- лише голоси; off -- окремо */
+    /* no pin: Drop -- only the votes; off -- separately */
     UpAll(1);
     w0 = gWlN;
     CHECK(PaDrop(&S, 0, PA_DR_PREAUTH) == PA_R_OK && gTxN == 4 && gTx[2].data == 0 && gTx[3].data == 0, "preauth drop");
@@ -519,23 +519,23 @@ static void TestDrop(void)
     QUIET(PaLoad(&S, 0, 0, 0), PA_R_OK, "second off is a no-op");
     NOVIOL();
 
-    /* пін: PREAUTH, off, автозняття -- відмова без записів */
+    /* pin: PREAUTH, off, automatic release -- refused without writes */
     UpAll(1);
     CHECK(PaPin(&S, 0) == PA_R_OK && PaPin(&S, 2) == PA_R_ARG, "pin");
     QUIET(PaDrop(&S, 0, PA_DR_PREAUTH), PA_R_PIN, "Drop(PREAUTH) under pin");
     QUIET(PaLoad(&S, 0, 0, 0), PA_R_PIN, "load off under pin");
     QUIET((PaAutoDrop(&S), 0u), 0u, "auto drop under pin");
     CHECK(S.P.Hw[0] == 7 && S.P.QLoad == 1 && S.P.PinSkipN == 4, "still voted and on (%u)", S.P.PinSkipN);
-    /* AUTH_DENIED: пін знято, голоси; off -- окремо і тепер дозволений */
+    /* AUTH_DENIED: pin removed, votes; off -- separately and now allowed */
     w0 = gMsgN;
     CHECK(PaDrop(&S, 0, PA_DR_AUTHFAIL) == PA_R_OK && gTxN == 4 && gTx[3].data == 0 && gMsgN == w0 && S.P.Pin == 0, "authfail drop");
     CHECK(PaLoad(&S, 0, 0, 0) == PA_R_OK && gMsgN == 2, "off after AUTH_DENIED");
     NOVIOL();
 
-    /* TIMEOUT / UNSURE: нічого не знято, далі заборонено все, крім HANDOVER */
+    /* TIMEOUT / UNSURE: nothing released, from then on everything but HANDOVER is forbidden */
     for (r = PA_DR_TIMEOUT; r <= PA_DR_UNSURE; r++) {
         UpAll(1);
-        if (r == PA_DR_TIMEOUT) (void)PaPin(&S, 0);          /* UNSURE -- навіть без попереднього піна */
+        if (r == PA_DR_TIMEOUT) (void)PaPin(&S, 0);          /* UNSURE -- even without a pin before */
         QUIET(PaDrop(&S, 0, r), PA_R_KEPT, "Drop(TIMEOUT/UNSURE) keeps everything");
         QUIET(PaDrop(&S, 0, PA_DR_AUTHFAIL), PA_R_PIN, "AUTHFAIL after hold");
         QUIET(PaDrop(&S, 0, PA_DR_PREAUTH), PA_R_PIN, "PREAUTH after hold");
@@ -545,7 +545,7 @@ static void TestDrop(void)
         NOVIOL();
     }
 
-    /* HANDOVER: лише голоси; load_state on до вимкнення */
+    /* HANDOVER: only the votes; load_state on until shutdown */
     UpAll(1);
     (void)PaPin(&S, 0);
     w0 = QWr();
@@ -557,7 +557,7 @@ static void TestDrop(void)
     CHECK(S.P.QLoad == 1, "load_state stays on");
     NOVIOL();
 
-    /* автозняття без піна: голоси, потім off */
+    /* automatic release without a pin: votes, then off */
     UpAll(1);
     PaAutoDrop(&S);
     CHECK(gTxN == 4 && gTx[2].data == 0 && gTx[3].data == 0 && gMsgN == 2 && strstr(gMsg[1], "val: off}") != NULL && S.P.QLoad == 2,
@@ -582,15 +582,15 @@ static void TestDry(void)
     static PA_ST L;
     unsigned int i, ok = 1, rd;
 
-    Start(Q_FREE, 1);                                        /* еталон: живий прогін */
+    Start(Q_FREE, 1);                                        /* reference: a live run */
     CHECK(PaLoad(&S, 0, 1, 0) == PA_R_OK && PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_OK, "live reference");
     L = S;
     {
         static struct { unsigned int pa, val; } ref[64];
         unsigned int n = 0, k;
-        for (k = 0; k < gWlN && k < 64; k++) if (gWl[k].pa != W_TCS + 0x08) { ref[n].pa = gWl[k].pa; ref[n++].val = gWl[k].val; }   /* IRQ_CLEAR живого прогону плану не входить: його пише лише прибирання після IRQ_STATUS */
+        for (k = 0; k < gWlN && k < 64; k++) if (gWl[k].pa != W_TCS + 0x08) { ref[n].pa = gWl[k].pa; ref[n++].val = gWl[k].val; }   /* the IRQ_CLEAR of the live run is not in the plan: only the clean-up after IRQ_STATUS writes it */
         WorldReset(Q_FREE);
-        gT[13] = 0x00030010u; gT[14] = 0x000000C0u;          /* залишок попередньої команди в TCS0 cmd0 (ADDR / DATA) */
+        gT[13] = 0x00030010u; gT[14] = 0x000000C0u;          /* rest of the previous command in TCS0 cmd0 (ADDR / DATA) */
         PaInit(&S, &kIo, 0);
         (void)PaRailsScan(&S, gHdr, gRec);
         rd = gRdN;
@@ -623,18 +623,18 @@ static void TestDry(void)
     PaDryPlan(&S, 1);
     CHECK(PaDryClean(&S.P, 1) == 1 && PaDryClean(&S.P, 0) == 0 && gWlN == 0, "all-UP is clean only with UpOk");
     WorldReset(Q_FREE);
-    gT[7] = 2;                                               /* TCS0 не порожній */
+    gT[7] = 2;                                               /* TCS0 not empty */
     PaInit(&S, &kIo, 0);
     (void)PaRailsScan(&S, gHdr, gRec);
     PaDryPlan(&S, 0);
     CHECK(PaDryClean(&S.P, 0) == 0 && S.P.ErrT == PA_E_TBUSY, "busy TCS in dry");
-    WorldReset(Q_FREE);                                      /* хибна версія RSC: до TCS не торкаємось і заради залишку */
+    WorldReset(Q_FREE);                                      /* wrong RSC version: the TCS is not touched, not even for the rest */
     gRscId = 0x00030000u; gT[13] = 0x1234;
     PaInit(&S, &kIo, 0);
     (void)PaRailsScan(&S, gHdr, gRec);
     PaDryPlan(&S, 0);
     CHECK(S.P.RscOk == 0 && S.P.TPreAddr == 0 && S.P.NRd[PA_W_TCS] == 0, "wrong RSC major: no TCS read at all (%u)", S.P.NRd[PA_W_TCS]);
-    Start(Q_FREE, 1);                                        /* живий екземпляр залишок не читає: послідовність читань без змін */
+    Start(Q_FREE, 1);                                        /* a live instance does not read the rest: the sequence of reads is unchanged */
     gT[13] = 0x1234;
     PaDryPlan(&S, 0);
     CHECK(S.P.TPreAddr == 0 && S.P.TPreData == 0, "live instance: leftover fields stay 0");
@@ -647,13 +647,13 @@ static void TestDry(void)
     NOVIOL();
 }
 
-/* ---- діагностика бута C (NOTES §10.28.5a): IRQ_EN, STATUS при тайм-ауті, кільце, пізні читання, ack QMP; усе ЛИШЕ читання ---- */
+/* ---- diagnostics of boot C: IRQ_EN, STATUS on a time-out, ring, late reads, QMP ack; all ONLY reads ---- */
 static void TestDiag(void)
 {
     static PA_ST D;
     unsigned int i, w0, nwr, nrd;
 
-    /* 1. IRQ_EN у TPre (live) і в кільці; тип/час/CMD_STATUS/STATUS/результат кожної транзакції */
+    /* 1. IRQ_EN in TPre (live) and in the ring; kind/time/CMD_STATUS/STATUS/result of every transaction */
     WorldReset(Q_FREE);
     gT[0] = 3;
     PaInit(&S, &kIo, 1);
@@ -668,7 +668,7 @@ static void TestDiag(void)
     CHECK(S.P.TLateOn == 0 && S.P.TTmoSt == 0 && S.P.TTmoOp == 0, "diag: no timeout, no late arming");
     NOVIOL();
 
-    /* 1b. IRQ_EN у dry (+ ring у dry, жодного запису) */
+    /* 1b. IRQ_EN in dry (+ ring in dry, not a single write) */
     WorldReset(Q_FREE);
     gT[0] = 3;
     PaInit(&S, &kIo, 0);
@@ -679,26 +679,26 @@ static void TestDiag(void)
           S.P.Ring[2].IrqEn == 3 && S.P.Ring[0].Res == 0 && S.P.Ring[1].Res == 0 && S.P.QAckMs == 0, "diag: dry ring");
     CHECK((S.P.Ring[1].CmdSt & COMPL) == 0 && (S.P.Ring[1].St & 1u) == 1, "diag: dry ring holds the pre-write snapshot");
     NOVIOL();
-    WorldReset(Q_FREE);                                      /* IRQ_EN не входить у критерій TBUSY */
+    WorldReset(Q_FREE);                                      /* IRQ_EN is not part of the TBUSY test */
     gT[0] = 0xFFFFFFFFu;
     PaInit(&S, &kIo, 1);
     (void)PaRailsScan(&S, gHdr, gRec);
     (void)PaRscCheck(&S);
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_OK && S.P.TIrqEn == 0xFFFFFFFFu && WrIn(W_TCS + 0x00, 4) == 0, "diag: IRQ_EN never gates and is never written");
 
-    /* 2. STATUS у мить тайм-ауту окремо від ErrVal; тип і час; кільце */
+    /* 2. STATUS at the moment of the time-out apart from ErrVal; kind and time; ring */
     WorldReset(Q_FREE);
     PaInit(&S, &kIo, 1);
     (void)PaRailsScan(&S, gHdr, gRec);
     (void)PaRscCheck(&S);
     gTxnDead = 1;
-    gBusyLag = 1000000;                                      /* STATUS показує 1 всю мить тайм-ауту; CMD_STATUS = ISSUED */
+    gBusyLag = 1000000;                                      /* STATUS shows 1 at the moment of the time-out; CMD_STATUS = ISSUED */
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_FAIL && S.P.ErrT == PA_E_TTMO, "diag: timeout");
     CHECK(S.P.ErrVal == ISSUED && S.P.TTmoSt == 1 && S.P.TTmoOp == PA_RT_LCX && S.P.TLateOn == 1 && S.P.TTmoMs >= 1100u && S.P.TTmoMs < 1110u,
           "diag: ErrVal %x TTmoSt %x TTmoOp %u TTmoMs %u", S.P.ErrVal, S.P.TTmoSt, S.P.TTmoOp, S.P.TTmoMs);
     CHECK(S.P.RingN == 1 && S.P.Ring[0].Type == PA_RT_LCX && S.P.Ring[0].Res == PA_E_TTMO && S.P.Ring[0].CmdSt == ISSUED && S.P.Ring[0].St == 1 &&
           S.P.Ring[0].Aux >= 400u, "diag: timeout in the ring (%u polls)", S.P.Ring[0].Aux);
-    {                                                        /* LMX: тип у TTmoOp */
+    {                                                        /* LMX: the kind in TTmoOp */
         static PA_ST M;
         Start(Q_FREE, 1);
         gTxnUs = 300;
@@ -710,21 +710,21 @@ static void TestDiag(void)
     }
     NOVIOL();
 
-    /* 2b. основний сигнал -- IRQ_STATUS b0 (TG 2793): COMPL/STATUS лише в журнал; розбіжності -- окремі стани */
-    Start(Q_FREE, 1);                                        /* IRQ_STATUS = 1, COMPL = 0 => успіх */
+    /* 2b. the main sign is IRQ_STATUS b0: COMPL/STATUS only go to the log; differences are separate states */
+    Start(Q_FREE, 1);                                        /* IRQ_STATUS = 1, COMPL = 0 => success */
     gNoCompl = 1;
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_OK && S.P.ErrT == 0 && S.P.RingN == 2, "diag: IRQ_ST b0 without COMPL completes");
     CHECK(S.P.Ring[0].Irq == 1 && S.P.Ring[0].CmdSt == ISSUED && (S.P.Ring[0].St & 1u) == 1 && S.P.Ring[0].Res == 0, "diag: state IRQ=1 COMPL=0 in the ring");
     NOVIOL();
-    /* 2c. умова завершення: IRQ (основна) / COMPL (запасна, лише якщо у TPre COMPL = 0) / тайм-аут; TDoneBy, TComplStale, Ring */
-    Start(Q_FREE, 1);                                        /* IRQ-гілка: IRQ_STATUS b0 = 1 (COMPL теж є); друга транзакція бачить старий COMPL і чекає PA_T_STALE_US */
+    /* 2c. condition of the end: IRQ (main) / COMPL (spare, only if COMPL = 0 in TPre) / time-out; TDoneBy, TComplStale, Ring */
+    Start(Q_FREE, 1);                                        /* IRQ branch: IRQ_STATUS b0 = 1 (COMPL is there too); the second transaction sees the old COMPL and waits PA_T_STALE_US */
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_OK && S.P.TDoneBy == PA_DB_IRQ && S.P.TComplStale == 1 && S.P.RingN == 2 &&
           S.P.RingBy[0] == PA_DB_IRQ && S.P.RingBy[1] == PA_DB_IRQ, "done-by IRQ branch (%u)", S.P.TDoneBy);
     CHECK(S.P.Ring[0].Aux >= 1u && S.P.Ring[1].Aux == 0u && S.P.TStaleN == 1, "stale COMPL waits PA_T_STALE_US before the first poll (polls %u / %u)", S.P.Ring[0].Aux, S.P.Ring[1].Aux);
-    Start(Q_FREE, 1);                                        /* IRQ-гілка при IRQ = 1, COMPL = 0 */
+    Start(Q_FREE, 1);                                        /* IRQ branch with IRQ = 1, COMPL = 0 */
     gNoCompl = 1;
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_OK && S.P.TDoneBy == PA_DB_IRQ && S.P.TComplStale == 0 && S.P.RingBy[0] == PA_DB_IRQ, "done-by IRQ without COMPL");
-    Start(Q_FREE, 1);                                        /* COMPL-гілка: одна транзакція, IRQ не приходить, COMPL приходить, STATUS idle, у TPre COMPL = 0 */
+    Start(Q_FREE, 1);                                        /* COMPL branch: one transaction, no IRQ, COMPL comes, STATUS idle, COMPL = 0 in TPre */
     gNoIrq = 1;
     CHECK(PaTcsSend(&S, PA_RT_LCX, S.P.RAddr[0], S.P.Agg[0]) == 1 && S.P.ErrT == 0 && S.P.TDoneBy == PA_DB_COMPL && S.P.TComplStale == 0 && S.P.TLateOn == 0 &&
           S.P.RingN == 1 && S.P.RingBy[0] == PA_DB_COMPL && S.P.Ring[0].Irq == 0 && (S.P.Ring[0].CmdSt & COMPL) != 0 && S.P.Ring[0].Res == 0 &&
@@ -735,35 +735,35 @@ static void TestDiag(void)
           S.P.Ring[1].Irq == 0 && (S.P.Ring[1].CmdSt & COMPL) != 0,
           "stale COMPL (TPre COMPL = 1), no IRQ => timeout, COMPL branch off (done %u stale %u)", S.P.TDoneBy, S.P.TComplStale);
     NOVIOL();
-    Start(Q_FREE, 1);                                        /* COMPL без idle: STATUS не idle, IRQ немає => тайм-аут, а не COMPL */
+    Start(Q_FREE, 1);                                        /* COMPL without idle: STATUS not idle, no IRQ => time-out and not COMPL */
     gNoIrq = 1;
     gNoIdle = 1;
     CHECK(PaTcsSend(&S, PA_RT_LCX, S.P.RAddr[0], S.P.Agg[0]) == 0 && S.P.ErrT == PA_E_TTMO && S.P.TDoneBy == PA_DB_TMO && S.P.TComplStale == 0 && (S.P.ErrVal & COMPL) != 0 &&
           S.P.TTmoSt == 0 && S.P.TTmoMs - 1000u >= PA_T_TMO_MS && S.P.Ring[0].St == 0 && S.P.Ring[0].CmdSt == (ISSUED | COMPL),
           "COMPL without idle is a timeout (ErrVal %x TTmoSt %x)", S.P.ErrVal, S.P.TTmoSt);
-    Start(Q_FREE, 1);                                        /* IRQ має пріоритет над запасною ознакою навіть при старому COMPL і не-idle */
+    Start(Q_FREE, 1);                                        /* the IRQ goes before the spare sign even with an old COMPL and not idle */
     gNoIdle = 1;
     CHECK(PaTcsSend(&S, PA_RT_LCX, S.P.RAddr[0], S.P.Agg[0]) == 1 && S.P.TDoneBy == PA_DB_IRQ, "IRQ wins without idle");
-    Start(Q_FREE, 1);                                        /* не приходить нічого */
+    Start(Q_FREE, 1);                                        /* nothing comes */
     gTxnDead = 1;
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_FAIL && S.P.ErrT == PA_E_TTMO && S.P.TDoneBy == PA_DB_TMO && S.P.TComplStale == 0 &&
           S.P.TTmoIrq == 0 && S.P.ErrVal == ISSUED && S.P.RingBy[0] == PA_DB_TMO && S.P.TTmoMs - 1000u >= PA_T_TMO_MS && S.P.TTmoMs - 1000u < 120u,
           "nothing arrives: timeout (done %u)", S.P.TDoneBy);
-    Start(Q_FREE, 1);                                        /* QMP-запис кільця: TDoneBy = 0; TBUSY до тригера: TDoneBy = 0 */
+    Start(Q_FREE, 1);                                        /* QMP record of the ring: TDoneBy = 0; TBUSY before the trigger: TDoneBy = 0 */
     CHECK(PaLoad(&S, 0, 1, 0) == PA_R_OK && S.P.RingBy[0] == 0 && S.P.TDoneBy == 0, "QMP ring entry has no done-by");
     Start(Q_FREE, 1);
     gT[1] = 1;
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_FAIL && S.P.ErrT == PA_E_TBUSY && S.P.TDoneBy == 0 && S.P.RingBy[0] == 0, "TBUSY: nothing awaited");
     NOVIOL();
-    Start(Q_FREE, 1);                                        /* IRQ_STATUS b1 (не b0) на тайм-ауті: TTmoIrq і Ring.Irq несуть сире значення */
+    Start(Q_FREE, 1);                                        /* IRQ_STATUS b1 (not b0) on a time-out: TTmoIrq and Ring.Irq carry the raw value */
     gTxnDead = 1;
     gT[1] = 2;
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_FAIL && S.P.ErrT == PA_E_TTMO && S.P.TTmoIrq == 2 && S.P.Ring[0].Irq == 2, "diag: raw IRQ_STATUS %x at the timeout", S.P.TTmoIrq);
-    Start(Q_FREE, 1);                                        /* I/O-відмова всередині транзакції: Res = 0x80 | ErrAll */
+    Start(Q_FREE, 1);                                        /* I/O refused inside a transaction: Res = 0x80 | ErrAll */
     gRdFailAt = gRdN + 1;
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_FAIL && S.P.ErrAll == PA_E_IO && S.P.RingN == 1 && S.P.Ring[0].Res == (0x80u | PA_E_IO), "diag: I/O refusal in the ring (%x)", S.P.Ring[0].Res);
     gRdFailAt = 0;
-    Start(Q_FREE, 1);                                        /* IRQ_STATUS до тригера => TBUSY, транзакції немає */
+    Start(Q_FREE, 1);                                        /* IRQ_STATUS before the trigger => TBUSY, no transaction */
     gT[1] = 1;
     gT[15] = 0x5A5u;
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_FAIL && S.P.ErrT == PA_E_TBUSY && gTxN == 0 && TWr() == 0 && S.P.Ring[0].Irq == 1 && S.P.Ring[0].Res == PA_E_TBUSY,
@@ -771,7 +771,7 @@ static void TestDiag(void)
     CHECK(S.P.Ring[0].CmdSt == 0x5A5u && S.P.Ring[0].St == gT[6] && S.P.Ring[0].Aux == 0, "diag: TBUSY ring keeps the pre-write CMD_STATUS %x / STATUS %x", S.P.Ring[0].CmdSt, S.P.Ring[0].St);
     gViol = 0;
 
-    /* 3. пізні читання +1/+10/+60 с: лише читання, незалежно від засувки */
+    /* 3. late reads +1/+10/+60 s: only reads, whatever the latch says */
     Start(Q_FREE, 1);
     gT[0] = 3;
     gTxnDead = 1;
@@ -784,13 +784,13 @@ static void TestDiag(void)
     nwr = S.P.NWr[PA_W_TCS] + S.P.NWr[PA_W_MSGRAM] + S.P.NWr[PA_W_IPCC];
     nrd = S.P.NRd[PA_W_TCS];
     gT[6] = 0x5; gT[15] = ISSUED | COMPL; gT[1] = 1;
-    gUs += 600000;                                           /* ~+1.1 с */
+    gUs += 600000;                                           /* ~+1.1 s */
     CHECK(PaLateDue(&S) == 1 && PaLate(&S) == 1 && S.P.TLateN == 1, "diag: first late read");
     CHECK(S.P.TLate[0][0] == 0x5 && S.P.TLate[0][1] == (ISSUED | COMPL) && S.P.TLate[0][2] == 1 && S.P.TLateMs[0] >= 1000u && S.P.TLateMs[0] < 1200u,
           "diag: late[0] %x %x %x at %u", S.P.TLate[0][0], S.P.TLate[0][1], S.P.TLate[0][2], S.P.TLateMs[0]);
     CHECK(PaLate(&S) == 0 && S.P.TLateN == 1, "diag: the second is not due yet");
     gT[6] = 0x9; gT[15] = COMPL; gT[1] = 0;
-    gUs += 5000000;                                          /* ~+6.1 с: друге ще не пора (ні PaLate, ні PaLateDue) */
+    gUs += 5000000;                                          /* ~+6.1 s: the second one is not due yet (neither PaLate nor PaLateDue) */
     CHECK(PaLateDue(&S) == 0 && PaLate(&S) == 0 && S.P.TLateN == 1, "diag: +6 s is not +10 s");
     gUs += 4000000;
     CHECK(PaLate(&S) == 1 && S.P.TLateN == 2 && S.P.TLate[1][0] == 9 && S.P.TLate[1][1] == COMPL && S.P.TLate[1][2] == 0 && S.P.TLateMs[1] >= 10000u,
@@ -806,7 +806,7 @@ static void TestDiag(void)
     CHECK(gWlN == w0 && S.P.NWr[PA_W_TCS] + S.P.NWr[PA_W_MSGRAM] + S.P.NWr[PA_W_IPCC] == nwr && S.P.NRd[PA_W_TCS] == nrd + 9 && gT[5] == (EN | TRIG),
           "diag: late reads wrote nothing (%u writes, %u reads)", gWlN - w0, S.P.NRd[PA_W_TCS] - nrd);
     NOVIOL();
-    {                                                        /* ErrAll гасить пізні читання; PaRd проти білого списку */
+    {                                                        /* ErrAll stops the late reads; PaRd against the whitelist */
         D = S;
         D.P.TLateN = 0;
         D.P.ErrAll = PA_E_IO;
@@ -818,7 +818,7 @@ static void TestDiag(void)
         gRdFailAt = 0;
     }
 
-    /* 4. кільце: фіксований розмір, останні PA_RING_N з RingN транзакцій */
+    /* 4. ring: fixed size, the last PA_RING_N of RingN transactions */
     Start(Q_FREE, 1);
     gTxnUs = 300;
     for (i = 0; i < 3; i++) {
@@ -828,7 +828,7 @@ static void TestDiag(void)
     CHECK(S.P.Ring[3].Ms > S.P.Ring[0].Ms && S.P.Ring[4].Ms < S.P.Ring[0].Ms && S.P.Ring[7].Ms < S.P.Ring[0].Ms, "diag: wrapped slots hold newer transactions");
     NOVIOL();
 
-    /* 5. QMP: запис кільця і час ack */
+    /* 5. QMP: ring record and time of the ack */
     Start(Q_FREE, 1);
     gMsgLagUs = 5000;
     CHECK(PaLoad(&S, 0, 1, 0) == PA_R_OK && S.P.RingN == 1 && S.P.Ring[0].Type == PA_RT_QON && S.P.Ring[0].Res == 0 && S.P.Ring[0].Ms >= 1000u && S.P.Ring[0].Ms < 1100u,
@@ -837,7 +837,7 @@ static void TestDiag(void)
     gMsgLagUs = 0;
     CHECK(PaLoad(&S, 0, 0, 0) == PA_R_OK && S.P.RingN == 2 && S.P.Ring[1].Type == PA_RT_QOFF && S.P.QAckMs == 0 && S.P.Ring[1].Aux == 0, "diag: instant ack => 0 ms");
     NOVIOL();
-    Start(Q_FREE, 1);                                        /* AOP не забирає: тайм-аут QMP, ack = скільки чекали */
+    Start(Q_FREE, 1);                                        /* the AOP does not take it: QMP time-out, ack = how long we waited */
     CHECK(PaQmpOpen(&S, 0) == 1, "diag: open");
     gAopDead = 8;
     CHECK(PaQmpSend(&S, 1) == 0 && S.P.ErrQ == PA_E_QTMO_MSG && S.P.RingN == 1 && S.P.Ring[0].Type == PA_RT_QON && S.P.Ring[0].Res == PA_E_QTMO_MSG &&
@@ -849,7 +849,7 @@ static void TestQmpFail(void)
 {
     unsigned int step, t0;
 
-    for (step = 1; step <= 3; step++) {                      /* AOP мовчить на кроці handshake */
+    for (step = 1; step <= 3; step++) {                      /* the AOP is silent at a handshake step */
         Start(Q_FREE, 1);
         gAopDead = 1u << (step - 1);
         t0 = SimNow(0);
@@ -860,7 +860,7 @@ static void TestQmpFail(void)
         CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_OK, "QMP latch does not block the rails");
         NOVIOL();
     }
-    Start(Q_FREE, 1);                                        /* AOP не забирає повідомлення */
+    Start(Q_FREE, 1);                                        /* the AOP does not take the message */
     gAopDead = 8;
     CHECK(PaLoad(&S, 0, 1, 0) == PA_R_FAIL && S.P.ErrQ == PA_E_QTMO_MSG && S.P.QLoad == 0 && S.P.QMsgN == 0, "message timeout");
     CHECK(gMs[0x100 / 4] == 0 && gWlN == 26 && gWl[25].pa == W_MS + 0x100 && gWl[25].val == 0 && gKickN == 4 && gWl[24].pa == W_IPCC &&
@@ -868,7 +868,7 @@ static void TestQmpFail(void)
     QUIET(PaLoad(&S, 0, 1, 0), PA_R_FAIL, "latched after a message timeout");
     QUIET(PaLoad(&S, 0, 0, 0), PA_R_OK, "off without on: nothing");
     NOVIOL();
-    Start(Q_FREE, 1);                                        /* AOP повільний: дійшов до скриньки після тайм-ауту -- повідомлення вже знято */
+    Start(Q_FREE, 1);                                        /* a slow AOP: it reached the mailbox after the time-out -- the message was already taken back */
     CHECK(PaQmpOpen(&S, 0) == 1, "open");
     gMsgLagUs = 2500000;
     CHECK(PaQmpSend(&S, 1) == 0 && S.P.ErrQ == PA_E_QTMO_MSG && gMs[0x100 / 4] == 0 && gMsgN == 0 && gMsgLate == 0, "slow AOP: timeout, message withdrawn");
@@ -876,10 +876,10 @@ static void TestQmpFail(void)
     CHECK(gMsgN == 0 && gMsgLate == 1 && S.P.QLoad == 0, "slow AOP: finds an empty box, the withdrawn 'on' is never executed (%u)", gMsgN);
     QUIET(PaLoad(&S, 0, 0, 0), PA_R_OK, "nothing to take off after a withdrawn on");
     NOVIOL();
-    Start(Q_FREE, 1);                                        /* відмова I/O під час очікування -- не тайм-аут: скриньку не чіпаємо */
+    Start(Q_FREE, 1);                                        /* I/O refused during the wait is no time-out: the mailbox is not touched */
     CHECK(PaQmpOpen(&S, 0) == 1, "open");
     gAopDead = 8;
-    gRdFailAt = gRdN + 15 + 1 + 1 + 5;                       /* знімок, довжина, зворотне читання, 5-те опитування */
+    gRdFailAt = gRdN + 15 + 1 + 1 + 5;                       /* snapshot, length, read-back, 5th poll */
     CHECK(PaQmpSend(&S, 1) == 0 && S.P.ErrAll == PA_E_IO && S.P.ErrQ == 0 && gMs[0x100 / 4] == 64 && gWlN == 7 + 18, "I/O failure while waiting: box left as is (%u)", gWlN);
     gViol = 0;
 
@@ -896,12 +896,12 @@ static void TestQmpFail(void)
     QUIET(PaLoad(&S, 0, 1, 1), PA_R_FAIL, "bad magic");
     NOVIOL();
 
-    Start(Q_FREE, 1);                                        /* зворотне читання */
+    Start(Q_FREE, 1);                                        /* read-back */
     gCorruptPa = W_MS + 0x24;
     CHECK(PaLoad(&S, 0, 1, 0) == PA_R_FAIL && S.P.ErrQ == PA_E_RB && gWlN == 2 && gKickN == 0, "readback mismatch: nothing more, no kick");
     NOVIOL();
 
-    Start(Q_FREE, 1);                                        /* дескриптор змінився після відкриття */
+    Start(Q_FREE, 1);                                        /* the descriptor changed after the opening */
     CHECK(PaQmpOpen(&S, 0) == 1, "open");
     gMs[0x38 / 4] = 0x200;
     QUIET((unsigned int)PaQmpSend(&S, 1), 0u, "geometry changed");
@@ -917,9 +917,9 @@ static void TestQmpFail(void)
     gMs[0x100 / 4] = 4;
     QUIET((unsigned int)PaQmpSend(&S, 1), 0u, "box busy at send");
     CHECK(S.P.ErrQ == PA_E_QBUSY, "busy latch");
-    gViol = 0;                                               /* світ із зіпсованим дескриптором сам не модель */
+    gViol = 0;                                               /* a world with a broken descriptor is no model itself */
 
-    Start(Q_FREE, 1);                                        /* відмова введення-виведення */
+    Start(Q_FREE, 1);                                        /* input/output refused */
     gRdFailAt = gRdN + 5;
     CHECK(PaLoad(&S, 0, 1, 0) == PA_R_FAIL && S.P.ErrAll == PA_E_IO, "io refusal");
     gRdFailAt = 0;
@@ -940,7 +940,7 @@ static void TestTcsFail(void)
         CHECK(S.P.ErrT == PA_E_TBUSY && S.P.Lvl[0][0] == 0, "precheck %u", i);
         gViol = 0;
     }
-    Start(Q_FREE, 1);                                        /* немає COMPL: TCS не чіпаємо */
+    Start(Q_FREE, 1);                                        /* no COMPL: the TCS is not touched */
     gTxnDead = 1;
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_FAIL && S.P.ErrT == PA_E_TTMO, "tcs timeout");
     CHECK(gT[5] == (EN | TRIG) && gT[7] == 1 && gWlN == 7 && S.P.Hw[0] == PA_HW_NONE && S.P.Lvl[0][0] == 0, "no cleanup after a timeout");
@@ -949,46 +949,46 @@ static void TestTcsFail(void)
     CHECK(PaLoad(&S, 0, 1, 0) == PA_R_OK, "TCS latch does not block QMP");
     NOVIOL();
 
-    Start(Q_FREE, 1);                                        /* lcx пройшов, lmx завис */
+    Start(Q_FREE, 1);                                        /* lcx passed, lmx hung */
     gTxnUs = 300;
     CHECK(PaVote(&S, 1, 2, 0) == PA_R_OK && gTxN == 1, "lcx only");
     gTxnDead = 1;
     CHECK(PaVote(&S, 1, 2, 3) == PA_R_FAIL && S.P.Hw[0] == 2 && S.P.Hw[1] == PA_HW_NONE && S.P.Lvl[1][1] == 0, "second rail fails");
     NOVIOL();
 
-    Start(Q_FREE, 1);                                        /* повільна рейка в межах стелі */
+    Start(Q_FREE, 1);                                        /* a slow rail within the limit */
     gTxnUs = 60000;
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_OK && gTxN == 2 && S.P.TPolls > 100, "60 ms transaction (%u polls)", S.P.TPolls);
     gTxnUs = 150000;
     CHECK(PaDrop(&S, 0, PA_DR_PREAUTH) == PA_R_FAIL && S.P.ErrT == PA_E_TTMO, "150 ms is over the ceiling");
     NOVIOL();
 
-    Start(Q_FREE, 1);                                        /* старий COMPL не скидається тригером */
+    Start(Q_FREE, 1);                                        /* the old COMPL is not cleared by the trigger */
     gStaleClr = 0;
     gTxnUs = 3000;
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_OK && gTxN == 2 && S.P.TStaleN == 1, "stale COMPL: no cleanup in flight (%u)", S.P.TStaleN);
     NOVIOL();
-    gTxnUs = 8000;                                           /* довше за PA_T_STALE_US: рятує STATUS «зайнято» */
+    gTxnUs = 8000;                                           /* longer than PA_T_STALE_US: STATUS "busy" saves us */
     CHECK(PaDrop(&S, 0, PA_DR_PREAUTH) == PA_R_OK && gTxN == 4 && S.P.TStaleN == 3, "stale COMPL, 8 ms transaction");
     NOVIOL();
-    gTxnUs = 3000;                                           /* STATUS запізнюється: рятує пауза PA_T_STALE_US */
+    gTxnUs = 3000;                                           /* STATUS comes late: the pause PA_T_STALE_US saves us */
     gBusyLag = 1000;
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_OK && gTxN == 6, "stale COMPL, late busy status");
     NOVIOL();
 
-    Start(Q_FREE, 1);                                        /* STATUS запізнюється, COMPL свіжий: чекаємо саме COMPL */
+    Start(Q_FREE, 1);                                        /* STATUS comes late, COMPL is fresh: we wait for COMPL */
     gBusyLag = 1000;
     gTxnUs = 3000;
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_OK && gTxN == 2, "late busy status, fresh COMPL");
     NOVIOL();
 
-    Start(Q_FREE, 1);                                        /* регістр «доходить» не одразу */
+    Start(Q_FREE, 1);                                        /* the register "arrives" with a delay */
     gLag = 3;
     CHECK(PaVote(&S, 0, PA_LVL_TOP, PA_LVL_TOP) == PA_R_OK && gTxN == 2, "lagging readback");
     gLag = 0;
     NOVIOL();
 
-    for (i = 0; i < 3; i++) {                                /* зворотне читання до тригера */
+    for (i = 0; i < 3; i++) {                                /* read-back before the trigger */
         static const unsigned int off[3] = { 0x34, 0x38, 0x1C };
         Start(Q_FREE, 1);
         gCorruptPa = W_TCS + off[i];
@@ -1006,7 +1006,7 @@ static void TestTcsFail(void)
     NOVIOL();
 }
 
-/* ================================================================== 2. драйвер: pipapep_adsp.h із заглушками WDK */
+/* ================================================================== 2. the driver: pipapep_adsp.h with stand-ins for the WDK */
 typedef unsigned int ULONG, *PULONG;
 typedef unsigned short USHORT;
 typedef int LONG, NTSTATUS;
@@ -1044,9 +1044,9 @@ typedef struct { struct { struct { const GUID *InterfaceType; USHORT Size, Versi
 #define REG_DWORD 4
 #define POOL_FLAG_NON_PAGED 1
 #define PAGE_READONLY 2
-#define M_RW 4                                               /* значення PAGE_READWRITE для світу */
+#define M_RW 4                                               /* the value of PAGE_READWRITE for the world */
 #if ADSP_WR_ALLOWED
-#define PAGE_READWRITE M_RW                                  /* без дозволу макроса немає: звернення до нього не компілюється */
+#define PAGE_READWRITE M_RW                                  /* without the permission there is no macro: using it does not compile */
 #endif
 #define PAGE_NOCACHE 0x200
 #define PASSIVE_LEVEL 0
@@ -1071,9 +1071,9 @@ static jmp_buf gJb;
 #define IsEqualGUID(a, b) (memcmp((a), (b), sizeof(GUID)) == 0)
 #define RtlZeroMemory(p, n) memset((p), 0, (n))
 
-static struct { wchar_t n[32]; ULONG v; } gReg[24];          /* Parameters (переживає бут) */
+static struct { wchar_t n[32]; ULONG v; } gReg[24];          /* Parameters (survives a boot) */
 static ULONG gRegN;
-static const wchar_t *gFailName;                             /* це значення не пишеться на диск */
+static const wchar_t *gFailName;                             /* this value is not written to the disk */
 static int gRegWr, gPuts, gPools, gSehAt, gRegRd, gRamHit, gMapFail, gIrql, gMxDepth, gMxBad;
 static int gPendAtMap, gKeyAtWr, gPendAtWr;
 static LONG64 gNow, gDrvStart;
@@ -1081,7 +1081,7 @@ static volatile LONG gFlushNow, gFailSafe, gClean, gNoMmio;
 static ULONG gRpMode, gEpsMode;
 static struct { unsigned int pa, n, prot, live; unsigned char *p; } gMapT[64];
 static unsigned int gMapN, gMapLive, gRoWr, gIpccMaps, gRwMaps;
-static void (*gOnLock)(void);                                /* «інший потік» устиг узяти gAdMx першим: виконується перед захопленням */
+static void (*gOnLock)(void);                                /* "another thread" took gAdMx first: runs before the lock is taken */
 static unsigned int gHookN;
 
 static ULONG *RegF(const wchar_t *n, int add)
@@ -1112,7 +1112,7 @@ static NTSTATUS PepParamPutEx(PCWSTR n, ULONG t, const VOID *b, ULONG l, BOOLEAN
     return 0;
 }
 static NTSTATUS PepParamPut(PCWSTR n, ULONG t, const VOID *b, ULONG l) { return PepParamPutEx(n, t, b, l, FALSE); }
-static int gDiPutN;                                          /* 3.0.0.30: скільки разів записано Adsp_DiSt і останнє значення */
+static int gDiPutN;                                          /* 3.0.0.30: how often Adsp_DiSt was written and its last value */
 static ULONG gDiPutV;
 static VOID PutU(WDFKEY k, PCWSTR n, ULONG v) { (void)k; gPuts++; if (wcscmp(n, L"Adsp_DiSt") == 0) { gDiPutN++; gDiPutV = v; } }
 static VOID PutB(WDFKEY k, PCWSTR n, const VOID *b, ULONG l) { (void)k; (void)n; (void)b; (void)l; gPuts++; }
@@ -1123,13 +1123,13 @@ static VOID KeInitializeMutex(KMUTEX *m, ULONG l) { (void)l; m->locked = 0; }
 static NTSTATUS KeWaitForSingleObject(KMUTEX *m, int a, int b, int c, PVOID d)
 {
     (void)a; (void)b; (void)c; (void)d;
-    if (gOnLock && m->locked == 0) {                         /* наш потік уже пройшов перевірки без замка і чекає; інший працює і відпускає */
+    if (gOnLock && m->locked == 0) {                         /* our thread has passed the checks without the lock and waits; the other one works and releases */
         void (*f)(void) = gOnLock;
         gOnLock = NULL;
         gHookN++;
         f();
     }
-    if (m->locked++ != 0) gMxBad++;                          /* у моделі один потік: вкладене захоплення -- помилка коду */
+    if (m->locked++ != 0) gMxBad++;                          /* the model has one thread: a nested lock is a bug in the code */
     gMxDepth++;
     return 0;
 }
@@ -1146,7 +1146,7 @@ static PVOID MmMapIoSpaceEx(PHYSICAL_ADDRESS pa, size_t n, ULONG prot)
     if (!((a == W_DB && n == 0x20000) || ((a == W_MS || a == W_RSC || a == (W_IPCC & ~0xFFFu)) && n == 0x1000))) Viol("map of a foreign range");
     if (!(prot & PAGE_NOCACHE)) Viol("cached map");
     if (a == W_DB && (prot & M_RW)) Viol("cmd-db mapped writable");
-    {                                                        /* заборонені адреси не потрапляють і в межі відображених сторінок */
+    {                                                        /* the forbidden addresses are not even inside the mapped pages */
         static const unsigned int forb[3][2] = { { 0x03DA0000u, 4 }, { 0x03DA2000u, 0x6000 }, { 0x0B295500u, 4 } };
         unsigned int k;
         for (k = 0; k < 3; k++) if (a < forb[k][0] + forb[k][1] && forb[k][0] < a + (unsigned int)n) Viol("map covers a forbidden address");
@@ -1187,7 +1187,7 @@ static ULONG READ_REGISTER_ULONG(volatile ULONG *p)
     if (MapFind(p, &pa, &prot)) (void)WorldRd(pa, &v);
     return v;
 }
-#if ADSP_WR_ALLOWED                                          /* без дозволу заглушки запису немає: драйвер не має на що послатись */
+#if ADSP_WR_ALLOWED                                          /* without the permission there is no stand-in for a write: the driver has nothing to refer to */
 static VOID WRITE_REGISTER_ULONG(volatile ULONG *p, ULONG v)
 {
     unsigned int pa, prot;
@@ -1198,9 +1198,9 @@ static VOID WRITE_REGISTER_ULONG(volatile ULONG *p, ULONG v)
 }
 #endif
 
-/* Ключі: у драйвері вони приходять лише ззовні (у git їх немає), тут -- тестові. T_KEY / S_KEY -- те, що тест кладе в реєстр;
- * ADSP_*_KEY -- те, з чим зібрано «драйвер». Варіанти: обидва ключі (типово), ADSP_BUILD_C -- лише ключ тесту (як збірка бута C),
- * ADSP_BUILD_E -- лише ключ сервісу, ADSP_NO_KEYS -- жодного (з дозволом на запис не має компілюватись). */
+/* Keys: the driver gets them only from outside (they are not in git), here they are test keys. T_KEY / S_KEY -- what the test puts into the registry;
+ * ADSP_*_KEY -- what the "driver" was built with. Variants: both keys (default), ADSP_BUILD_C -- only the test key (as the build for boot C),
+ * ADSP_BUILD_E -- only the service key, ADSP_NO_KEYS -- none (must not compile with the permission to write). */
 #define T_KEY 0x0A0A0A0AUL
 #define S_KEY 0x0B0B0B0BUL
 #if defined(ADSP_NO_KEYS)
@@ -1213,15 +1213,15 @@ static VOID WRITE_REGISTER_ULONG(volatile ULONG *p, ULONG v)
 #define ADSP_SVC_KEY S_KEY
 #endif
 
-/* 3.0.0.30: AdDeviceAdd. Заглушка WdfDeviceCreateDeviceInterface є ЛИШЕ в «збірці E» (дозвіл + ключ сервісу): у типовій збірці і
- * збірці бута C будь-яке звернення до неї в pipapep_adsp.h не компілюється (як WRITE_REGISTER_ULONG без дозволу). */
+/* 3.0.0.30: AdDeviceAdd. The stand-in WdfDeviceCreateDeviceInterface exists ONLY in "build E" (permission + service key): in the default build and
+ * in the build for boot C any use of it in pipapep_adsp.h does not compile (like WRITE_REGISTER_ULONG without the permission). */
 typedef struct WDFDEVICE__ *WDFDEVICE;
-static int gDiN;                                             /* викликів WdfDeviceCreateDeviceInterface */
+static int gDiN;                                             /* calls of WdfDeviceCreateDeviceInterface */
 static WDFDEVICE gDiDev;
 static GUID gDiGuid;
 static const void *gDiRef;
-static NTSTATUS gDiRet;                                      /* що поверне заглушка */
-static int gDiWorld;                                         /* світ (записи / відображення / читання) на момент виклику */
+static NTSTATUS gDiRet;                                      /* what the stand-in returns */
+static int gDiWorld;                                         /* the world (writes / mappings / reads) at the moment of the call */
 #if ADSP_WR_ALLOWED && defined(ADSP_SVC_KEY)
 static NTSTATUS WdfDeviceCreateDeviceInterface(WDFDEVICE d, const GUID *g, const UNICODE_STRING *ref)
 {
@@ -1244,7 +1244,7 @@ static NTSTATUS WdfDeviceCreateDeviceInterface(WDFDEVICE d, const GUID *g, const
 static AD_PEPIF gIf;
 static const GUID kOther = { 0xa0e1dd36, 0xdfb9, 0x4c0e, { 0xbb, 0xaa, 0x78, 0xf0, 0x74, 0x6b, 0xe1, 0x81 } };
 
-static void Boot(int q)                                      /* нові статичні змінні й світ, старий реєстр */
+static void Boot(int q)                                      /* new static variables and a new world, the old registry */
 {
     unsigned int i;
     WorldReset(q);
@@ -1291,7 +1291,7 @@ static void TestOff(void)
     NTSTATUS st = 1;
     unsigned int k;
 
-    for (k = 0; k < 2; k++) {                                /* немає значення / 0, навіть із ключами */
+    for (k = 0; k < 2; k++) {                                /* no value / 0, even with keys */
         RegClear();
         if (k) { RegS(L"AdspMode", 0); RegS(L"AdspTestKey", T_KEY); RegS(L"AdspSvcKey", S_KEY); RegS(L"AdspUpOk", 1); }
         Boot(Q_FREE);
@@ -1322,7 +1322,7 @@ static void TestDryDrv(void)
     RegClear();
     RegS(L"AdspMode", 1);
     Boot(Q_FREE);
-    gT[0] = 3;                                               /* IRQ_ENABLE, який лишила прошивка: dry має його побачити */
+    gT[0] = 3;                                               /* IRQ_ENABLE as the firmware left it: dry must see it */
     Sec(119);
     CHECK(gMapN == 0 && gRdN == 0 && gRegWr == 0 && gAdWhy == AD_W_WAIT, "nothing before 120 s");
     Sec(2);
@@ -1347,7 +1347,7 @@ static void TestDryDrv(void)
     WORLD_UNTOUCHED("mode 1");
     NOVIOL();
 
-    RegClear();                                              /* маркер не записався => жодного відображення, повтор */
+    RegClear();                                              /* the marker was not written => no mapping at all, again later */
     RegS(L"AdspMode", 1);
     Boot(Q_FREE);
     gFailName = L"Adsp_Pend";
@@ -1360,9 +1360,9 @@ static void TestDryDrv(void)
     CHECK(RegG(L"Adsp_Pend") == 0, "clean shutdown clears the marker");
     WORLD_UNTOUCHED("marker retry");
 
-    Boot(Q_FREE);                                            /* вимкнення посеред буту з маркером => чисто */
+    Boot(Q_FREE);                                            /* a shutdown in the middle of a boot with the marker => clean */
     Sec(125);
-    RegS(L"Adsp_Pend", 1);                                   /* ніби бут упав з маркером */
+    RegS(L"Adsp_Pend", 1);                                   /* as if the boot had crashed with the marker */
     RegS(L"AdspMode", 2); RegS(L"AdspTestKey", T_KEY);
     Boot(Q_FREE);
     CHECK(gAdKillNow && RegG(L"Adsp_AutoKill") == 1 && RegG(L"Adsp_Fails") == 1 && RegG(L"Adsp_Pend") == 0, "crash marker => auto-kill");
@@ -1373,7 +1373,7 @@ static void TestDryDrv(void)
     CHECK(gMapN == 0 && gRdN == 0 && gAdWhy == AD_W_KILL && RegG(L"Adsp_Fails") == 1, "Adsp_AutoKill=1 keeps the module off");
     WORLD_UNTOUCHED("auto-kill");
 
-    RegClear();                                              /* kill не записався => маркер лишається, повтор з тіку */
+    RegClear();                                              /* kill was not written => the marker stays, again from the tick */
     RegS(L"AdspMode", 1); RegS(L"Adsp_Pend", 1);
     gFailName = NULL;
     Boot(Q_FREE);
@@ -1381,7 +1381,7 @@ static void TestDryDrv(void)
     Sec(1);
     CHECK(RegG(L"Adsp_AutoKill") == 1 && RegG(L"Adsp_Pend") == 0, "kill retried from the tick");
 
-    RegClear();                                              /* інший ризиковий модуль */
+    RegClear();                                              /* another risky module */
     RegS(L"AdspMode", 1);
     Boot(Q_FREE);
     gRpMode = 1;
@@ -1391,7 +1391,7 @@ static void TestDryDrv(void)
     Sec(5);
     CHECK(gMapN == 0 && gAdWhy == AD_W_ONE, "EpssMode on: wait");
 
-    RegClear();                                              /* виняток під час читання */
+    RegClear();                                              /* an exception while reading */
     RegS(L"AdspMode", 1);
     Boot(Q_FREE);
     gSehAt = 40;
@@ -1413,7 +1413,7 @@ static void TestDryDrv(void)
     CHECK(gMapLive == 0 && gPools == 0 && gAdWhy == AD_W_MAP, "map failure");
     gViol = 0;
 
-    RegClear();                                              /* сон до dry */
+    RegClear();                                              /* sleep before dry */
     RegS(L"AdspMode", 1);
     Boot(Q_FREE);
     gNoMmio = FS_D0EXIT;
@@ -1421,21 +1421,21 @@ static void TestDryDrv(void)
     CHECK(gMapN == 0, "no MMIO from the tick while out of D0");
 }
 
-/* ---- «два потоки»: інший потік бере gAdMx між перевіркою без замка і захопленням (gOnLock) ---- */
+/* ---- "two threads": another thread takes gAdMx between the check without the lock and the lock (gOnLock) ---- */
 static void HookD0Exit(void) { AdD0Exit(); }
 static void HookClean(void) { gClean = 1; }
 static void HookNoMmio(void) { gNoMmio = FS_D0EXIT; }
 
 static void TestRace(void)
 {
-    RegClear();                                              /* D0Exit устигає перед dry: dry немає, жодного відображення */
+    RegClear();                                              /* D0Exit comes before dry: no dry, no mapping */
     RegS(L"AdspMode", 1);
     Boot(Q_FREE);
     gOnLock = HookD0Exit;
     Sec(125);
     CHECK(gHookN == 1 && gAdStop && !gAdDryDone && gMapN == 0 && gRdN == 0 && RegG(L"Adsp_Pend") == 0 && gAdWhy == AD_W_STOP, "stop wins the lock before dry: no dry (%u maps)", gMapN);
 
-    RegClear();                                              /* D0Exit устигає перед зняттям маркера: маркер лишається до AdShutdown */
+    RegClear();                                              /* D0Exit comes before the marker is removed: the marker stays until AdShutdown */
     RegS(L"AdspMode", 1);
     Boot(Q_FREE);
     Sec(125);
@@ -1474,7 +1474,7 @@ static void TestSelf(void)
     CHECK(gTxN == 2, "vote held for 10 s");
     Sec(2);
     CHECK(gTxN == 4 && gTx[2].data == 0 && gTx[3].data == 0 && gAdPhase == 4 && gAdWhy == AD_W_T_PASS && gMsgN == 2, "drop; pass");
-    /* бут C без PAS: наприкінці load_state off надіслано й забрано AOP, обидві рейки знято в 0, Pin / Hold немає */
+    /* boot C without PAS: at the end load_state off was sent and taken by the AOP, both rails went to 0, no Pin / Hold */
     CHECK(gAd.P.QLoad == 2 && gAd.P.QMsgN == 2 && strcmp(gMsg[0], "{class: image, res: load_state, name: adsp, val: on}") == 0 &&
           strcmp(gMsg[1], "{class: image, res: load_state, name: adsp, val: off}") == 0 && gMs[BoxOff() / 4] == 0, "end of C: off sent and taken (QLoad %u, '%s')", gAd.P.QLoad, gMsg[1]);
     CHECK(gAd.P.Agg[0] == 0 && gAd.P.Agg[1] == 0 && gAd.P.Hw[0] == 0 && gAd.P.Hw[1] == 0 && gAd.P.Lvl[0][0] == 0 && gAd.P.Lvl[0][1] == 0 &&
@@ -1496,7 +1496,7 @@ static void TestSelf(void)
     CHECK(gWlN == t && gMxBad == 0, "D0Exit after a finished test: nothing");
     NOVIOL();
 
-    {                                                        /* без ключа / хибний ключ / брудний dry / ключ не стирається */
+    {                                                        /* no key / wrong key / dirty dry / the key cannot be erased */
         static const wchar_t *nm[4] = { L"no key", L"wrong key", L"dirty dry", L"key not erased" };
         static const ULONG why[4] = { AD_W_NOWR, AD_W_NOWR, AD_W_DIRTY, AD_W_KEY };
         unsigned int k;
@@ -1514,7 +1514,7 @@ static void TestSelf(void)
         }
     }
 
-    RegClear();                                              /* AOP мовчить => засувка, AutoKill, заліза більше не чіпаємо */
+    RegClear();                                              /* the AOP is silent => latch, AutoKill, the hardware is not touched any more */
     RegS(L"AdspMode", 2); RegS(L"AdspTestKey", T_KEY);
     Boot(Q_FREE);
     gAopDead = 2;
@@ -1526,7 +1526,7 @@ static void TestSelf(void)
     CHECK(gWlN == t && gTxN == 0, "after the kill: no vote, no further writes");
     NOVIOL();
 
-    RegClear();                                              /* зависла транзакція TCS */
+    RegClear();                                              /* a hung TCS transaction */
     RegS(L"AdspMode", 2); RegS(L"AdspTestKey", T_KEY);
     Boot(Q_FREE);
     gTxnDead = 1;
@@ -1539,11 +1539,11 @@ static void TestSelf(void)
     CHECK(gAd.P.TLateOn == 1 && gAd.P.TLateN >= 1 && gAd.P.TTmoOp == PA_RT_LCX && gAd.P.TTmoSt == 0 && gAd.P.RingN >= 3 && gAd.P.QAckMs == 0,
           "driver: timeout armed late reads (%u done)", gAd.P.TLateN);
     gT[6] = 0x7; gT[15] = ISSUED | COMPL; gT[1] = 1;
-    Sec(120);                                                /* пізні читання з тіку навіть після kill і D0Exit (gClean = 0 у моделі) */
+    Sec(120);                                                /* late reads from the tick even after kill and D0Exit (gClean = 0 in the model) */
     CHECK(gAd.P.TLateN == 3 && gAd.P.TLate[2][0] == 7 && gAd.P.TLate[2][1] == (ISSUED | COMPL) && gAd.P.TLate[2][2] == 1 && gAd.P.TLateMs[2] >= 60000u &&
           gWlN == t && gAdKillNow, "driver: late reads +1/+10/+60 s after the kill, no writes (%u)", gAd.P.TLateN);
 
-    RegClear();                                              /* пізні читання не йдуть під час сну / вимкнення, потім наздоганяють */
+    RegClear();                                              /* late reads do not run during sleep / shutdown, then they catch up */
     RegS(L"AdspMode", 2); RegS(L"AdspTestKey", T_KEY);
     Boot(Q_FREE);
     gTxnDead = 1;
@@ -1567,7 +1567,7 @@ static void TestSelf(void)
     }
     NOVIOL();
 
-    RegClear();                                              /* D0Exit посеред: on надіслано, піна немає => off */
+    RegClear();                                              /* D0Exit in the middle: on was sent, there is no pin => off */
     RegS(L"AdspMode", 2); RegS(L"AdspTestKey", T_KEY);
     Boot(Q_FREE);
     Sec(125);
@@ -1583,7 +1583,7 @@ static void TestSelf(void)
     CHECK(RegG(L"Adsp_Pend") == 0 && gWlN == t, "the clean shutdown does");
     NOVIOL();
 
-    RegClear();                                              /* D0Exit посеред голосу: обидві рейки в 0 (off уже було) */
+    RegClear();                                              /* D0Exit in the middle of a vote: both rails to 0 (off was there already) */
     RegS(L"AdspMode", 2); RegS(L"AdspTestKey", T_KEY);
     Boot(Q_FREE);
     Sec(136);
@@ -1592,7 +1592,7 @@ static void TestSelf(void)
     CHECK(gTxN == 4 && gTx[2].data == 0 && gTx[3].data == 0 && gMsgN == 2 && gAd.P.Hw[0] == 0 && gAd.P.Hw[1] == 0, "D0Exit during the vote drops both rails, no second off");
     NOVIOL();
 
-    RegClear();                                              /* дескриптор як на pipa: ULINK = UP, решта DOWN => та сама самоперевірка */
+    RegClear();                                              /* descriptor as on pipa: ULINK = UP, the rest DOWN => the same self test */
     RegS(L"AdspMode", 2); RegS(L"AdspTestKey", T_KEY);
     Boot(Q_PIPA);
     Sec(145);
@@ -1600,7 +1600,7 @@ static void TestSelf(void)
           gAd.P.QLoad == 2 && gAd.P.Hw[0] == 0 && gAd.P.Hw[1] == 0, "pipa descriptor: self-test passes (phase %u, why %u)", gAdPhase, gAdWhy);
     NOVIOL();
 
-    RegClear();                                              /* канал став «усі UP» між dry і першим кроком: без AdspUpOk -- відмова без записів */
+    RegClear();                                              /* the channel became "all UP" between dry and the first step: without AdspUpOk a refusal without writes */
     RegS(L"AdspMode", 2); RegS(L"AdspTestKey", T_KEY);
     Boot(Q_FREE);
     Sec(120);
@@ -1611,7 +1611,7 @@ static void TestSelf(void)
           "channel opened by someone else after the dry: refused, nothing written (%u)", gWlN);
     NOVIOL();
 
-    {                                                        /* другий рубіж AdIoWr: без gAdLive запису немає, навіть якщо вікно відображене */
+    {                                                        /* second barrier AdIoWr: without gAdLive no write even if the window is mapped */
         PHYSICAL_ADDRESS pa;
         PVOID pg;
         RegClear();
@@ -1624,13 +1624,13 @@ static void TestSelf(void)
         gAdLive = TRUE;
         CHECK(AdIoWr(NULL, PA_W_MSGRAM, 0x24, UP) == 1 && gWlN == 1 && gAdWrMs != 0 && AdIoWr(NULL, PA_W_IPCC, 0, 0) == 0 && AdIoWr(NULL, PA_W_N, 0, 0) == 0 && gWlN == 1,
               "AdIoWr writes only through a mapped window");
-        {                                                    /* зсув у межах вікна: сторінки відображені ширше, ніж дозволено писати */
+        {                                                    /* offset within the window: the mapped pages are wider than what may be written */
             PVOID rsc;
             pa.QuadPart = (LONGLONG)W_RSC;
             rsc = MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
             gAdMap[PA_W_RSC] = (volatile ULONG *)rsc;
             gAdMap[PA_W_TCS] = (volatile ULONG *)((unsigned char *)rsc + 0xD00);
-            gAdMap[PA_W_CMDDB] = (volatile ULONG *)pg;       /* будь-яке живе відображення: cmd-db не пишеться за жодного зсуву */
+            gAdMap[PA_W_CMDDB] = (volatile ULONG *)pg;       /* any live mapping: cmd-db is not written at any offset */
             CHECK(AdIoWr(NULL, PA_W_MSGRAM, 0x400, 1) == 0 && AdIoWr(NULL, PA_W_MSGRAM, 0xFFC, 1) == 0 && AdIoWr(NULL, PA_W_MSGRAM, 0x26, 1) == 0 &&
                   AdIoWr(NULL, PA_W_TCS, 0x40, 1) == 0 && AdIoWr(NULL, PA_W_TCS, 0x2A0 + 0x14, 1) == 0 && AdIoWr(NULL, PA_W_RSC, 0, 1) == 0 &&
                   AdIoWr(NULL, PA_W_RSC, 0xD14, 1) == 0 && AdIoWr(NULL, PA_W_CMDDB, 0, 1) == 0 && gWlN == 1, "AdIoWr refuses offsets outside the window (%u)", gWlN);
@@ -1646,7 +1646,7 @@ static void TestSelf(void)
         NOVIOL();
     }
 
-    RegClear();                                              /* між dry і озброєнням маркер уже знято (сон > 60 с) => знову на диск ДО першого запису */
+    RegClear();                                              /* between dry and arming the marker was already removed (sleep > 60 s) => back on the disk BEFORE the first write */
     RegS(L"AdspMode", 2); RegS(L"AdspTestKey", T_KEY);
     Boot(Q_FREE);
     Sec(120);
@@ -1662,7 +1662,7 @@ static void TestSelf(void)
     CHECK(RegG(L"Adsp_Pend") == 0, "late arming: marker cleared 5 min after the last write");
     NOVIOL();
 
-    RegClear();                                              /* маркер не записався при пізньому озброєнні => жодного запису, ключ цілий */
+    RegClear();                                              /* the marker was not written at a late arming => no write at all, the key is whole */
     RegS(L"AdspMode", 2); RegS(L"AdspTestKey", T_KEY);
     Boot(Q_FREE);
     Sec(120);
@@ -1676,7 +1676,7 @@ static void TestSelf(void)
     Sec(100);
     WORLD_UNTOUCHED("no marker, no write");
 
-    RegClear();                                              /* AOP не забирає on: довжину знято, kill, off і голосів немає */
+    RegClear();                                              /* the AOP does not take on: the length was taken back, kill, no off and no votes */
     RegS(L"AdspMode", 2); RegS(L"AdspTestKey", T_KEY);
     Boot(Q_FREE);
     gAopDead = 8;
@@ -1688,17 +1688,17 @@ static void TestSelf(void)
     CHECK(gWlN == t && gMsgN == 0, "driver: nothing to take off after a withdrawn on");
     NOVIOL();
 
-    RegClear();                                              /* «off не надіслано» не може стати PASS: on був, а QLoad після off не 2 */
+    RegClear();                                              /* "off not sent" cannot become a PASS: there was an on, and QLoad after off is not 2 */
     RegS(L"AdspMode", 2); RegS(L"AdspTestKey", T_KEY);
     Boot(Q_FREE);
     Sec(125);
     CHECK(gAdPhase == 1 && gAd.P.QLoad == 1 && gMsgN == 1, "on is held");
-    gAd.P.QLoad = 0;                                         /* ніби логіка «забула» про свій on: PaLoad(off) поверне OK без повідомлення */
+    gAd.P.QLoad = 0;                                         /* as if the logic had "forgotten" its on: PaLoad(off) returns OK without a message */
     Sec(10);
     CHECK(gMsgN == 1 && gAdPhase == 8 && gAdKillNow && gAdWhy == AD_W_ERR && gTxN == 0, "no off on the wire => not a pass, no vote (phase %u)", gAdPhase);
     NOVIOL();
 
-    RegClear();                                              /* гонка: D0Exit бере замок перед першим кроком самоперевірки => жодного запису */
+    RegClear();                                              /* race: D0Exit takes the lock before the first step of the self test => no write at all */
     RegS(L"AdspMode", 2); RegS(L"AdspTestKey", T_KEY);
     Boot(Q_FREE);
     Sec(120);
@@ -1708,7 +1708,7 @@ static void TestSelf(void)
     CHECK(gHookN == 1 && gAdStop && !gAdLive && gAdPhase == 0 && gRwMaps == 0 && gIpccMaps == 0 && RegG(L"AdspTestKey") == T_KEY, "stop wins the lock before 'on': not armed, key kept");
     WORLD_UNTOUCHED("race before on");
 
-    RegClear();                                              /* гонка: D0Exit (без записів) бере замок перед зняттям маркера після тесту */
+    RegClear();                                              /* race: D0Exit (without writes) takes the lock before the marker is removed after the test */
     RegS(L"AdspMode", 2); RegS(L"AdspTestKey", T_KEY);
     Boot(Q_FREE);
     Sec(145);
@@ -1720,7 +1720,7 @@ static void TestSelf(void)
     CHECK(gHookN == 1 && gAdStop && gWlN == t && RegG(L"Adsp_Pend") == 1, "stop wins the lock before the marker is cleared after writes: marker stays");
     NOVIOL();
 
-    RegClear();                                              /* гонка: сон / вихід з D0 настає, поки пізнє читання чекає на замок */
+    RegClear();                                              /* race: sleep / D0 exit comes while a late read waits for the lock */
     RegS(L"AdspMode", 2); RegS(L"AdspTestKey", T_KEY);
     Boot(Q_FREE);
     gTxnDead = 1;
@@ -1754,7 +1754,7 @@ static void SvcBoot(int q)
     CHECK(Qi(&GUID_PIPADSP_PEPIF, sizeof(AD_PEPIF), 2, &st) == TRUE && st == STATUS_SUCCESS && gIf.Vote && gIf.Drop && gIf.LoadState && gIf.Pin &&
           gIf.Size == 64 && gIf.Version == 2, "pepif v2 handed out");
 }
-static void SvcUp(void)                                      /* як pipadsp до AUTH */
+static void SvcUp(void)                                      /* as pipadsp before AUTH */
 {
     SvcBoot(Q_FREE);
     CHECK(gIf.LoadState(gIf.Context, 0, TRUE) == STATUS_SUCCESS && gIf.Vote(gIf.Context, 0, 0xFFFFFFFFu, 0xFFFFFFFFu) == STATUS_SUCCESS, "svc on + vote");
@@ -1766,11 +1766,11 @@ static void TestSvc(void)
     NTSTATUS st = 1;
     unsigned int t;
 
-    RegClear();                                              /* без ключа: GUID наш, але відмова */
+    RegClear();                                              /* no key: the GUID is ours, but refused */
     RegS(L"AdspMode", 3);
     Boot(Q_FREE);
     CHECK(Qi(&GUID_PIPADSP_PEPIF, sizeof(AD_PEPIF), 2, &st) == TRUE && st == STATUS_NOT_SUPPORTED && gIf.Vote == NULL, "no key: refused");
-    {                                                        /* хибний ключ сервісу (не 0, чужий, ключ тесту): відмова, нічого не чіпаємо */
+    {                                                        /* wrong service key (not 0, foreign, the test key): refused, nothing is touched */
         static const ULONG bad[3] = { S_KEY + 1, T_KEY, 1 };
         for (t = 0; t < 3; t++) {
             RegS(L"AdspSvcKey", bad[t]); RegS(L"AdspTestKey", T_KEY);
@@ -1794,7 +1794,7 @@ static void TestSvc(void)
     Boot(Q_FREE);
     CHECK(Qi(&GUID_PIPADSP_PEPIF, sizeof(AD_PEPIF), 2, &st) == TRUE && st == STATUS_NOT_SUPPORTED, "killed: refused");
 
-    /* бут E, успіх: on, голос, пін, HANDOVER => лише голоси; вимкнення нічого не знімає */
+    /* boot E, success: on, vote, pin, HANDOVER => only the votes; a shutdown releases nothing */
     SvcUp();
     CHECK(gPendAtMap == 1 && gKeyAtWr == 0 && gPendAtWr == 1 && RegG(L"AdspSvcKey") == 0, "marker and key before the first write");
     CHECK(gIf.Pin(gIf.Context, 0) == STATUS_SUCCESS, "pin before AUTH");
@@ -1810,7 +1810,7 @@ static void TestSvc(void)
     CHECK(gWlN == t && gMsgN == 1 && RegG(L"Adsp_Pend") == 0 && !gAdKillNow, "running ADSP: FailSafe, D0Exit and shutdown remove nothing");
     NOVIOL();
 
-    /* пін, результат невизначений / тайм-аут: усе тримається до вимкнення */
+    /* pin, result unknown / time-out: everything is held until shutdown */
     for (t = PA_DR_TIMEOUT; t <= PA_DR_UNSURE; t++) {
         unsigned int w;
         SvcUp();
@@ -1825,7 +1825,7 @@ static void TestSvc(void)
         NOVIOL();
     }
 
-    /* пін і D0Exit без жодного Drop (вимкнення посеред AUTH) */
+    /* pin and D0Exit without any Drop (a shutdown in the middle of AUTH) */
     SvcUp();
     (void)gIf.Pin(gIf.Context, 0);
     t = gWlN;
@@ -1835,14 +1835,14 @@ static void TestSvc(void)
           "after D0Exit the service is closed");
     NOVIOL();
 
-    /* AUTH_DENIED: Drop, потім окремий off */
+    /* AUTH_DENIED: Drop, then a separate off */
     SvcUp();
     (void)gIf.Pin(gIf.Context, 0);
     CHECK(gIf.Drop(gIf.Context, 0, PA_DR_AUTHFAIL) == STATUS_SUCCESS && gTxN == 4 && gMsgN == 1, "denied: votes dropped, no off inside Drop");
     CHECK(gIf.LoadState(gIf.Context, 0, FALSE) == STATUS_SUCCESS && gMsgN == 2 && strstr(gMsg[1], "val: off}"), "denied: explicit off");
     NOVIOL();
 
-    /* збій до AUTH, піна немає: D0Exit знімає обидва; FailSafe з тіку -- так само, один раз */
+    /* failure before AUTH, no pin: D0Exit releases both; FailSafe from the tick -- the same, once */
     SvcUp();
     AdD0Exit();
     CHECK(gTxN == 4 && gTx[2].data == 0 && gMsgN == 2 && gAdDropped, "unpinned D0Exit: votes, then off");
@@ -1857,7 +1857,7 @@ static void TestSvc(void)
     CHECK(gWlN == t && gAdAutoN == 1, "only once");
     NOVIOL();
     SvcUp();
-    gFailSafe = FS_D0EXIT | FS_SYSSTATE;                     /* живлення -- не FailSafe */
+    gFailSafe = FS_D0EXIT | FS_SYSSTATE;                     /* power is no FailSafe */
     t = gWlN;
     Sec(3);
     CHECK(gWlN == t && !gAdStop, "power reasons alone do not trigger the auto drop");
@@ -1867,7 +1867,7 @@ static void TestSvc(void)
     CHECK(gTxN == 4 && gMsgN == 2, "the D0Exit that follows does the unpinned drop");
     NOVIOL();
 
-    /* відмови викликів */
+    /* refused calls */
     SvcUp();
     t = gWlN;
     gIrql = 2;
@@ -1885,12 +1885,12 @@ static void TestSvc(void)
     CHECK(gMxBad == 0, "mutex balanced");
     NOVIOL();
 
-    SvcBoot(Q_PART);                                         /* брудний dry: сервіс не озброюється, ключ цілий */
+    SvcBoot(Q_PART);                                         /* dirty dry: the service is not armed, the key is whole */
     CHECK(gIf.LoadState(gIf.Context, 0, TRUE) == STATUS_DEVICE_NOT_READY && gIf.Vote(gIf.Context, 0, 0xFFFFFFFFu, 0xFFFFFFFFu) == STATUS_DEVICE_NOT_READY, "dirty dry");
     CHECK(gAdWhy == AD_W_DIRTY && RegG(L"AdspSvcKey") == S_KEY && gRwMaps == 0, "not armed");
     WORLD_UNTOUCHED("dirty service");
 
-    SvcUp();                                                 /* AutoKill сам заліза не чіпає (і без піна): off піде лише з D0Exit */
+    SvcUp();                                                 /* AutoKill itself does not touch the hardware (even without a pin): off goes only from D0Exit */
     gTxnDead = 1;
     CHECK(gIf.Drop(gIf.Context, 0, PA_DR_PREAUTH) == STATUS_IO_DEVICE_ERROR && gAdKillNow && gMsgN == 1, "kill without pin sends nothing");
     CHECK(gIf.LoadState(gIf.Context, 0, FALSE) == STATUS_DEVICE_NOT_READY && gMsgN == 1, "killed service is closed");
@@ -1898,7 +1898,7 @@ static void TestSvc(void)
     CHECK(gMsgN == 2 && strstr(gMsg[1], "val: off}") && gTxN == 2, "D0Exit: off still goes (QMP not latched), stuck TCS untouched");
     gViol = 0;
 
-    SvcBoot(Q_FREE);                                         /* перше озброєння не вдалось (ключ не стерся), маркер знято за 60 с, друге -- з маркером */
+    SvcBoot(Q_FREE);                                         /* the first arming failed (the key was not erased), the marker was removed after 60 s, the second -- with the marker */
     gFailName = L"AdspSvcKey";
     CHECK(gIf.LoadState(gIf.Context, 0, TRUE) == STATUS_DEVICE_NOT_READY && gAdDryDone && !gAdLive && gAdWhy == AD_W_KEY && RegG(L"Adsp_Pend") == 1, "service: key not erased, not armed");
     gFailName = NULL;
@@ -1908,7 +1908,7 @@ static void TestSvc(void)
           "service: armed on the retry with the marker back on disk (%d)", gPendAtWr);
     NOVIOL();
 
-    SvcUp();                                                 /* гонка: виклик pepif пише, поки тік чекає на замок, щоб зняти маркер */
+    SvcUp();                                                 /* race: a pepif call writes while the tick waits for the lock to remove the marker */
     Sec(295);
     CHECK(RegG(L"Adsp_Pend") == 1 && gHookN == 0, "service: marker is held 5 min after the last write");
     gOnLock = HookVote;
@@ -1922,7 +1922,7 @@ static void TestSvc(void)
     CHECK(RegG(L"Adsp_Pend") == 0 && gMxBad == 0, "cleared 5 min after that write");
     NOVIOL();
 
-    SvcBoot(Q_FREE);                                         /* помилка заліза у сервісі => AutoKill, але під піном нічого не знято */
+    SvcBoot(Q_FREE);                                         /* hardware error in the service => AutoKill, but nothing is released while pinned */
     CHECK(gIf.LoadState(gIf.Context, 0, TRUE) == STATUS_SUCCESS && gIf.Vote(gIf.Context, 0, 0xFFFFFFFFu, 0xFFFFFFFFu) == STATUS_SUCCESS, "up");
     (void)gIf.Pin(gIf.Context, 0);
     gTxnDead = 1;
@@ -1935,7 +1935,7 @@ static void TestSvc(void)
 #endif
 
 #if ADSP_WR_ALLOWED && !HAVE_SVC
-static void TestNoSvc(void)                                  /* збірка бута C: ключа сервісу немає => режим 3 не пише за жодного значення */
+static void TestNoSvc(void)                                  /* build for boot C: no service key => mode 3 does not write with any value */
 {
     static const ULONG k[5] = { 0, 0, S_KEY, T_KEY, 0xFFFFFFFFu };
     NTSTATUS st = 1;
@@ -1958,7 +1958,7 @@ static void TestNoSvc(void)                                  /* збірка б�
 #endif
 
 #if ADSP_WR_ALLOWED && !HAVE_SELF
-static void TestNoSelf(void)                                 /* збірка лише з ключем сервісу: режим 2 -- лише dry за жодного значення */
+static void TestNoSelf(void)                                 /* build with only the service key: mode 2 -- only dry with any value */
 {
     static const ULONG k[5] = { 0, 0, T_KEY, S_KEY, 0xFFFFFFFFu };
     unsigned int i;
@@ -1977,7 +1977,7 @@ static void TestNoSelf(void)                                 /* збірка л�
 #endif
 
 #if !ADSP_WR_ALLOWED
-static void TestNoWr(void)                                   /* збірка як у драйвера: ADSP_WR_ALLOWED 0 */
+static void TestNoWr(void)                                   /* build as in the driver: ADSP_WR_ALLOWED 0 */
 {
     NTSTATUS st = 1;
 
@@ -2004,14 +2004,14 @@ static void TestNoWr(void)                                   /* збірка я�
 }
 #endif
 
-/* ================================================================== 3.0.0.30: device interface pepif (AdDeviceAdd, NOTES §10.30) */
-/* GUID і розміри з КОНТРАКТУ pipadsp (pipadsp/pipadsp_pepif.h, гілка pipadsp-pas): не з pipapep_adsp.h, щоб мутант GUID був видимий. */
+/* ================================================================== 3.0.0.30: device interface pepif (AdDeviceAdd) */
+/* GUID and sizes from the CONTRACT of pipadsp (pipadsp/pipadsp_pepif.h): not from pipapep_adsp.h, so that a mutant of the GUID is seen. */
 static const GUID kPepifContract = { 0x5ceceab2, 0xbfcb, 0x4dd7, { 0x90, 0x05, 0x4c, 0xd6, 0x1c, 0x20, 0x06, 0x93 } };
 #define CONTRACT_SIZE 64
 #define CONTRACT_VER  2
 static struct WDFDEVICE__ { int x; } gDevObj;
 
-/* Знімок УСЬОГО стану модуля (кожна статична змінна pipapep_adsp.h) і лічильників світу: «нічого не змінилось» = memcmp. */
+/* A snapshot of the WHOLE state of the module (every static variable of pipapep_adsp.h) and of the counters of the world: "nothing changed" = memcmp. */
 #define SNAP_LIST(X) X(gAdMode) X(gAdKeyT) X(gAdKeyS) X(gAdUpOk) X(gAdKillPar) X(gAdPendPrev) X(gAdFails) X(gAdWhy) X(gAdPhase) \
     X(gAdSeh) X(gAdMapRc) X(gAdDryMs) X(gAdWrMs) X(gAdHoldMs) X(gAdIfN) X(gAdIfLast) X(gAdQiN) X(gAdAutoN) X(gAdEver) X(gAdKillNow) \
     X(gAdDryDone) X(gAdLive) X(gAdPend) X(gAdStop) X(gAdDropped) X(gAdMxOk) X(gAdPendSt) X(gAdClrSt) X(gAdKillSt) X(gAdKeySt) \
@@ -2041,7 +2041,7 @@ static void DiBoot(ULONG mode, ULONG keyT, ULONG keyS, ULONG kill, ULONG pend)
     if (pend) RegS(L"Adsp_Pend", pend);
     Boot(Q_FREE);
 }
-/* pipadsp DspHalPepGet (pipadsp.c, гілка pipadsp-pas): QUERY_INTERFACE з GUID / Size / Version контракту, прийняття -- ті самі умови. */
+/* pipadsp DspHalPepGet (pipadsp.c): QUERY_INTERFACE with GUID / Size / Version of the contract, accepted under the same conditions. */
 static int PipadspAccepts(void)
 {
     NTSTATUS st = 1;
@@ -2056,7 +2056,7 @@ static void TestDi(void)
     static unsigned char a[SNAP_TOTAL], b[SNAP_TOTAL];
     unsigned int i, k;
 
-    /* Поза AdspMode 3 (будь-яка збірка, будь-які ключі / kill): AdDeviceAdd не змінює НІЧОГО і нічого не кличе. */
+    /* Outside AdspMode 3 (any build, any keys / kill): AdDeviceAdd changes NOTHING and calls nothing. */
     for (i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
         for (k = 0; k < 4; k++) {
             DiBoot(modes[i], k == 1 || k == 3 ? T_KEY : 0, k >= 1 ? S_KEY : 0, k == 2, 0);
@@ -2065,15 +2065,15 @@ static void TestDi(void)
             AdDeviceAdd(&gDevObj);
             Snap(b);
             CHECK(gDiN == 0 && memcmp(a, b, sizeof(a)) == 0, "mode %u keys %u: AdDeviceAdd changes nothing (%d calls)", modes[i], k, gDiN);
-            if (modes[i] == 1 || modes[i] == 2) {             /* і далі: після dry / самоперевірки значення Adsp_DiSt не з'являється */
+            if (modes[i] == 1 || modes[i] == 2) {             /* and later: after dry / the self test the value Adsp_DiSt does not appear */
                 Sec(130);
                 CHECK(gDiPutN == 0 && gDiN == 0 && (gPuts > 0 || gAdKillNow), "mode %u keys %u: no Adsp_DiSt in the flush (%d)", modes[i], k, gDiPutN);
             }
         }
     }
 #if AD_SVC_BUILD
-    /* Режим 3, правильний ключ сервісу: рівно одна реєстрація, GUID контракту, без посилального рядка, наш пристрій; жодного запису,
-     * відображення, читання заліза; ключ НЕ витрачено (витрачає лише перший виклик pepif). */
+    /* Mode 3, the right service key: exactly one registration, the GUID of the contract, no reference string, our device; no write,
+     * mapping or read of the hardware; the key is NOT used up (only the first pepif call uses it). */
     DiBoot(3, 0, S_KEY, 0, 0);
     AdDeviceAdd(&gDevObj);
     CHECK(gDiN == 1 && gDiDev == &gDevObj && memcmp(&gDiGuid, &kPepifContract, sizeof(GUID)) == 0 && gDiRef == NULL,
@@ -2089,9 +2089,9 @@ static void TestDi(void)
     CHECK(PipadspAccepts() && gIf.Context != NULL && gIf.InterfaceReference != NULL && gIf.InterfaceDereference != NULL, "mode 3: pipadsp's QUERY_INTERFACE is accepted (Size 64, Version 2, 4 functions)");
     CHECK(gRegWr == 0 && gMapN == 0 && gRdN == 0, "mode 3: QUERY_INTERFACE alone touches nothing");
     WORLD_UNTOUCHED("mode 3, interface + QUERY_INTERFACE");
-    Sec(400);                                                /* без викликів pepif сервіс не робить нічого */
+    Sec(400);                                                /* without pepif calls the service does nothing */
     CHECK(gMapN == 0 && gRdN == 0 && gRegWr == 0 && RegG(L"AdspSvcKey") == S_KEY, "mode 3: idle service stays idle");
-    /* Інший / нульовий ключ, kill параметром, kill на старті (маркер попереднього буту): реєстрації немає, Adsp_DiSt = NOT_TRIED. */
+    /* Another / a zero key, kill by the parameter, kill at the start (marker of the previous boot): no registration, Adsp_DiSt = NOT_TRIED. */
     {
         static const ULONG bad[] = { 0, S_KEY ^ 1u, T_KEY };
         for (k = 0; k < 3; k++) {
@@ -2103,8 +2103,8 @@ static void TestDi(void)
             CHECK(gRegWr == 0 && gMapN == 0 && gRdN == 0, "mode 3, svc key %x: nothing else", bad[k]);
         }
     }
-    /* EpssMode / RpmhMode != 0 при режимі 3: pepif відмовляв би кожному виклику, тож інтерфейсу немає; Adsp_DiSt = AD_DI_OTHER (не успіх,
-     * не «не кликали»); ключ не витрачено, заліза не чіпано. Обидва по черзі, і обидва разом. */
+    /* EpssMode / RpmhMode != 0 in mode 3: pepif would refuse every call, so there is no interface; Adsp_DiSt = AD_DI_OTHER (not a success,
+     * not "was not called"); the key is not used up, the hardware not touched. One after the other, and both together. */
     {
         static const ULONG rp[] = { 1, 0, 1 }, ep[] = { 0, 1, 1 };
         for (k = 0; k < 3; k++) {
@@ -2126,7 +2126,7 @@ static void TestDi(void)
     CHECK(gAdKillNow, "mode 3 + Adsp_Pend from the last boot: killed at entry");
     AdDeviceAdd(&gDevObj);
     CHECK(gDiN == 0 && gAdDiSt == PEP_NOT_TRIED && !PipadspAccepts(), "mode 3 killed at entry: no interface");
-    /* Невдача реєстрації: лише значення; pepif як і був (QUERY_INTERFACE на стек ніхто не пошле, але й шкоди немає). */
+    /* The registration failed: only the value; pepif as it was (nobody sends QUERY_INTERFACE to the stack, but there is no harm either). */
     DiBoot(3, 0, S_KEY, 0, 0);
     gDiRet = (NTSTATUS)0xC000009A;
     AdDeviceAdd(&gDevObj);
@@ -2136,7 +2136,7 @@ static void TestDi(void)
           "mode 3: failed registration is only recorded, no retry");
     CHECK(PipadspAccepts(), "mode 3: QUERY_INTERFACE itself is unchanged");
 #else
-    /* Типова збірка і збірка бута C: режим 3 з будь-яким ключем -- реєстрації немає, і AdDeviceAdd не змінює нічого (як .29). */
+    /* Default build and build for boot C: mode 3 with any key -- no registration, and AdDeviceAdd changes nothing (as .29). */
     for (k = 0; k < 3; k++) {
         DiBoot(3, T_KEY, k == 0 ? S_KEY : (k == 1 ? 0 : T_KEY), 0, 0);
         Snap(a);
@@ -2178,13 +2178,13 @@ int main(void)
 #endif
 #if !ADSP_WR_ALLOWED
     TestNoWr();
-    printf("adspoff: %d перевірок, %d збоїв\n", gChecks, gFail);
+    printf("adspoff: %d checks, %d failures\n", gChecks, gFail);
 #elif defined(ADSP_BUILD_C)
-    printf("adspc: %d перевірок, %d збоїв\n", gChecks, gFail);
+    printf("adspc: %d checks, %d failures\n", gChecks, gFail);
 #elif defined(ADSP_BUILD_E)
-    printf("adspe: %d перевірок, %d збоїв\n", gChecks, gFail);
+    printf("adspe: %d checks, %d failures\n", gChecks, gFail);
 #else
-    printf("adspsim: %d перевірок, %d збоїв\n", gChecks, gFail);
+    printf("adspsim: %d checks, %d failures\n", gChecks, gFail);
 #endif
     return gFail != 0;
 }

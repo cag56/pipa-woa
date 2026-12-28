@@ -1,0 +1,30 @@
+From: nishant713 (https://github.com/nishant713)
+Date: Thu, 24 Dec 2026 01:14:30 +0530
+Subject: [PATCH 06/10] pipa: cap GPU at 670 MHz (GMU perf table and votes)
+
+Origin: https://github.com/nishant713/woa-pipa-v2 at 7a39903ca305,
+ gpu/a650/kmd-patches, without the build outputs carried there.
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+
+diff --git a/kmd/src/hw.c b/kmd/src/hw.c
+index 093e700de63c0c9d13d2784ecccaf93ea5f392b9..3a2dafa6d7b4e956df6db5e320496e4baa062da1 100644
+--- a/kmd/src/hw.c
++++ b/kmd/src/hw.c
+@@ -1853,7 +1853,7 @@ static BOOLEAN BootPowerAndGmuLocked(PUCHAR fwBuf)
+         LogPrint("hw: [4a] cmd-db gxArc=%u cxArc=%u\n", gxArc.NumVlvls, cxArc.NumVlvls);
+ 
+         RtlZeroMemory(hfiMsg, sizeof(hfiMsg));
+-        hfiMsg[0] = 10u; hfiMsg[1] = 2u;
++        hfiMsg[0] = PIPA_PORT ? 8u : 10u; hfiMsg[1] = 2u;   /* pipa: table stops at 670 MHz; 845/940 are overclocks and hung the GPU */
+         for (ULONG i = 0; i < 10u; i++) {
+             ULONG gxIdx = (i == 0u) ? 0u : FindArcIdx(&gxArc, kGvl[i]);
+             ULONG cxIdx = (i == 0u) ? 0u : FindArcIdx(&cxArc, kGvl[i]);
+@@ -5190,6 +5190,7 @@ static VOID HwDcvsResetStateLocked(VOID)
+ 
+ static BOOLEAN HwDcvsSendVoteLocked(ULONG GpuLvl, ULONG BwLvl, ULONGLONG FreqHz, PCSTR Label)
+ {
++    if (PIPA_PORT && GpuLvl > 7u) GpuLvl = 7u;   /* pipa: never above 670 MHz */
+     ULONG msg[3] = { 1u, GpuLvl, BwLvl };
+     ULONG seq = g_HfiSeq++;
+     if (seq == 0u || seq > 0x0FFFu) { g_HfiSeq = 8u; seq = 8u; }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # build-dxe.sh: build OUR DXE drivers from the sources in this repo and put .efi/.depex into an inputs directory
-# for pipa_uefi_patch.py. UNTESTED on the development laptop (Windows, no aarch64 compiler); the commands are the ones
-# our Fedora aarch64 builds used (see release/docs/BUILD-UEFI.*). Linux only. No sudo, no network, no flashing.
+# for pipa_uefi_patch.py. Checked on 28 Dec 2026 on a GitHub runner (Ubuntu 24.04, cross compiler): all five modules build.
+# The modules built that way have not been started on a tablet. The commands are the ones our Fedora aarch64 builds used (see release/docs/BUILD-UEFI.*). Linux only. No sudo, no network, no flashing.
 #
 # usage: build-dxe.sh <edk2-dir> <out-inputs-dir> [<linux-src-dir for genphy.py, only for PipaPcieDxe>]
 # edk2 must be tag edk2-stable202405, commit 3e722403cd16388a0e4044e705a2b34c841d76ca, with BaseTools built.

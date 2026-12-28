@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """pipapep 3.0.0.19: RCG2 register values for gcc_qupv3_wrap0_s6_clk_src (SM8250, QUP0 SE6 = BT UART) for every
-qcuart8180 PoFx power-control index 2..13. Based on bt-kit/tools/gen_se6_rcg.py (formulas = Linux clk-rcg2.c
+qcuart8180 PoFx power-control index 2..13. (formulas = Linux clk-rcg2.c
 __clk_rcg2_configure_mnd/_parent; F() pre_div = 2*h-1, clk-rcg.h).
 
 Two tables:

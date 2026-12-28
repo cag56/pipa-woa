@@ -7,3 +7,8 @@
 
 release/MANIFEST.sha256 text eol=lf
 release/MANIFEST.sources.txt text eol=lf
+
+# byte for byte: git tree hashes are compared with them
+gpu/patches/** -text
+gpu/files/**   -text
+*.asl text eol=lf

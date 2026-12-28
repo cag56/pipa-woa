@@ -1,25 +1,25 @@
 // SPDX-License-Identifier: MIT
 /*
- * pipapep_tscap.h — модуль «TSENS-кап» 75/80 °C (3.0.0.26, NOTES.md §10.26). Включається в pipapep.c ОДИН раз, після
- * pipapep_qc.h. Логіка — peptscap.h (чиста, тестується на хості test/tscapsim.c); тут лише реєстр, публікація стелі,
- * readback і облік.
+ * pipapep_tscap.h — "TSENS cap" module 75/80 degC (3.0.0.26). Included in pipapep.c ONCE, after
+ * pipapep_qc.h. Logic is in peptscap.h (pure, host-tested by test/tscapsim.c); here only the registry, ceiling publication,
+ * readback and accounting.
  *
- * ВИМКНЕНО ТИПОВО: TsCapMode=0 (або немає) => у DriverEntry лише читання параметрів, тік одразу виходить,
- *   gTsCapIdx[] = PEP_NO_CAP назавжди, PepDomCap дає те саме, що 3.0.0.22.
- * 1 = лише лог (машина станів «у тіні», стелю не публікуємо). 2 = у збірці з TSC_CAP_ALLOWED 0 (типово) діє як 1; з 1 — кап, лише з TsCapKey = 0x32504143, E2 увімкнено,
- *   PepFailSafe не спрацював, підтвердження E2_TryIdx не триває і TsCap_Pend=1 уже на диску.
- * Режим фіксується в DriverEntry; на льоту (раз на 5 с) його можна лише ЗНИЗИТИ (до ребуту назад не піднімається).
+ * OFF BY DEFAULT: TsCapMode=0 (or absent) => DriverEntry only reads parameters, the tick returns at once,
+ *   gTsCapIdx[] = PEP_NO_CAP forever, PepDomCap gives the same as 3.0.0.22.
+ * 1 = log only (state machine "in shadow", the ceiling is not published). 2 = in a build with TSC_CAP_ALLOWED 0 (default) acts as 1; with 1 -- cap, only with TsCapKey = 0x32504143, E2 enabled,
+ *   PepFailSafe not fired, no E2_TryIdx confirmation in progress and TsCap_Pend=1 already on disk.
+ * The mode is fixed in DriverEntry; at runtime (once per 5 s) it can only be LOWERED (not raised back until reboot).
  *
- * Запис у залізо: ЖОДНОГО власного. Модуль змінює лише gTsCapIdx[] (стеля в PepDomCap), індекс у +0x320 пише наявний
- *   PepApplyDomain (E2). LMh, TSENS, dcvs_ctrl не чіпаємо. Читання: сирі STATUS TSENS0, які цього тіку вже прочитав
- *   PepTsSample (R2), і +0x320 через READONLY-відображення R1 (readback).
- * Відкат: стелю знято => PepApplyDomain того ж тіку повертає домен до поточного запиту ядра (gCpuWant; запити під капом
- *   не губляться) з наявними стелями; підтвердження — readback, TsCap_Rbk*.
- * Readback: 3 розбіжності +0x320 з LastIdx поспіль при активному капі => PepFailSafe(FS_TSCAP) (безпечні індекси, більше
- *   ніяких записів до ребуту) і TsCapMode=0, TsCap_AutoKill=1.
- * Авто-kill: перед першою стелею буту TsCap_Pend=1 + ZwFlushKey; 0 — через 120 с без FailSafe або при чистому вимкненні.
- *   DriverEntry бачить Pend != 0 => TsCapMode=0, TsCap_AutoKill=1 (скидає людина).
- * Усе — PASSIVE (DriverEntry, таймер 1 с, shutdown). Без WMI, без потоків, без очікувань, нічого до PepDelayS.
+ * Hardware writes: NONE of its own. The module changes only gTsCapIdx[] (ceiling in PepDomCap); the index in +0x320 is written by the existing
+ *   PepApplyDomain (E2). LMh, TSENS, dcvs_ctrl are not touched. Reads: raw TSENS0 STATUS already read by
+ *   PepTsSample (R2) this tick, and +0x320 via the READONLY mapping R1 (readback).
+ * Rollback: ceiling lifted => PepApplyDomain of the same tick returns the domain to the kernel's current request (gCpuWant; requests under the cap
+ *   are not lost) with the existing ceilings; confirmation is readback, TsCap_Rbk*.
+ * Readback: 3 mismatches of +0x320 vs LastIdx in a row while the cap is active => PepFailSafe(FS_TSCAP) (safe indices, no more
+ *   writes until reboot) and TsCapMode=0, TsCap_AutoKill=1.
+ * Auto-kill: before the boot's first ceiling TsCap_Pend=1 + ZwFlushKey; 0 -- after 120 s without FailSafe or on clean shutdown.
+ *   DriverEntry sees Pend != 0 => TsCapMode=0, TsCap_AutoKill=1 (reset by a human).
+ * All PASSIVE (DriverEntry, 1 s timer, shutdown). No WMI, no threads, no waits, nothing before PepDelayS.
  */
 #ifndef PIPAPEP_TSCAP_H
 #define PIPAPEP_TSCAP_H
@@ -30,57 +30,57 @@ C_ASSERT(TSC_NOCAP == (ULONG)PEP_NO_CAP);
 C_ASSERT(TSC_ROWS_MAX == EPSS_ROWS_MAX);
 C_ASSERT(TSC_ST_VALID == TSENS_VALID);
 
-#define TSC_POLL_TICKS   5UL             /* живе перечитування TsCapMode */
-#define TSC_PEND_MS      120000UL        /* стільки без FailSafe після першої стелі => Pend=0 */
-#define TSC_PEND_TRIES   30UL            /* невдалих записів Pend поспіль => кап цього буту не вмикаємо */
-#define TSC_RBK_TICKS    5UL             /* стільки тіків чекаємо збігу після зняття стелі */
-#define TSC_FS_POWER     (FS_D0EXIT | FS_SYSSTATE | FS_UNLOAD | FS_SPIN)   /* звичайне вимкнення — не провал капу */
+#define TSC_POLL_TICKS   5UL             /* live re-read of TsCapMode */
+#define TSC_PEND_MS      120000UL        /* this long without FailSafe after the first ceiling => Pend=0 */
+#define TSC_PEND_TRIES   30UL            /* failed Pend writes in a row => the cap is not enabled in this boot */
+#define TSC_RBK_TICKS    5UL             /* ticks to wait for a match after the ceiling is lifted */
+#define TSC_FS_POWER     (FS_D0EXIT | FS_SYSSTATE | FS_UNLOAD | FS_SPIN)   /* normal shutdown -- not a cap failure */
 
-typedef struct _TSC_REC {                /* 16 байт, little-endian */
+typedef struct _TSC_REC {                /* 16 bytes, little-endian */
     ULONG  UpS;
-    SHORT  T[EPSS_DOMAINS];              /* °C*10, 0x8000 — немає */
-    UCHAR  Cap[EPSS_DOMAINS];            /* обчислена стеля (255 — без) */
-    UCHAR  Lvl;                          /* біти 1:0 / 3:2 / 5:4 — рівень або 3 = Fault; біт 7 — стеля справді діє */
-    USHORT Bad;                          /* маска поганих датчиків */
+    SHORT  T[EPSS_DOMAINS];              /* degC*10, 0x8000 = none */
+    UCHAR  Cap[EPSS_DOMAINS];            /* computed ceiling (255 = none) */
+    UCHAR  Lvl;                          /* bits 1:0 / 3:2 / 5:4 = level or 3 = Fault; bit 7 = the ceiling is really in effect */
+    USHORT Bad;                          /* mask of bad sensors */
 } TSC_REC;
 C_ASSERT(sizeof(TSC_REC) == 16);
 #define TSC_RING_N 32
 
 static TSC_RAW    gTscRaw;
 static TSC_CFG    gTscCfg;
-static ULONG      gTscMode = 0;          /* режим цього буту (лише вниз) */
+static ULONG      gTscMode = 0;          /* mode of this boot (downwards only) */
 static ULONG      gTscKill = 0, gTscPendPrev = 0, gTscKillNow = 0;
 static NTSTATUS   gTscKillSt = PEP_NOT_TRIED, gTscPendSt = PEP_NOT_TRIED, gTscPendClrSt = PEP_NOT_TRIED;
 static ULONG      gTscWhy = TSC_W_OFF;
 static volatile BOOLEAN gTscPend = FALSE, gTscPendClr = FALSE;
-static volatile LONG gTscShut = 0;                 /* TscShutdown почався: засувка до ребуту (пише лише Interlocked) */
+static volatile LONG gTscShut = 0;                 /* TscShutdown started: latch until reboot (written only via Interlocked) */
 static ULONG      gTscPendMs = 0, gTscPendFail = 0;
-static volatile BOOLEAN gTscPendDirty = FALSE;           /* запис Pend=1 не вдався, але значення могло лишитись у вулику (Assign
-                                                    * пройшов, ZwFlushKey — ні): стелі не було => повернути 0 */
+static volatile BOOLEAN gTscPendDirty = FALSE;           /* Pend=1 write failed, but the value may remain in the hive (Assign
+                                                    * passed, ZwFlushKey did not): no ceiling was applied => return 0 */
 static ULONG      gTscPendUndoN = 0;
 static TSC_SENSOR gTscSens[TSC_SENS];
 static TSC_SAMPLE gTscSmp;
 static TSC_DOM    gTscDom[EPSS_DOMAINS];
-static ULONG      gTscCap[EPSS_DOMAINS] = { PEP_NO_CAP, PEP_NO_CAP, PEP_NO_CAP };   /* обчислена (і в режимі 1) */
+static ULONG      gTscCap[EPSS_DOMAINS] = { PEP_NO_CAP, PEP_NO_CAP, PEP_NO_CAP };   /* computed (also in mode 1) */
 static ULONG      gTscTickN = 0, gTscBadS = 0, gTscStuckSeen = 0, gTscFrozenS = 0, gTscActS = 0;
-static ULONG      gTscLvlS[EPSS_DOMAINS][4];       /* секунд на рівні 0/1/2/Fault */
+static ULONG      gTscLvlS[EPSS_DOMAINS][4];       /* seconds at level 0/1/2/Fault */
 static ULONG      gTscChg[EPSS_DOMAINS];
 static LONG       gTscTmax[EPSS_DOMAINS] = { TSC_NONE, TSC_NONE, TSC_NONE };
 static TSC_REC    gTscRing[TSC_RING_N];
 static ULONG      gTscRingPos = 0;
 static unsigned int gTscRbRun[EPSS_DOMAINS];
 static ULONG      gTscRbOk = 0, gTscRbBad = 0, gTscRbSkip = 0, gTscRbLast = 0xFFFFFFFFUL;
-static ULONG      gTscPre[EPSS_DOMAINS] = { 0xFFFFFFFFUL, 0xFFFFFFFFUL, 0xFFFFFFFFUL };   /* LastIdx<<16 | запит ДО капу */
-static ULONG      gTscPost[EPSS_DOMAINS] = { 0xFFFFFFFFUL, 0xFFFFFFFFUL, 0xFFFFFFFFUL };  /* readback<<16 | очікуваний після зняття */
+static ULONG      gTscPre[EPSS_DOMAINS] = { 0xFFFFFFFFUL, 0xFFFFFFFFUL, 0xFFFFFFFFUL };   /* LastIdx<<16 | request BEFORE the cap */
+static ULONG      gTscPost[EPSS_DOMAINS] = { 0xFFFFFFFFUL, 0xFFFFFFFFUL, 0xFFFFFFFFUL };  /* readback<<16 | expected after lifting */
 static ULONG      gTscRbkPend = 0, gTscRbkTick[EPSS_DOMAINS], gTscRbkOk = 0, gTscRbkBad = 0;
 
-/* ---------------- параметри ---------------- */
+/* ---------------- parameters ---------------- */
 
 static VOID TscReadU(_In_ WDFKEY Key, _In_ PCUNICODE_STRING Name, _In_ ULONG Bit, _Inout_ TSC_RAW *R, _Out_ unsigned int *Dst)
 {
     ULONG v = 0;
     *Dst = 0;
-    if (NT_SUCCESS(WdfRegistryQueryULong(Key, Name, &v))) {        /* інший тип => помилка => «немає» */
+    if (NT_SUCCESS(WdfRegistryQueryULong(Key, Name, &v))) {        /* another type => error => "absent" */
         *Dst = v;
         R->Have |= Bit;
     }
@@ -138,7 +138,7 @@ static VOID TscReadParameters(_In_ WDFKEY Key)
     for (d = 0; d < EPSS_DOMAINS; d++) TscDomInit(&gTscDom[d]);
 }
 
-/* Модуль вимкнути й на наступні бути (PASSIVE). AllowPend діє лише в DriverEntry. */
+/* Disable the module for subsequent boots too (PASSIVE). AllowPend acts only in DriverEntry. */
 static VOID TscKillWrite(VOID)
 {
     ULONG z = 0, one = 1;
@@ -148,12 +148,12 @@ static VOID TscKillWrite(VOID)
     gTscKill = 1;
     gTscKillSt = PepParamPutEx(L"TsCapMode", REG_DWORD, &z, sizeof(z), TRUE);
     st = PepParamPutEx(L"TsCap_AutoKill", REG_DWORD, &one, sizeof(one), TRUE);
-    /* Pend знімаємо лише коли обидва запобіжники записано; інакше наступний DriverEntry спробує ще раз */
+    /* Pend is cleared only when both safeguards are written; otherwise the next DriverEntry will try again */
     if (NT_SUCCESS(gTscKillSt) && NT_SUCCESS(st)) (VOID)PepParamPutEx(L"TsCap_Pend", REG_DWORD, &z, sizeof(z), TRUE);
     InterlockedExchange(&gFlushNow, 1);
 }
 
-/* DriverEntry після QcEntry: попередній бут поставив стелю і не дожив 120 с / чистого вимкнення. Без MMIO. */
+/* DriverEntry after QcEntry: the previous boot set a ceiling and did not survive 120 s / clean shutdown. No MMIO. */
 static VOID TscEntry(VOID)
 {
     if (gTscPendPrev != 0) TscKillWrite();
@@ -163,29 +163,29 @@ static VOID TscPendClear(VOID)
 {
     ULONG z = 0;
 
-    if (gTscPendDirty && !gTscPend && gTscKillNow == 0) {          /* стеля НЕ діяла: FailSafe тут не наш, знімаємо завжди */
+    if (gTscPendDirty && !gTscPend && gTscKillNow == 0) {          /* the ceiling was NOT in effect: this FailSafe is not ours, always clear */
         gTscPendUndoN++;
         gTscPendClrSt = PepParamPut(L"TsCap_Pend", REG_DWORD, &z, sizeof(z));
         if (NT_SUCCESS(gTscPendClrSt)) gTscPendDirty = FALSE;
         return;
     }
     if (!gTscPend || gTscPendClr || gTscKillNow != 0) return;
-    if (((ULONG)gFailSafe & ~TSC_FS_POWER) != 0) return;            /* провал => лишаємо, наступний бут вимкне модуль */
+    if (((ULONG)gFailSafe & ~TSC_FS_POWER) != 0) return;            /* failure => keep, the next boot disables the module */
     gTscPendClrSt = PepParamPut(L"TsCap_Pend", REG_DWORD, &z, sizeof(z));
     if (NT_SUCCESS(gTscPendClrSt)) gTscPendClr = TRUE;
 }
 
-/* IRP_MJ_SHUTDOWN (PASSIVE, реєстр ще пишеться). Спершу прапор, ПОТІМ перевірка Pend; у TscTick навпаки (спершу Pend,
- * потім прапор) => хоч одна сторона бачить іншу і повертає 0. Без очікування на таймер. */
+/* IRP_MJ_SHUTDOWN (PASSIVE, registry still writable). Flag first, THEN the Pend check; in TscTick the reverse (Pend first,
+ * then the flag) => at least one side sees the other and returns 0. No waiting on the timer. */
 static VOID TscShutdown(VOID)
 {
     InterlockedExchange(&gTscShut, 1);
     TscPendClear();
 }
 
-/* ---------------- публікація стелі ---------------- */
+/* ---------------- ceiling publication ---------------- */
 
-/* Запит ядра до домену: максимум бажань CPU; ніхто не голосував => безпечний індекс (як PepApplyDomain). */
+/* Kernel request to the domain: maximum of CPU wishes; nobody voted => safe index (as PepApplyDomain). */
 static ULONG TscWant(_In_ ULONG Dom)
 {
     LONG w = -1;
@@ -203,10 +203,10 @@ static VOID TscPublish(_In_ ULONG Dom, _In_ ULONG Cap)
 
     if (Cap > PEP_NO_CAP) Cap = PEP_NO_CAP;
     if ((LONG)Cap == old) return;
-    if (old == (LONG)PEP_NO_CAP) {                                  /* без стелі -> стеля: запам'ятати стан ДО капу */
+    if (old == (LONG)PEP_NO_CAP) {                                  /* no ceiling -> ceiling: remember the state BEFORE the cap */
         gTscPre[Dom] = (((ULONG)gDom[Dom].LastIdx & 0xFFFFUL) << 16) | (TscWant(Dom) & 0xFFFFUL);
         gTscRbkPend &= ~(1UL << Dom);
-    } else if (Cap == PEP_NO_CAP) {                                 /* відкат: підтвердити після найближчого запису */
+    } else if (Cap == PEP_NO_CAP) {                                 /* rollback: confirm after the nearest write */
         gTscRbkPend |= 1UL << Dom;
         gTscRbkTick[Dom] = 0;
     }
@@ -251,18 +251,18 @@ static VOID TscPollMode(VOID)
     }
 }
 
-/* Таймер, PASSIVE, після PepThermal/PepLmh і ДО PepApplyDomain цього тіку. */
+/* Timer, PASSIVE, after PepThermal/PepLmh and BEFORE PepApplyDomain of this tick. */
 static VOID TscTick(VOID)
 {
     unsigned int raw[TSC_SENS];
     ULONG d, n, any = 0, bad = 0, chg = 0, act = 0, why, one = 1;
 
-    /* вимкнено: ані реєстру, ані розрахунків (після вимкнення на льоту — лише дочекатись зняття TsCap_Pend) */
+    /* disabled: no registry, no calculations (after a runtime disable -- only wait for TsCap_Pend to be cleared) */
     if (gTscMode == 0 && gTscWhy == TSC_W_OFF && ((!gTscPend && !gTscPendDirty) || gTscPendClr || gTscKillNow != 0)) return;
     if (gTscMode != 0 && (gTick % TSC_POLL_TICKS) == 0) TscPollMode();
 
     if (gTscMode != 0 && (gModeEff & PM_R2) != 0) {
-        for (n = 0; n < TSC_SENS; n++) raw[n] = (gTs[0] != NULL) ? gTsRaw[0][n] : 0UL;   /* прочитано цього тіку */
+        for (n = 0; n < TSC_SENS; n++) raw[n] = (gTs[0] != NULL) ? gTsRaw[0][n] : 0UL;   /* read this tick */
         TscSensStep(&gTscCfg, gTscSens, raw, &gTscSmp);
         gTscTickN++;
         gTscStuckSeen |= gTscSmp.StuckMask;
@@ -282,10 +282,10 @@ static VOID TscTick(VOID)
     }
 
     why = TscGate(gTscMode, gTscKill, (ULONG)gE2On, (ULONG)gFailSafe, gTryPend);
-    if (why == TSC_W_ON && any != 0 && !gTscPend) {                 /* перша стеля буту: спершу Pend=1 на диск */
+    if (why == TSC_W_ON && any != 0 && !gTscPend) {                 /* boot's first ceiling: Pend=1 to disk first */
         why = TSC_W_PEND;
         if (InterlockedCompareExchange(&gTscShut, 0, 0) != 0) {
-            why = TSC_W_SHUT;                                       /* Pend=1 уже не було б кому зняти */
+            why = TSC_W_SHUT;                                       /* nobody would be left to clear Pend=1 */
         } else if (gTscPendFail < TSC_PEND_TRIES) {
             gTscPendSt = PepParamPut(L"TsCap_Pend", REG_DWORD, &one, sizeof(one));
             if (NT_SUCCESS(gTscPendSt)) {
@@ -293,14 +293,14 @@ static VOID TscTick(VOID)
                 gTscPendDirty = FALSE;
                 gTscPendMs = PepNowMs();
                 why = TSC_W_ON;
-                if (InterlockedCompareExchange(&gTscShut, 0, 0) != 0) {   /* вимкнення почалось під час запису */
+                if (InterlockedCompareExchange(&gTscShut, 0, 0) != 0) {   /* shutdown started during the write */
                     gTscPend = FALSE;
-                    gTscPendDirty = TRUE;                           /* стелі немає; кінець цього ж тіку поверне 0 */
+                    gTscPendDirty = TRUE;                           /* no ceiling; the end of this same tick will return 0 */
                     why = TSC_W_SHUT;
                 }
             } else {
                 gTscPendFail++;
-                gTscPendDirty = TRUE;                               /* кінець цього ж тіку поверне 0 (TscPendClear) */
+                gTscPendDirty = TRUE;                               /* the end of this same tick will return 0 (TscPendClear) */
             }
         }
     }
@@ -311,21 +311,21 @@ static VOID TscTick(VOID)
     }
     if (act != 0) gTscActS++;
     if (chg != 0) TscRingAdd();
-    /* Pend=0 після невдалого запису ще не на диску: спроби щотіку, після 2*TSC_PEND_TRIES — раз на хвилину; і в shutdown */
+    /* Pend=0 after a failed write is not yet on disk: retry every tick, after 2*TSC_PEND_TRIES -- once a minute; also in shutdown */
     if (gTscPendDirty && !gTscPend && (gTscPendUndoN < 2 * TSC_PEND_TRIES || (gTick % 60) == 0)) TscPendClear();
     if (gTscPend && !gTscPendClr && PepNowMs() - gTscPendMs >= TSC_PEND_MS) TscPendClear();
 }
 
-/* ---------------- readback і підтвердження відкату ---------------- */
+/* ---------------- readback and rollback confirmation ---------------- */
 
-/* Одне читання +0x320 (у per-core — усіх ядер домену). TSC_RB_*; *Rb — прочитане (перше розбіжне). */
+/* One read of +0x320 (for per-core -- of all cores of the domain). TSC_RB_*; *Rb = value read (the first mismatching one). */
 static ULONG TscReadback(_In_ ULONG Dom, _Out_ PULONG Rb)
 {
     PEP_DOM *D = &gDom[Dom];
     ULONG i, n = D->PerCore ? gDomCpus[Dom] : 1UL, v = TSC_RB_SKIP, k;
 
     *Rb = 0xFFFFFFFFUL;
-    for (k = 0; k < 3 && v != TSC_RB_OK; k++) {                     /* до 3 спроб: PERF_SET міг саме писати */
+    for (k = 0; k < 3 && v != TSC_RB_OK; k++) {                     /* up to 3 attempts: PERF_SET may have been writing */
         LONG before, after, busy;
         ULONG rb = 0;
         if (k != 0) KeStallExecutionProcessor(5);
@@ -343,13 +343,13 @@ static ULONG TscReadback(_In_ ULONG Dom, _Out_ PULONG Rb)
     return v;
 }
 
-/* Таймер, PASSIVE, одразу ПІСЛЯ блоку PepApplyDomain (поза секцією запису). Лише читання. */
+/* Timer, PASSIVE, right AFTER the PepApplyDomain block (outside the write section). Read only. */
 static VOID TscVerify(VOID)
 {
     ULONG d, v, rb, want, cap;
 
     if (gTscMode == 0 && gTscRbkPend == 0) return;
-    if (gE2On == 0 || gFailSafe != 0) return;                       /* E2 вимкнено / усе вже на безпечних індексах */
+    if (gE2On == 0 || gFailSafe != 0) return;                       /* E2 disabled / everything already on safe indices */
     for (d = 0; d < EPSS_DOMAINS; d++) {
         if (gDom[d].Ro == NULL || gDom[d].LastIdx < 0) continue;
         v = TscReadback(d, &rb);
@@ -362,11 +362,11 @@ static VOID TscVerify(VOID)
             gTscRbLast = (d << 24) | (((ULONG)gDom[d].LastIdx & 0xFFUL) << 16) | (rb & 0xFFFFUL);
         }
         if (TscRbStep(&gTscRbRun[d], v) != 0 && gTsCapIdx[d] != (LONG)PEP_NO_CAP) {
-            PepFailSafe(FS_TSCAP);                                  /* залізо не тримає наш запит: безпечні індекси */
+            PepFailSafe(FS_TSCAP);                                  /* hardware does not hold our request: safe indices */
             TscKillWrite();
             return;
         }
-        if ((gTscRbkPend & (1UL << d)) != 0 && v == TSC_RB_OK) {    /* відкат: запит = запит ядра з наявними стелями */
+        if ((gTscRbkPend & (1UL << d)) != 0 && v == TSC_RB_OK) {    /* rollback: request = kernel request with the existing ceilings */
             want = TscWant(d);
             cap = PepDomCap(d);
             if (want > cap) want = cap;
@@ -383,7 +383,7 @@ static VOID TscVerify(VOID)
     }
 }
 
-/* ---------------- діагностика (PepFlushLocked, PASSIVE) ---------------- */
+/* ---------------- diagnostics (PepFlushLocked, PASSIVE) ---------------- */
 
 static VOID TscFlush(_In_ WDFKEY Key)
 {
@@ -391,7 +391,7 @@ static VOID TscFlush(_In_ WDFKEY Key)
 
     PutU(Key, L"TsCap_Mode", gTscMode);
     PutU(Key, L"TsCap_Why", gTscWhy);
-    if (gTscCfg.Mode == 0 && gTscKill == 0 && gTscPendPrev == 0) return;   /* типово: лише два значення */
+    if (gTscCfg.Mode == 0 && gTscKill == 0 && gTscPendPrev == 0) return;   /* default: only two values */
     PutU(Key, L"TsCap_ModeRaw", ((gTscRaw.Have & TSC_P_MODE) != 0) ? gTscRaw.Mode : 0xFFFFFFFFUL);
     PutU(Key, L"TsCap_Rej", gTscCfg.Rej);
     cfg[0] = (ULONG)gTscCfg.T1;

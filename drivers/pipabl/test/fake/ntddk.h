@@ -13,7 +13,7 @@ typedef struct { PCWSTR s; } UNICODE_STRING, *PUNICODE_STRING;
 typedef union { LONGLONG QuadPart; } LARGE_INTEGER, PHYSICAL_ADDRESS;
 typedef struct { int Type; union { struct { PHYSICAL_ADDRESS Start; ULONG Length; } Memory; } u; } CM_PARTIAL_RESOURCE_DESCRIPTOR, *PCM_PARTIAL_RESOURCE_DESCRIPTOR;
 typedef struct { int x; } DRIVER_OBJECT, *PDRIVER_OBJECT;
-#define __forceinline static inline
+#define __forceinline inline
 #define TRUE 1
 #define FALSE 0
 #define NT_SUCCESS(s) ((s) >= 0)

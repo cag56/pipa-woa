@@ -1,5 +1,6 @@
 # Build outputs
 Build/
+!gpu/build/
 out/
 x64/
 ARM64/

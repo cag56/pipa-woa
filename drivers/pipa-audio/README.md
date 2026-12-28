@@ -5,7 +5,7 @@
 | | |
 |---|---|
 | **What it does** | PortCls/WaveRT audio driver: starts the ADSP, talks to it over GLINK and APR, and plays through the four AW88261 amplifiers. |
-| **Status** | Speakers work on the tablet since 2026-12-17; 1.0.8.0 installed 2026-12-25, tone and music heard by the owner. The microphone passed one short test on 2026-12-20 and is off by default. This text has cleaned comments; the code is what ran. |
+| **Status** | Speakers work on the tablet since 2026-12-17; 1.0.8.0 installed 2026-12-25, tone and music heard by the owner. The microphone passed one short test on 2026-12-20 and is off by default. This text has cleaned comments and one reworded log line; the rest of the code is what ran. |
 | **Hardware ID** | `ACPI\PIPA0008` |
 | **License** | BSD-2-Clause-Patent, see [LICENSE](LICENSE) |
 

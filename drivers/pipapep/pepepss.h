@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MIT
 /*
- * pepepss.h — чиста логіка модуля 3 «EPSS напряму» pipapep 3.0.0.27 (NOTES.md §10.27).
+ * pepepss.h — pure logic of module 3 "EPSS direct", pipapep 3.0.0.27.
  *
- * Без залежностей від ядра і WDK, як peptscap.h (його й використовує: датчики, рівні 75/80 °C, readback). Включають
- * pipapep_epss.h (драйвер, PASSIVE-таймер 1 с) і test/epsssim.c, test/epssglue.c (хост).
+ * No kernel/WDK dependencies, like peptscap.h (which it uses: sensors, 75/80 degC levels, readback). Included by
+ * pipapep_epss.h (driver, PASSIVE timer 1 s) and test/epsssim.c, test/epssglue.c (host).
  *
- * Навіщо: без E2 (PPM-перф вимкнено бітом PepMode або ядро його не дало) UEFI лишає домени на рядках 13/0/0 =
- * 1516,8 / 710,4 / 844,8 МГц — та сама біда, що в nabu (CPU7 на 825 МГц, NabuPrimeCore) і alioth (aliothcpufreq).
- * Режим 2 у такому буті ставить ФІКСОВАНИЙ рядок LUT на домен (EpssIdx) з тими самими стелями 75/80 °C, що й TSENS-кап.
- * З E2 модуль не пише НІКОЛИ (два власники +0x320 — заборонено): лише режим 1 (лог).
+ * Why: without E2 (PPM perf disabled by the PepMode bit or not provided by the kernel) UEFI leaves the domains on rows 13/0/0 =
+ * 1516.8 / 710.4 / 844.8 MHz -- the same problem as on other SM8250 devices (prime core stuck at 825 MHz).
+ * Mode 2 in such a boot sets a FIXED LUT row per domain (EpssIdx) with the same 75/80 degC ceilings as the TSENS cap.
+ * With E2 the module NEVER writes (two owners of +0x320 are forbidden): mode 1 (log) only.
  *
- * Режим 1 (лише лог, без нового MMIO): секунди за смугами температури домену і з них — секунди, коли LMh тримав L нижче
- * запитаного (поріг LMh на pipa невідомий), сторонні зміни +0x320 без нашого запису, «тіньова» ціль режиму 2.
+ * Mode 1 (log only, no new MMIO): seconds per domain temperature band and, from them, seconds when LMh held L below the
+ * requested one (the LMh threshold on pipa is unknown), foreign +0x320 changes without our write, the "shadow" target of mode 2.
  */
 #ifndef PEPEPSS_H
 #define PEPEPSS_H
@@ -19,20 +19,20 @@
 #include "peptscap.h"
 
 #define EPS_DOMS      3
-#define EPS_NONE      0xFFu              /* «немає» (індекс / стеля) */
-#define EPS_BANDS     8                  /* <60, 60-69, 70-74, 75-79, 80-84, 85-89, >=90 °C, немає */
-#define EPS_KEY       0x32535045u        /* EpssKey: «EPS2» little-endian, подвійний ключ режиму 2 */
+#define EPS_NONE      0xFFu              /* "none" (index / ceiling) */
+#define EPS_BANDS     8                  /* <60, 60-69, 70-74, 75-79, 80-84, 85-89, >=90 degC, none */
+#define EPS_KEY       0x32535045u        /* EpssKey: "EPS2" little-endian, double key of mode 2 */
 #ifndef EPS_WR_ALLOWED
-#define EPS_WR_ALLOWED 0                 /* 0: режиму 2 у збірці немає, EpssMode=2 діє як 1 (лише лог); 1 — хост-тести або
-                                          * окрема збірка після дизайн-рецензії і «так» власника */
+#define EPS_WR_ALLOWED 0                 /* 0: no mode 2 in this build, EpssMode=2 acts as 1 (log only); 1 = host tests or a
+                                          * separate build after design review and maintainer approval */
 #endif
 
-/* Стелі EpssIdx: = gMaxIdxDef (перший бут E2): 1804,8 / 1862,4 / 1977,6 МГц. Вище — лише окрема збірка. */
+/* EpssIdx ceilings: = gMaxIdxDef (first E2 boot): 1804.8 / 1862.4 / 1977.6 MHz. Higher only in a separate build. */
 static const unsigned char gEpsHardMax[EPS_DOMS] = { 16, 11, 10 };
-/* Типова ціль режиму 2 = TsCapIdx1: 1516,8 / 1670,4 / 1747,2 МГц (silver = рядок UEFI). */
+/* Default mode 2 target = TsCapIdx1: 1516.8 / 1670.4 / 1747.2 MHz (silver = UEFI row). */
 static const unsigned char gEpsIdxDef[EPS_DOMS] = { 13, 9, 8 };
 
-/* біти EPS_RAW.Have і EPS_CFG.Rej */
+/* bits of EPS_RAW.Have and EPS_CFG.Rej */
 #define EPS_P_MODE    0x01u
 #define EPS_P_KEY     0x02u
 #define EPS_P_IDX     0x04u
@@ -44,12 +44,12 @@ typedef struct _EPS_RAW {
 } EPS_RAW;
 
 typedef struct _EPS_CFG {
-    unsigned int  Mode;                  /* 0 вимкнено, 1 лог, 2 запис (лише з EPS_WR_ALLOWED 1 і ключем) */
-    unsigned char Idx[EPS_DOMS];         /* ціль режиму 2 */
+    unsigned int  Mode;                  /* 0 off, 1 log, 2 write (only with EPS_WR_ALLOWED 1 and the key) */
+    unsigned char Idx[EPS_DOMS];         /* mode 2 target */
     unsigned int  Rej;
 } EPS_CFG;
 
-/* 1 => 1; 2 => 2 лише з EPS_WR_ALLOWED і EpssKey == EPS_KEY, інакше 1; решта (і немає) => 0. */
+/* 1 => 1; 2 => 2 only with EPS_WR_ALLOWED and EpssKey == EPS_KEY, else 1; the rest (and absent) => 0. */
 static unsigned int EpsMode(const EPS_RAW *r)
 {
     if ((r->Have & EPS_P_MODE) == 0) return 0;
@@ -62,7 +62,7 @@ static unsigned int EpsMode(const EPS_RAW *r)
     return 0;
 }
 
-/* rows[d] — рядків очікуваної LUT (17/18/21). Будь-який байт EpssIdx поза межами => усі три типові. */
+/* rows[d] = rows of the expected LUT (17/18/21). Any EpssIdx byte out of range => all three defaults. */
 static void EpsParse(const EPS_RAW *r, const unsigned int *rows, EPS_CFG *c)
 {
     unsigned int d, ok = ((r->Have & EPS_P_IDX) != 0) ? 1u : 0u;
@@ -79,30 +79,30 @@ static void EpsParse(const EPS_RAW *r, const unsigned int *rows, EPS_CFG *c)
     }
     for (d = 0; d < EPS_DOMS; d++) {
         c->Idx[d] = (ok != 0) ? r->Idx[d] : gEpsIdxDef[d];
-        if (c->Idx[d] >= rows[d]) c->Idx[d] = (unsigned char)(rows[d] - 1);   /* rows із таблиці, не 0 */
+        if (c->Idx[d] >= rows[d]) c->Idx[d] = (unsigned char)(rows[d] - 1);   /* rows from the table, not 0 */
     }
 }
 
-/* ---------------- ворота ---------------- */
+/* ---------------- gates ---------------- */
 
-#define EPS_W_ON      0u                 /* запис дозволено */
+#define EPS_W_ON      0u                 /* write allowed */
 #define EPS_W_OFF     1u                 /* EpssMode 0 */
-#define EPS_W_LOG     2u                 /* режим 1 (або 2 без ключа / у збірці без EPS_WR_ALLOWED) */
+#define EPS_W_LOG     2u                 /* mode 1 (or 2 without the key / in a build without EPS_WR_ALLOWED) */
 #define EPS_W_KILL    3u                 /* Epss_AutoKill != 0 */
-#define EPS_W_E2      4u                 /* E2 запитано в цьому буті або діє: власник +0x320 — E2 */
-#define EPS_W_FS      5u                 /* PepFailSafe уже спрацював */
-#define EPS_W_HW      6u                 /* немає R1+R2, LUT не збіглася, домен вимкнено або немає відображення */
-#define EPS_W_TS      7u                 /* температур цього тіку немає (PepTsSample не вдався) */
-#define EPS_W_PEND    8u                 /* Epss_Pend ще не на диску (або спроби вичерпано) */
-#define EPS_W_SHUT    9u                 /* вимкнення почалось */
-#define EPS_W_HOT     10u                /* засувка: T >= PepTempSoft */
-#define EPS_W_MAP     11u                /* засувка: RW-відображення не вдалося */
-#define EPS_W_WAIT    12u                /* раніше EPS_WAIT_MS від DriverEntry */
-#define EPS_W_RB      13u                /* засувка: readback +0x320 не збігся EPS_RB_RUN разів поспіль */
-#define EPS_W_TSBAD   14u                /* засувка: TSENS не читається TSENS_BAD_RUN тіків поспіль після запису */
-#define EPS_W_ONE     15u                /* інший модуль цього буту активний (RpmhMode != 0): один ризиковий модуль на бут */
+#define EPS_W_E2      4u                 /* E2 requested in this boot or active: the +0x320 owner is E2 */
+#define EPS_W_FS      5u                 /* PepFailSafe already fired */
+#define EPS_W_HW      6u                 /* no R1+R2, LUT mismatch, domain disabled or no mapping */
+#define EPS_W_TS      7u                 /* no temperatures this tick (PepTsSample failed) */
+#define EPS_W_PEND    8u                 /* Epss_Pend not yet on disk (or attempts exhausted) */
+#define EPS_W_SHUT    9u                 /* shutdown has started */
+#define EPS_W_HOT     10u                /* latch: T >= PepTempSoft */
+#define EPS_W_MAP     11u                /* latch: RW mapping failed */
+#define EPS_W_WAIT    12u                /* earlier than EPS_WAIT_MS after DriverEntry */
+#define EPS_W_RB      13u                /* latch: readback of +0x320 mismatched EPS_RB_RUN times in a row */
+#define EPS_W_TSBAD   14u                /* latch: TSENS unreadable for TSENS_BAD_RUN ticks in a row after a write */
+#define EPS_W_ONE     15u                /* another module of this boot is active (RpmhMode != 0): one risky module per boot */
 
-/* latch — причина засувки (HOT/MAP/RB/TSBAD) або 0. Порядок: вимкнено, kill, лише лог, засувка, FS, E2, залізо, час, TSENS. */
+/* latch = latch reason (HOT/MAP/RB/TSBAD) or 0. Order: off, kill, log only, latch, FS, E2, hardware, time, TSENS. */
 static unsigned int EpsGate(unsigned int mode, unsigned int kill, unsigned int latch, unsigned int fs, unsigned int e2,
                             unsigned int hwOk, unsigned int early, unsigned int tsOk)
 {
@@ -118,15 +118,15 @@ static unsigned int EpsGate(unsigned int mode, unsigned int kill, unsigned int l
     return EPS_W_ON;
 }
 
-/* Режим на льоту — лише вниз до ребуту. */
+/* Mode at runtime -- only downwards until reboot. */
 static unsigned int EpsModeDown(unsigned int cur, unsigned int live)
 {
     return (live < cur) ? live : cur;
 }
 
-/* ---------------- ціль і стелі ---------------- */
+/* ---------------- target and ceilings ---------------- */
 
-/* Ціль домену: min(EpssIdx, PepMaxIdx, жорстка стеля, рядків-1, стеля TSENS (рівень/Fault, TscDomCap)). */
+/* Domain target: min(EpssIdx, PepMaxIdx, hard ceiling, rows-1, TSENS ceiling (level/Fault, TscDomCap)). */
 static unsigned int EpsTarget(const EPS_CFG *c, unsigned int d, unsigned int maxIdx, unsigned int rows, unsigned int tscCap)
 {
     unsigned int t = c->Idx[d];
@@ -139,7 +139,7 @@ static unsigned int EpsTarget(const EPS_CFG *c, unsigned int d, unsigned int max
     return t;
 }
 
-/* Гаряче: будь-який домен або загальна T (з GPU) >= hot. TSC_NONE не рахується. */
+/* Hot: any domain or the overall T (with GPU) >= hot. TSC_NONE is not counted. */
 static unsigned int EpsHot(const int *t, int tAll, int hot)
 {
     unsigned int d;
@@ -151,7 +151,7 @@ static unsigned int EpsHot(const int *t, int tAll, int hot)
     return 0;
 }
 
-/* ---------------- спостереження (режим 1) ---------------- */
+/* ---------------- observation (mode 1) ---------------- */
 
 static unsigned int EpsBand(int t)
 {
@@ -165,13 +165,13 @@ static unsigned int EpsBand(int t)
     return 6;
 }
 
-/* LMh тримає домен нижче запитаного: запит — дійсний рядок із src != 0, L після LMh (+0x20) менше за L рядка. */
+/* LMh holds the domain below the requested: request is a valid row with src != 0, L after LMh (+0x20) is less than the row's L. */
 static unsigned int EpsLmh(unsigned int req, unsigned int rows, unsigned int srcReq, unsigned int lReq, unsigned int l)
 {
     return (req < rows && srcReq != 0 && l < lReq) ? 1u : 0u;
 }
 
-/* Сторонній запис: ми не писали і E2 не діє, а +0x320 не дорівнює рядку UEFI. */
+/* Foreign write: we did not write, E2 is not active, and +0x320 differs from the UEFI row. */
 static unsigned int EpsForeign(unsigned int ours, unsigned int e2on, unsigned int perf, unsigned int safe)
 {
     return (ours == 0 && e2on == 0 && perf != safe) ? 1u : 0u;

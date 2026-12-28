@@ -5,7 +5,7 @@
 | | |
 |---|---|
 | **What it does** | Read-only probe of the four Awinic AW88261 audio amplifiers (chip ID and status registers). Never writes an amplifier register. |
-| **Status** | ⏳ built, not run on hardware (0.1.0.1) |
+| **Status** | Replaced by [pipa-audio](../pipa-audio/), which drives the amplifiers since 2026-12-17. Kept as a small read-only example; it was built, never run on the tablet (0.1.0.1) |
 | **Hardware ID** | `ACPI\PIPA0007` (SSDT `acpi/amps.asl`) |
 | **License** | MIT |
 

@@ -13,7 +13,7 @@
  *     Name (_DEP, Package () { \_SB.PEP0, \_SB.PTCC })   // variant A: canonical ordering through _DEP
  *     Name (_DEP, Package () { \_SB.PTCC })              // variant B: known to enumerate tonight; PEP0 still
  *                                                        //   starts first because UCP0 waits for PTCC
- * See NOTES.md section 6 for when to pick which.
+ *
  */
 DefinitionBlock ("pep0-pipa0002.aml", "DSDT", 2, "QCOMM ", "SM8250 ", 3)
 {

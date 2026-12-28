@@ -1,0 +1,16 @@
+From: nishant713 (https://github.com/nishant713)
+Date: Wed, 23 Dec 2026 23:17:51 +0530
+Subject: [PATCH 02/10] ignore build outputs
+
+Origin: https://github.com/nishant713/woa-pipa-v2 at 7a39903ca305,
+ gpu/a650/kmd-patches, without the build outputs carried there.
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000000000000000000000000000000000000..89f9ac04aac6c8ee66e158853e7d0439b3ec782d
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1 @@
++out/

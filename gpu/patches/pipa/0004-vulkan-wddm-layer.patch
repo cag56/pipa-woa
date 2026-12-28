@@ -1,0 +1,23 @@
+From: cag56 (https://github.com/cag56)
+Date: 28 Dec 2026
+Subject: pipa: WDDM layer of the Vulkan library
+
+Change of 25 Dec 2026 to the Mesa overlay of the base.
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+---
+diff --git a/umd-mesa/overlay/src/freedreno/drm/wddm/fd_wddm.c b/umd-mesa/overlay/src/freedreno/drm/wddm/fd_wddm.c
+index e98080626bd38fa41157c0a8068cc82264ed0a79..2de7a2ccd75073e2bae64a21437c8e7fe6577869 100644
+--- a/umd-mesa/overlay/src/freedreno/drm/wddm/fd_wddm.c
++++ b/umd-mesa/overlay/src/freedreno/drm/wddm/fd_wddm.c
+@@ -812,7 +812,9 @@ fd_wddm_vidmm_ensure_idle_thread(struct fd_wddm_kmt_ctx *k)
+    if (!k || !k->vidmmReady || !k->stopEvent)
+       return;
+    if (InterlockedCompareExchange(&k->idleStarted, 1, 0) == 0) {
+-      k->idleThread = CreateThread(NULL, 0, fd_wddm_vidmm_idle_thread_proc, k, 0, NULL);
++      /* pipa: own 1 MB reservation, not the default of the host program (dwm.exe) */
++      k->idleThread = CreateThread(NULL, 1u << 20, fd_wddm_vidmm_idle_thread_proc, k,
++                                   STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    }
+ }
+ 

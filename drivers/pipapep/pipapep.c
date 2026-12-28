@@ -1,181 +1,183 @@
 // SPDX-License-Identifier: MIT
-// Shared-looking lines: WDK/KMDF API boilerplate (WDF types and *_INIT macros, PEP_DPM_* / IOCTL_HID_* case labels from
-// pepfx.h / hidport.h) and register names from public Linux headers are kept as-is; all logic is original.
 /*
- * pipapep.c v3 — Power Engine Plugin (PEP) для pipa (Xiaomi Pad 6, SM8250), Windows 11 ARM64 (26100).
+ * pipapep.c v3 - Power Engine Plugin (PEP) for pipa (Xiaomi Pad 6, SM8250), Windows 11 ARM64 (26100).
  *
- * v2 (лишається як біт 0x1): KMDF FDO на ACPI\PIPA0002 (\_SB.PEP0) + PoFxRegisterPluginEx (PEP_INFORMATION v3);
- *   DPM приймає лише білий список (\_SB.UCP0 / QCOM257D) і все «виконує» без заліза — це лікує Code 10 у UCP0
- *   (qcusbctcpm8250 вимагає PEP для PoFxRegisterComponentPerfStates). Деталі v2 — NOTES.md §1–§9.
+ * v2 (remains as bit 0x1): KMDF FDO on ACPI\PIPA0002 (\_SB.PEP0) + PoFxRegisterPluginEx (PEP_INFORMATION v3);
+ *   DPM accepts only a whitelist (\_SB.UCP0 / QCOM257D) and "executes" everything without touching hardware - this fixes Code 10 on UCP0
+ *   (qcusbctcpm8250 requires a PEP for PoFxRegisterComponentPerfStates). v2 details: see README.md.
  *
- * v3 додає етапи W66 (CPU через EPSS), кожен — окремим бітом PepMode (читається ЛИШЕ в DriverEntry):
- *   0x00  інертна заглушка: ні PoFx, ні MMIO (як v1);
- *   0x01  V2: PEP з DPM, білий список UCP0;
- *   0x02  R1: лише ЧИТАННЯ EPSS +0x0/+0x20/+0x320/+0xb0 трьох доменів (0x18591000/0x18592000/0x18593000);
- *   0x04  R2: лише ЧИТАННЯ EPSS LUT +0x100 / VLUT +0x200 і TSENS 0x0C263000/0x0C265000 +0xA0+4n;
- *   0x08  E1: PPM-колбек, приймаємо \_SB.SYSM.CLUS.CPU0..7, але БЕЗ P-станів і без idle-станів
- *             (QUERY_CAPABILITIES: Perf=FALSE, IdleStateCount=0; LPI_SUPPORTED: OverrideLpiStates=FALSE => _LPI з DSDT);
- *   0x10  E2: P-стани: запис ЛИШЕ індексу LUT у +0x320 (або +0x320+4i, якщо +0xb0 біт0 = per-core).
- *             Працює лише разом з R1+R2+E1 (інакше біт ігнорується), лише якщо LUT/TSENS пройшли перевірку.
- *   Біти незалежні: напр. 0x3 = v2+R1, 0x7 = v2+R1+R2, 0xF = +E1, 0x1F = все.
+ * v3 adds W66 stages (CPU via EPSS), each a separate PepMode bit (read ONLY in DriverEntry):
+ *   0x00  inert stub: no PoFx, no MMIO (as v1);
+ *   0x01  V2: PEP with DPM, UCP0 whitelist;
+ *   0x02  R1: READ-ONLY EPSS +0x0/+0x20/+0x320/+0xb0 of the three domains (0x18591000/0x18592000/0x18593000);
+ *   0x04  R2: READ-ONLY EPSS LUT +0x100 / VLUT +0x200 and TSENS 0x0C263000/0x0C265000 +0xA0+4n;
+ *   0x08  E1: PPM callback, accept \_SB.SYSM.CLUS.CPU0..7, but WITHOUT P-states and without idle states
+ *             (QUERY_CAPABILITIES: Perf=FALSE, IdleStateCount=0; LPI_SUPPORTED: OverrideLpiStates=FALSE => _LPI from DSDT);
+ *   0x10  E2: P-states: write ONLY the LUT index to +0x320 (or +0x320+4i if +0xb0 bit0 = per-core).
+ *             Works only together with R1+R2+E1 (otherwise the bit is ignored), and only if LUT/TSENS passed validation.
+ *   Bits are independent: e.g. 0x3 = v2+R1, 0x7 = v2+R1+R2, 0xF = +E1, 0x1F = all.
  *
- * Ніколи не пишемо +0xb0 (dcvs_ctrl), +0x308 (intr_clr), LMh, TSENS. Домен з enable(+0x0 біт0)=0 далі не читаємо.
- * Відображення MMIO: MmMapIoSpaceEx(NOCACHE) на PASSIVE, лише вирівняні 32-бітні звернення; для R — READONLY.
+ * Never write +0xb0 (dcvs_ctrl), +0x308 (intr_clr), LMh, TSENS. A domain with enable(+0x0 bit0)=0 is not read further.
+ * MMIO mapping: MmMapIoSpaceEx(NOCACHE) at PASSIVE, aligned 32-bit accesses only; READONLY for R stages.
  *
- * FAIL-SAFE (гл. PepFailSafe): «безпечний індекс» домену = +0x320 (і +0x320+4i у per-core), прочитаний у DriverEntry
- *   ДО будь-якого нашого запису. Причини: TSENS не читається / LUT не пройшла перевірку / збій PoFx / неочікуване
- *   критичне сповіщення / D0Exit / unload / unregister CPU / вхід у системний стан. Тоді: прапор gFailSafe (маска
- *   причин) => чекаємо, поки допишуть ті, хто вже всередині запису, => пишемо безпечні індекси в домени, куди ми
- *   писали => більше НІЧОГО не пишемо до ребуту (PERF_SET повертає TRUE без запису).
+ * FAIL-SAFE (see PepFailSafe): the domain's "safe index" = +0x320 (and +0x320+4i in per-core), read in DriverEntry
+ *   BEFORE any write of ours. Causes: TSENS unreadable / LUT failed validation / PoFx failure / unexpected
+ *   critical notification / D0Exit / unload / unregister CPU / entering a system state. Then: flag gFailSafe (cause mask)
+ *   => wait for those already inside a write to finish => write safe indexes to the domains we wrote to =>
+ *   write NOTHING more until reboot (PERF_SET returns TRUE without writing).
  *
- * Тепловий обмежувач (E2): passive-таймер 1 с читає TSENS0 датчики 1,5,7,10,15 (з 3.0.0.18 рішення — 1..15, див. нижче);
- *   PepThrMode=0: > PepTempSoft => стеля SoftIdx = min(безпечний, MaxIdx-2), > PepTempHard => індекс 0.
- *   Температура не оновлювалась > 5 с => стеля SoftIdx (обидва режими).
- *   TSENS: 3 невалідні відліки поспіль => fail-safe (лише при E2; на R2 — лог).
+ * Thermal limiter (E2): 1 s passive timer reads TSENS0 sensors 1,5,7,10,15 (since 3.0.0.18 the decision uses 1..15, see below);
+ *   PepThrMode=0: > PepTempSoft => ceiling SoftIdx = min(safe, MaxIdx-2), > PepTempHard => index 0.
+ *   Temperature not updated for > 5 s => ceiling SoftIdx (both modes).
+ *   TSENS: 3 consecutive invalid readings => fail-safe (E2 only; on R2 - log only).
  *
- * Діагностика — Pep_* у HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\PIPA0002\<inst>\Device Parameters, раз на 2 с;
- *   ZwFlushKey раз на 30 с, при FailSafe і в D0Exit. Список — NOTES.md §10.
+ * Diagnostics - Pep_* in HKLM\SYSTEM\CurrentControlSet\Enum\ACPI\PIPA0002\<inst>\Device Parameters, every 2 s;
+ *   ZwFlushKey every 30 s, on FailSafe and in D0Exit. Full value list: see README.md.
  *
- * 3.0.0.14 (NOTES §10.14): BOOT-START (StartType=0, Group=Base), щоб PoFxRegisterPluginEx (уже синхронно в DriverEntry)
- *   відбувся ДО ініціалізації процесорів. Kill-switch Parameters\Enable (REG_DWORD 0 => DriverEntry одразу SUCCESS, навіть
- *   без WdfDriverCreate). Повний perf-ланцюжок PPM за §5.2: 0x01 (DiscretePerformanceStateCount = рядки LUT до стелі),
- *   0x0B, 0x29, 0x2A (за dcvs_ctrl), 0x0C, 0x2B/0x0D, 0x21. Бар'єр частоти й кап — без змін (3.0.0.13).
+ * 3.0.0.14: BOOT-START (StartType=0, Group=Base), so that PoFxRegisterPluginEx (now synchronous in DriverEntry)
+ *   happens BEFORE processor initialization. Kill-switch Parameters\Enable (REG_DWORD 0 => DriverEntry returns SUCCESS at once, even
+ *   without WdfDriverCreate). Full PPM perf chain per fxppm flow: 0x01 (DiscretePerformanceStateCount = LUT rows up to the ceiling),
+ *   0x0B, 0x29, 0x2A (by dcvs_ctrl), 0x0C, 0x2B/0x0D, 0x21. Frequency barrier and cap unchanged (3.0.0.13).
  *
- * 3.0.0.15 (NOTES §10.15): = 3.0.0.14 + ЛИШЕ лог. Перші виклики до 4 різних необроблених PPM-ID >= 0x2C (default-гілка:
- *   0x2D/0x2E/0x30/0x31/0x32/0x33/...) — ID, CPU, IRQL, UTC, Data != NULL, до 64 байт *Data у межах сторінки Data
- *   (лише IRQL <= DISPATCH, канонічна адреса, MmIsAddressValid) — у фіксованому статичному буфері; Pep_Unk<N>_* пише таймер/D0Exit. Відповіді (FALSE) і поведінка — як у 3.0.0.14.
+ * 3.0.0.15: = 3.0.0.14 + log ONLY. First calls of up to 4 distinct unhandled PPM IDs >= 0x2C (default branch:
+ *   0x2D/0x2E/0x30/0x31/0x32/0x33/...) - ID, CPU, IRQL, UTC, Data != NULL, up to 64 bytes of *Data within the Data page
+ *   (only IRQL <= DISPATCH, canonical address, MmIsAddressValid) - into a fixed static buffer; Pep_Unk<N>_* is written by the timer/D0Exit. Replies (FALSE) and behaviour as in 3.0.0.14.
  *
- * 3.0.0.16 (NOTES §10.16, реверс fxppm.sys: ~/pipa/windows/research/ntos-ppm-20261130/REPORT.md §3.2/§6): fxppm
- *   InitPepPerfStates першим вимагає FeedbackCounterCount != 0 (інакше E0xB і біт PEP-perf знято => 0x0B не шлеться).
- *   0x01: FeedbackCounterCount = perf ? 1 : 0. 0x09: один лічильник INSTANTANEOUS/FREQUENCY, NominalRate = Nominal МГц
- *   домену (= 0x0B Nominal = Frequency стану Nominal у 0x29). 0x0A: МГц останнього застосованого індексу домену з кешу
- *   (до gE2On — Nominal), без MMIO/локів. Mhz[0..AdvTop] кожного домену має строго зростати (E0x18), інакше P-стани
- *   не оголошуємо (E2_ArmWhy=14, Pep_MhzBad). 0x2C/0x2F тепер FALSE + знімок (fxppm ігнорує їх статус).
+ * 3.0.0.16 (fxppm.sys reverse engineering): fxppm
+ *   InitPepPerfStates first requires FeedbackCounterCount != 0 (otherwise E0xB and the PEP-perf bit is cleared => 0x0B is not sent).
+ *   0x01: FeedbackCounterCount = perf ? 1 : 0. 0x09: one INSTANTANEOUS/FREQUENCY counter, NominalRate = the domain's Nominal MHz
+ *   (= 0x0B Nominal = Frequency of the Nominal state in 0x29). 0x0A: MHz of the domain's last applied index from cache
+ *   (Nominal before gE2On), no MMIO/locks. Mhz[0..AdvTop] of each domain must be strictly increasing (E0x18), otherwise P-states
+ *   are not advertised (E2_ArmWhy=14, Pep_MhzBad). 0x2C/0x2F are now FALSE + snapshot (fxppm ignores their status).
  *
- * 3.0.0.17 (NOTES §10.17): 0x0A = РЕАЛЬНА частота домену з EPSS +0x20 (L після LMh, 7:0) одним вирівняним 32-біт
- *   читанням через READONLY-відображення R1 (опубліковане раз у PepHwInit, ніколи не знімається), без локів/алокацій/
- *   реєстру; L поза [15, maxL LUT] / ще не відображено / fail-safe переходу живлення => кеш Mhz[LastIdx] (gE2On),
- *   далі Mhz[Safe] (безпечний індекс, З1), далі Nominal. Значення обрізано до Nominal. 0x0A обходить спільний пролог
- *   PepPpmNotify: лічильники — per-CPU рядки кешу (З2), мітка/маска — раз на CPU. E2_ArmWhy=14 має пріоритет (З3).
+ * 3.0.0.17: 0x0A = REAL domain frequency from EPSS +0x20 (L after LMh, 7:0) via one aligned 32-bit
+ *   read through the READONLY mapping of R1 (published once in PepHwInit, never unmapped), no locks/allocations/
+ *   registry; L outside [15, maxL of LUT] / not yet mapped / power-transition fail-safe => cached Mhz[LastIdx] (gE2On),
+ *   then Mhz[Safe] (safe index, Z1), then Nominal. Value clamped to Nominal. 0x0A bypasses the shared PepPpmNotify prologue:
+ *   counters are per-CPU cache lines (Z2), timestamp/mask once per CPU. E2_ArmWhy=14 takes priority (Z3).
  *
- * 3.0.0.18 (NOTES §10.18): ступінчастий тепловий обмежувач з гістерезисом (PepThrMode=1, типовий; 0 = стара поведінка
- *   «обрив до SoftIdx»): T > Soft => gold/prime -1/-2/-3 індекси за тік (смуги Soft/Mid/High), silver 0/-1/-1, не нижче
- *   PepThrFloor; Soft-Hyst < T <= Soft — утримання; T <= Soft-Hyst — +1 кожні PepThrUpS с після PepThrHoldS с;
- *   T > Hard — 0 усім до T <= Soft-Hyst, далі Floor. Логіка — чиста функція pepthr.h (та сама в test/thrsim.c).
- *   Рішення — за максимумом TSENS0 1..15 (PepTsSet=1), fail-safe FS_TSENS — як раніше, лише за п'ятьма старими.
- *   Журнал: Pep_ThrRing (64 події), Pep_ThrTBand, Pep_D*_ResS, CapMin/CapDn/CapUp, ThrRev. Підсумок буту Pep_Sum
- *   (щофлаш; D0Exit => Clean=1) і ротація на старті (PepEvtDeviceAdd): Pep_SumPrev1..3, Pep_*Prev, Pep_BootSeq,
- *   Pep_TmaxEver. FS_D0EXIT більше не вимикає MMIO у 0x0A назавжди: D0Entry знімає цей біт (лише для 0x0A, gNoMmio;
- *   засувка gFailSafe — до ребуту, як і раніше). Бар'єр, кап, LMh, 0x0A/0x09/0x0B, ETW — без змін.
+ * 3.0.0.18: stepped thermal limiter with hysteresis (PepThrMode=1, default; 0 = old behaviour
+ *   "drop to SoftIdx"): T > Soft => gold/prime -1/-2/-3 indexes per tick (Soft/Mid/High bands), silver 0/-1/-1, not below
+ *   PepThrFloor; Soft-Hyst < T <= Soft - hold; T <= Soft-Hyst - +1 every PepThrUpS s after PepThrHoldS s;
+ *   T > Hard - 0 for all until T <= Soft-Hyst, then Floor. Logic is a pure function in pepthr.h (same one in test/thrsim.c).
+ *   Decision uses the maximum of TSENS0 1..15 (PepTsSet=1), fail-safe FS_TSENS as before, only on the five old sensors.
+ *   Journal: Pep_ThrRing (64 events), Pep_ThrTBand, Pep_D*_ResS, CapMin/CapDn/CapUp, ThrRev. Boot summary Pep_Sum
+ *   (every flush; D0Exit => Clean=1) and rotation at start (PepEvtDeviceAdd): Pep_SumPrev1..3, Pep_*Prev, Pep_BootSeq,
+ *   Pep_TmaxEver. FS_D0EXIT no longer disables MMIO in 0x0A permanently: D0Entry clears this bit (0x0A only, gNoMmio;
+ *   the gFailSafe latch stays until reboot, as before). Barrier, cap, LMh, 0x0A/0x09/0x0B, ETW unchanged.
  *
- * 3.0.0.19 (NOTES §10.19, pipapep_se6.h): сервіс UART QUP0 SE6 для \_SB.UAR7 (BT QCA6390, qcuart8180.sys), ВИМКНЕНИЙ
- *   типово (Parameters\Se6Enable=0: UAR7 не приймаємо, у GCC/TLMM/SE6 нічого не пишемо, лише проба-читання в DriverEntry
- *   => Se6_* у Device Parameters). Se6Enable=1: голоси GCC, RCG SE6 за PoFxPowerControl {3404daac-...}, піни qup6.
- *   Авто-kill: Se6_Tries (+1 на кожен бут із Se6Enable=1, > 1 => Se6Enable=0, Se6_AutoKill=1; скидає w3.ps1).
- *   Діагностика: IRP_MJ_SHUTDOWN control device пише Pep_ShutN і Pep_Sum.Clean=1 (у .18 Clean писав лише D0Exit, який
- *   при shutdown не приходить => Clean завжди 0). Тепловий обмежувач, лічильники, бар'єр, E2 — = 3.0.0.18.
+ * 3.0.0.19 (pipapep_se6.h): UART QUP0 SE6 service for \_SB.UAR7 (BT QCA6390, qcuart8180.sys), DISABLED
+ *   by default (Parameters\Se6Enable=0: UAR7 not accepted, nothing written to GCC/TLMM/SE6, only a probe read in DriverEntry
+ *   => Se6_* in Device Parameters). Se6Enable=1: GCC votes, SE6 RCG via PoFxPowerControl {3404daac-...}, qup6 pins.
+ *   Auto-kill: Se6_Tries (+1 on every boot with Se6Enable=1, > 1 => Se6Enable=0, Se6_AutoKill=1; reset by w3.ps1).
+ *   Diagnostics: IRP_MJ_SHUTDOWN control device writes Pep_ShutN and Pep_Sum.Clean=1 (in .18 only D0Exit wrote Clean, and it
+ *   does not arrive on shutdown => Clean was always 0). Thermal limiter, counters, barrier, E2 = 3.0.0.18.
  *
- * 3.0.0.20 (NOTES §10.20, pipapep_se6.h): SE6 — hwcg-критерій «гілка тактована» (s_ahb HW_CTL + голос), GPLL0: власний
- *   OR-голос 0x152018 біт0 + перевірка MODE PLL (0x100000, лише читання) замість вимоги APPS-голосу; SE6_SNAP 40 DWORD
- *   (0..31 без змін); Se6_PrepRate, LastRes, RateOkN, Gpll0Wr/Lost/Mode, VoteLive, CbcrLive, ProbeWhy, LiveWhy. Решта — = 3.0.0.19.
+ * 3.0.0.20 (pipapep_se6.h): SE6 - hwcg criterion "branch is clocked" (s_ahb HW_CTL + vote), GPLL0: own
+ *   OR vote 0x152018 bit0 + PLL MODE check (0x100000, read-only) instead of requiring an APPS vote;
+ *   SE6_SNAP 40 DWORDs (0..31 unchanged); Se6_PrepRate, LastRes, RateOkN, Gpll0Wr/Lost/Mode, VoteLive, CbcrLive, ProbeWhy, LiveWhy. The rest = 3.0.0.19.
  *
- * 3.0.0.21 (NOTES §10.21, pipapep_se6.h): Se6NoGate (F>0 UAR7 лише лог, клок/голос/GPLL0 тримаються + keep-alive у
- *   Se6Tick), кільце подій UAR7 Se6_Ring (16 + 64 x 24 Б, флаш щосекунди при нових подіях; Se6RingZw=1 => ZwFlushKey),
- *   KbCallbackTriageDumpData (кільце в minidump), BtEnLowMs. Типово (INF: 0/0/100) поведінка = 3.0.0.20 + журнал.
+ * 3.0.0.21 (pipapep_se6.h): Se6NoGate (F>0 UAR7 log only, clock/vote/GPLL0 held + keep-alive in
+ *   Se6Tick), UAR7 event ring Se6_Ring (16 + 64 x 24 B, flushed every second on new events; Se6RingZw=1 => ZwFlushKey),
+ *   KbCallbackTriageDumpData (ring in minidump), BtEnLowMs. Defaults (INF: 0/0/100): behaviour = 3.0.0.20 + journal.
  *
- * 3.0.0.22 (NOTES §10.22, pipapep_qc.h): хвиля 4a0 Wi-Fi. Усе нове ВИМКНЕНЕ (INF: 0) і перечитується НА ЛЬОТУ таймером
- *   раз на 5 с (Services\pipapep\Parameters): WlanEnMode (GPIO20 0x3C3 + OUT=1, раз на бут, авто-kill WlanEn_Pend),
- *   Pep_QcIfaces (device interface {55beca03} + QUERY_INTERFACE {a0e1dd36}/{99f8bbdb} із заглушками-лічильниками; 2 =
- *   заблоковано), Pcie4a0S (знімок лише GCC/TLMM PCIe0), Uar7SnapS (кільце GENI SE6 під клоком), ProdProfile (Device
- *   Parameters лише на подію або раз на ProdFlushMin хв). Кільце Pcie_Ring (16 + 64 x 24 Б). Поведінка з INF-типовими
- *   = 3.0.0.21 + обробник IRP_MN_QUERY_INTERFACE, що при рівні 0 лише передає IRP далі.
+ * 3.0.0.22 (pipapep_qc.h): wave 4a0 Wi-Fi. Everything new is DISABLED (INF: 0) and re-read ON THE FLY by a timer
+ *   every 5 s (Services\pipapep\Parameters): WlanEnMode (GPIO20 0x3C3 + OUT=1, once per boot, auto-kill WlanEn_Pend),
+ *   Pep_QcIfaces (device interface {55beca03} + QUERY_INTERFACE {a0e1dd36}/{99f8bbdb} with counting stubs; 2 =
+ *   blocked), Pcie4a0S (GCC/TLMM PCIe0 snapshot only), Uar7SnapS (GENI SE6 ring under clock), ProdProfile (Device
+ *   Parameters only on event or once per ProdFlushMin min). Ring Pcie_Ring (16 + 64 x 24 B). Behaviour with INF defaults
+ *   = 3.0.0.21 + an IRP_MN_QUERY_INTERFACE handler that at level 0 just passes the IRP down.
  *
- * 3.0.0.26 (NOTES §10.26, peptscap.h + pipapep_tscap.h): модуль «TSENS-кап» 75/80 °C за вимикачем TsCapMode (типово 0 =
- *   поведінка 3.0.0.22; 1 = лише лог; 2 = у цій збірці відмова, діє як 1: TSC_CAP_ALLOWED 0). Власних записів у залізо немає: ще одна стеля в PepDomCap,
- *   індекс пише наявний E2; readback +0x320, відкат, FS_TSCAP, авто-kill TsCap_Pend. Містить модуль 1 з .25 (RpmhMode); без A+2 з .24.
+ * 3.0.0.26 (peptscap.h + pipapep_tscap.h): "TSENS cap" module 75/80 C behind the TsCapMode switch (default 0 =
+ *   3.0.0.22 behaviour; 1 = log only; 2 = refused in this build, acts as 1: TSC_CAP_ALLOWED 0). No hardware writes of its own: one more ceiling in PepDomCap,
+ *   the index is written by the existing E2; +0x320 readback, rollback, FS_TSCAP, auto-kill TsCap_Pend. Includes module 1 from .25 (RpmhMode); without A+2 from .24.
  *
- * 3.0.0.27 (NOTES §10.27, pepepss.h + pipapep_epss.h): модуль 3 «EPSS напряму» за вимикачем EpssMode (типово 0 = поведінка
- *   3.0.0.26; 1 = лише лог без нового MMIO; 2 = у цій збірці відмова, діє як 1: EPS_WR_ALLOWED 0). Режим 2 (окрема збірка) —
- *   фіксований рядок LUT у +0x320 лише в буті БЕЗ E2, стелі TSENS 75/80 °C, FS_EPSS, авто-kill Epss_Pend.
+ * 3.0.0.27 (pepepss.h + pipapep_epss.h): module 3 "EPSS direct" behind the EpssMode switch (default 0 = behaviour of
+ *   3.0.0.26; 1 = log only without new MMIO; 2 = refused in this build, acts as 1: EPS_WR_ALLOWED 0). Mode 2 (separate build) -
+ *   fixed LUT row in +0x320 only in a boot WITHOUT E2, TSENS ceilings 75/80 C, FS_EPSS, auto-kill Epss_Pend.
  *
- * 3.0.0.28 (NOTES §10.28, pepadsp.h + pipapep_adsp.h): модуль 4 «ADSP rails» за вимикачем AdspMode (типово 0 = поведінка
- *   3.0.0.27; 1 = dry: відображення лише на читання cmd-db / MSGRAM AOP / сторінки RSC, план записів у лог; 2 = самоперевірка
- *   бута C і 3 = сервіс pepif v2 {5ceceab2} для pipadsp — у цій збірці лише dry / без інтерфейсу: ADSP_WR_ALLOWED 0).
- *   Окрема збірка: QMP load_state adsp on/off через IPCC SEND_ID, голоси LCX/LMX (індекс hlvl) у TCS0 DRV2, Pin/Hold.
+ * 3.0.0.28 (pepadsp.h + pipapep_adsp.h): module 4 "ADSP rails" behind the switch AdspMode (default 0 = behaviour of
+ *   3.0.0.27; 1 = dry: maps cmd-db / MSGRAM of the AOP / the RSC page only for reading, plan of the writes in the log; 2 = self test
+ *   of boot C and 3 = the service pepif v2 {5ceceab2} for pipadsp - in this build only dry / no interface: ADSP_WR_ALLOWED 0).
+ *   A separate build: QMP load_state adsp on/off through IPCC SEND_ID, votes LCX/LMX (index hlvl) in TCS0 DRV2, Pin/Hold.
  *
- * 3.0.0.29 (NOTES §10.28, гілка pep-mod-29): джерело для збірки бута C. Типова збірка, як і .28, не пише (ADSP_WR_ALLOWED 0), і
- *   тепер у ній немає самого коду запису модуля 4: AdIoWr (WRITE_REGISTER_ULONG), відображення PAGE_READWRITE, відображення IPCC
- *   і тіло AdArm стоять під #if ADSP_WR_ALLOWED. Збірка бута C: ADSP_WR_ALLOWED=1 і випадковий ADSP_TEST_KEY, обидва лише ззовні
- *   (властивості msbuild AdspWrAllowed / AdspTestKey у pipapep.vcxproj; у git значень немає; дозвіл без ключа не компілюється).
- *   Без ADSP_SVC_KEY сервісу pepif у такій збірці немає. Перевірка gAdStop перед зняттям маркера -- під gAdMx.
+ * 3.0.0.29: the source of the build for boot C. The default build, like .28, does not write (ADSP_WR_ALLOWED 0), and
+ *   now it does not even contain the write code of module 4: AdIoWr (WRITE_REGISTER_ULONG), the PAGE_READWRITE mapping, the IPCC mapping
+ *   and the body of AdArm are under #if ADSP_WR_ALLOWED. The build for boot C: ADSP_WR_ALLOWED=1 and a random ADSP_TEST_KEY, both only from outside
+ *   (msbuild properties AdspWrAllowed / AdspTestKey in pipapep.vcxproj; no values in git; permission without a key does not compile).
+ *   Without ADSP_SVC_KEY such a build has no pepif service. gAdStop is checked before the marker is removed -- under gAdMx.
  *
- * 3.0.0.30 (NOTES §10.30, гілка pep-mod-30; план pipadsp 0.3 Р1): транспорт pepif для бута E. У збірці з ADSP_WR_ALLOWED 1 і
- *   ADSP_SVC_KEY (властивості msbuild AdspWrAllowed / AdspSvcKey, ключ лише ззовні) PepEvtDeviceAdd при AdspMode 3, правильному
- *   AdspSvcKey і без kill реєструє device interface {5ceceab2} (WdfDeviceCreateDeviceInterface, KMDF вмикає його на старті), щоб
- *   pipadsp знайшов цей стек і отримав pepif v2 через IRP_MN_QUERY_INTERFACE (AdQueryInterface -- без змін). Діагностика:
- *   Adsp_DiSt (лише збірка E, лише режим 3). У типовій збірці і збірці бута C коду інтерфейсу немає; поза AdspMode 3 -- як .29.
+ * 3.0.0.30: how pepif is reached in boot E. In a build with ADSP_WR_ALLOWED 1 and
+ *   ADSP_SVC_KEY (msbuild properties AdspWrAllowed / AdspSvcKey, the key only from outside) PepEvtDeviceAdd with AdspMode 3, the right
+ *   AdspSvcKey and no kill registers the device interface {5ceceab2} (WdfDeviceCreateDeviceInterface, KMDF enables it at start), so that
+ *   pipadsp finds this stack and gets pepif v2 through IRP_MN_QUERY_INTERFACE (AdQueryInterface -- unchanged). Diagnostics:
+ *   Adsp_DiSt (only build E, only mode 3). The default build and the build for boot C have no interface code; outside AdspMode 3 -- as .29.
  *
- * 3.0.0.32 (NOTES §10.32, pepslp0.h, гілка sleep-m0-sprint; plans/sleep-drips-20261215.md M0): модуль сну M0 «SlpHist», ЛИШЕ
- *   читання/лічильники, за вимикачем Parameters\SleepM0 (REG_DWORD; лише 1 вмикає; відсутній/0 => gSlp0.On = 0 і жоден
- *   новий рядок коду, крім читання SleepM0 у PepReadParameters, не виконується; INF значення не ставить). Кожен REGISTER_DEVICE
- *   (причина відмови, ID, компоненти, F-стани), 0x25/0x26 за індексом координованого стану + час, Veto (наш Status != SUCCESS,
- *   у M0 завжди 0), 0x18 epoch, 0x27/0x28, F/D-стани прийнятих пристроїв. Дамп Pep_Slp_* у Device Parameters лише поза
- *   epoch/системним станом. Жодного нового запису в залізо, RPMh, TCS, PMIC; відповіді ядру — як у 3.0.0.31.
+ * 3.0.0.32 (pepslp0.h): sleep module M0 "SlpHist", ONLY
+ *   reads/counters, behind the switch Parameters\SleepM0 (REG_DWORD; only 1 turns it on; absent/0 => gSlp0.On = 0 and no
+ *   new line of code runs except the reading of SleepM0 in PepReadParameters; the INF does not set the value). Every REGISTER_DEVICE
+ *   (reason of a refusal, ID, components, F-states), 0x25/0x26 by index of the coordinated state + time, Veto (our Status != SUCCESS,
+ *   always 0 in M0), 0x18 epoch, 0x27/0x28, F/D-states of accepted devices. Dump Pep_Slp_* to Device Parameters only outside
+ *   an epoch/system state. No new write to hardware, RPMh, TCS, PMIC; answers to the kernel as in 3.0.0.31.
  *
- * 3.0.0.33 (NOTES §10.33, pepbcm.h, pipapep_bcm.h, гілка ddr-bcm-sprint; plans/ddr-bcm-design-20261215.md): модуль DDR/BCM --
- *   голоси BCM SH4/SH0/MC0/ACV (адреси й aux лише з cmd-db) рівнями 1017/2092/2736 МГц, ЛИШЕ через TCS1 APPS RSC DRV2, кап
- *   TSENS 75/80 °C. Вимикач Parameters\BcmMode (INF не ставить): відсутній/0 => gBcm.On = 0, жоден новий рядок, крім читання
- *   BcmMode у PepReadParameters, не виконується (= 3.0.0.32); 1 -- лише читання й журнал (cmd-db, голоси, стан TCS);
- *   2 -- запис, лише разом з BcmWriteOk = 1. Запис ПОТРЕБУЄ рев'ю opus, бенчмарку Windows і Y власника. M0 не змінено.
+ * 3.0.0.33 (pepbcm.h, pipapep_bcm.h): module DDR/BCM --
+ *   votes BCM SH4/SH0/MC0/ACV (addresses and aux only from cmd-db) at the levels 1017/2092/2736 MHz, ONLY through TCS1 of APPS RSC DRV2, cap
+ *   TSENS 75/80 C. Switch Parameters\BcmMode (the INF does not set it): absent/0 => gBcm.On = 0, no new line runs except the reading of
+ *   BcmMode in PepReadParameters (= 3.0.0.32); 1 -- only reads and the log (cmd-db, votes, state of the TCS);
+ *   2 -- writes, only together with BcmWriteOk = 1. This changes the memory clock: see README.md. M0 did not change.
  *
- * 3.0.0.34 (NOTES §10.34, pepsst.h, pipapep_sst.h, гілка sleep-m1-sprint; plans/sleep-m1-20261217.md): модулі сну
- *   M1 «SlpStats» -- лише ЧИТАННЯ rpmh sleep stats AOP @0x0C3F0000 (sm8250.dtsi:5081-5083, qcom_stats.c rpmh_data: +0x48, 3
- *   записи aosd/cxsd/ddr), знімки на базі / вході й виході low-power epoch; M2 «SlpQuiet» -- у epoch, коли жоден модуль
- *   керування не активний, тік 30 с і без PepFlush. Вимикачі Parameters\SlpStats, Parameters\SlpQuiet (лише 1; INF не ставить):
- *   обидва відсутні/0 => gSlg.On = 0, жоден новий рядок, крім читання двох значень у PepReadParameters, не виконується
- *   (= 3.0.0.33). Записів у залізо, RPMh, TCS, PMIC, SMC немає. M0 і BCM не змінено.
+ * 3.0.0.34 (pepsst.h, pipapep_sst.h): sleep modules
+ *   M1 "SlpStats" -- only READS of the rpmh sleep stats of the AOP @0x0C3F0000 (sm8250.dtsi:5081-5083, qcom_stats.c rpmh_data: +0x48, 3
+ *   records aosd/cxsd/ddr), snapshots at the base / entry and exit of a low-power epoch; M2 "SlpQuiet" -- in an epoch, while no control
+ *   module is active, a tick of 30 s and no PepFlush. Switches Parameters\SlpStats, Parameters\SlpQuiet (only 1; the INF does not set them):
+ *   both absent/0 => gSlg.On = 0, no new line runs except the reading of the two values in PepReadParameters
+ *   (= 3.0.0.33). No writes to hardware, RPMh, TCS, PMIC, SMC. M0 and BCM did not change.
  *
- * PEP не можна відреєструвати => драйвер «прибито» (control device + ObReferenceObject + StaticStopRemove).
- * Збірка: KMDF 1.33, ARM64, MSBuild+WDK у CI. Структури/ID PPM звірено з pepfx.h WDK 10.0.26100 (NuGet 26100.6584).
+ * The PEP cannot be unregistered => the driver is "pinned" (control device + ObReferenceObject + StaticStopRemove).
+ * Build: KMDF 1.33, ARM64, MSBuild+WDK in CI. PPM structures/IDs checked against pepfx.h of WDK 10.0.26100 (NuGet 26100.6584).
  */
-#include <ntifs.h>     /* ZwFlushBuffersFile (дослід E1 файлом); включає ntddk.h */
+#include <ntifs.h>     /* ZwFlushBuffersFile (E1 file experiment); includes ntddk.h */
 #include <wdf.h>
 
 #pragma warning(push)
-#pragma warning(disable:4068)   /* pepfx.h: "#pragma push" (невідома прагма) */
+#pragma warning(disable:4068)   /* pepfx.h: "#pragma push" (unknown pragma) */
 #pragma warning(disable:4201)   /* nameless struct/union */
 #pragma warning(disable:4214)   /* bit field types other than int */
 #include <pepfx.h>
 #pragma warning(pop)
-#include "pepthr.h"    /* 3.0.0.18: чиста логіка кроків обмежувача (без залежностей від ядра) */
-#include "peptscap.h"  /* 3.0.0.26: чиста логіка модуля «TSENS-кап» */
-#include "pepepss.h"   /* 3.0.0.27: чиста логіка модуля «EPSS напряму» */
-/* 3.0.0.32: модуль сну M0 (pepslp0.h) — лише лічильники; атомарні операції ядра (колбеки PPM до HIGH_LEVEL) */
+#include "pepthr.h"    /* 3.0.0.18: pure limiter step logic (no kernel dependencies) */
+#include "peptscap.h"  /* 3.0.0.26: pure logic of the "TSENS cap" module */
+#include "pepepss.h"   /* 3.0.0.27: pure logic of the "EPSS direct" module */
+/* 3.0.0.32: sleep module M0 (pepslp0.h) - counters only; atomic operations of the kernel (PPM callbacks up to HIGH_LEVEL) */
 #define SLP0_INC(p)        InterlockedIncrement((volatile LONG *)(p))
 #define SLP0_XCHG(p, v)    InterlockedExchange((volatile LONG *)(p), (LONG)(v))
 #define SLP0_XCHG64(p, v)  InterlockedExchange64((volatile LONG64 *)(p), (LONG64)(v))
 #define SLP0_ADD64(p, v)   InterlockedAdd64((volatile LONG64 *)(p), (LONG64)(v))
-#include "pepslp0.h"   /* 3.0.0.32: SleepM0=0 (типово) => нічого */
-static SLP0 gSlp0;     /* нулі => On = 0 до PepReadParameters */
-/* 3.0.0.33: модуль DDR/BCM (pepbcm.h + pipapep_bcm.h); BcmMode відсутній/0 => gBcm.On = 0, жоден рядок модуля не виконується */
+#include "pepslp0.h"   /* 3.0.0.32: SleepM0=0 (default) => nothing */
+static SLP0 gSlp0;     /* zeros => On = 0 until PepReadParameters */
+/* 3.0.0.33: module DDR/BCM (pepbcm.h + pipapep_bcm.h); BcmMode absent/0 => gBcm.On = 0, no line of the module runs */
 #define BCM_XCHG(p, v)     InterlockedExchange((volatile LONG *)(p), (LONG)(v))
-#include "pepbcm.h"    /* 3.0.0.33: чиста логіка BCM (голоси SH4/SH0/MC0/ACV, TCS1, кап TSENS) */
-static BCM_GLB gBcm;   /* нулі => On = 0 до PepReadParameters */
-/* 3.0.0.34: модулі сну M1/M2 (pepsst.h + pipapep_sst.h); SlpStats і SlpQuiet відсутні/0 => gSlg.On = 0, жоден рядок не виконується */
+#include "pepbcm.h"    /* 3.0.0.33: pure logic of BCM (votes SH4/SH0/MC0/ACV, TCS1, TSENS cap) */
+static BCM_GLB gBcm;   /* zeros => On = 0 until PepReadParameters */
+/* 3.0.0.34: sleep modules M1/M2 (pepsst.h + pipapep_sst.h); SlpStats and SlpQuiet absent/0 => gSlg.On = 0, no line runs */
 #define SST_XCHG(p, v)     InterlockedExchange((volatile LONG *)(p), (LONG)(v))
 #define SST_INC(p)         InterlockedIncrement((volatile LONG *)(p))
-#include "pepsst.h"    /* 3.0.0.34: чиста логіка M1 (rpmh sleep stats, лише читання) і M2 (тихий тік) */
-static SLG gSlg;       /* нулі => On = 0 до PepReadParameters */
+#include "pepsst.h"    /* 3.0.0.34: pure logic of M1 (rpmh sleep stats, reads only) and M2 (quiet tick) */
+static SLG gSlg;       /* zeros => On = 0 until PepReadParameters */
 static VOID Slp0NoteReg(_In_ PPEP_REGISTER_DEVICE R, _In_ ULONG Why, _In_ ULONG Slot);
 
 #define PEP_VER           3UL
-#define PEP_BUILD         0x00030023UL   /* = DriverVer 3.0.0.35 (.25 -- rpmh, .26 -- TSENS, .27 -- EPSS, .28 -- ADSP rails, .29 -- бут C,
-                                          * .30 -- device interface pepif для бута E, .31 -- нове значення AdspSvcKey, логіка як .30,
-                                          * .32 -- модуль сну M0 за SleepM0, типово вимкнено = .31,
-                                          * .33 -- модуль DDR/BCM за BcmMode, типово вимкнено = .32,
-                                          * .34 -- модулі сну M1/M2 за SlpStats/SlpQuiet, типово вимкнено = .33; .35 -- Sst_Pend до пари IN/OUT) */
+#define PEP_BUILD         0x0003002EUL   /* = DriverVer 3.0.0.43 (.25 -- rpmh, .26 -- TSENS, .27 -- EPSS, .28 -- ADSP rails, .29 -- boot C,
+                                          * .30 -- device interface pepif for boot E, .31 -- new value of AdspSvcKey, logic as .30,
+                                          * .32 -- sleep module M0 by SleepM0, off by default = .31,
+                                          * .33 -- module DDR/BCM by BcmMode, off by default = .32,
+                                          * .34 -- sleep modules M1/M2 by SlpStats/SlpQuiet, off by default = .33; .35 -- Sst_Pend until the pair IN/OUT,
+                                          * .36 -- BCM fixes V1-V7 (only the path BcmMode 2 + BcmWriteOk 1; BcmMode 0 = .35),
+                                          * .37 -- BcmDbScan: ACV (mask) with Width = 0, Bcm_Why 9 for a dry that is not clean; BcmMode 0 = .36,
+                                          * .38 -- BCM: Bcm_Pend in mode 1 only during the reads, dry not in sleep, the gates want 4 votes in the ACTIVE TCS; BcmMode 0 = .37,
+                                          * .39 -- BCM: bypass of gates 2 and 4 by BcmBypass24 = 1 (19 Dec 2026), without the flag = .38 */
 #define PEP_POOL_TAG      'pepP'
-#define PEP_MAX_DEV       16         /* UCP0 + 8 CPU + запас */
+#define PEP_MAX_DEV       16         /* UCP0 + 8 CPU + spare */
 #define PEP_MAX_SETS      4
 #define PEP_ID_CCH        60
 #define PEP_STR_CCH       (PEP_ID_CCH + 2)
@@ -183,9 +185,9 @@ static VOID Slp0NoteReg(_In_ PPEP_REGISTER_DEVICE R, _In_ ULONG Why, _In_ ULONG 
 #define PEP_WATCH         4
 #define PEP_EXTRA_MAX     8
 #define PEP_EXTRA_RAW_CCH 512
-#define PEP_TICK_MS       1000       /* тепловий таймер */
-#define PEP_FLUSH_TICKS   2          /* реєстр раз на 2 с */
-#define PEP_ZWFLUSH_TICKS 30         /* ZwFlushKey раз на 30 с */
+#define PEP_TICK_MS       1000       /* thermal timer */
+#define PEP_FLUSH_TICKS   2          /* registry every 2 s */
+#define PEP_ZWFLUSH_TICKS 30         /* ZwFlushKey every 30 s */
 #define PEP_NOT_TRIED     ((NTSTATUS)0xFFFFFFFFL)
 #define PEP_NCNT          0x40
 
@@ -203,35 +205,35 @@ static VOID Slp0NoteReg(_In_ PPEP_REGISTER_DEVICE R, _In_ ULONG Why, _In_ ULONG 
 #define PM_KNOWN    0x1FUL
 #define PM_E2_NEED  (PM_R1 | PM_R2 | PM_E1)
 
-/* Причини FailSafe (Pep_FailSafe — маска) */
-#define FS_TSENS    0x0001UL     /* TSENS: valid=0 після повторів / значення поза -40..150 °C / не відображено */
-#define FS_LUT      0x0002UL     /* LUT не пройшла перевірку (enable, рядки, L) або безпечний індекс поза LUT */
-#define FS_POFX     0x0004UL     /* невдалий виклик PoFx (PoFxRegisterPluginEx) */
-#define FS_NOTIFY   0x0008UL     /* невідоме критичне PPM-сповіщення (ID >= 0x40), PERF_SET з чужим handle/NULL */
-#define FS_D0EXIT   0x0010UL     /* наш вузол виходить з D0 (вимкнення, D3) */
-#define FS_UNLOAD   0x0020UL     /* EvtDriverUnload (не має статися — драйвер прибито) */
-#define FS_UNREG    0x0040UL     /* UNREGISTER_DEVICE для CPU */
-#define FS_SYSSTATE 0x0080UL     /* PEP_NOTIFY_PPM_ENTER_SYSTEM_STATE (сон/гібернація/вимкнення) */
-#define FS_MAP      0x0100UL     /* MmMapIoSpaceEx (RW для E2) не вдався */
-#define FS_IDLE     0x0200UL     /* ядро шле нам IDLE_EXECUTE/IDLE_PRE_EXECUTE — idle не наш */
-#define FS_TSCAP    0x0400UL     /* 3.0.0.26: readback +0x320 не збігся 3 тіки поспіль при активному TSENS-капі */
-#define FS_EPSS     0x0800UL     /* 3.0.0.27: аварійна зупинка модуля «EPSS напряму» (гаряче / readback / TSENS) */
-#define FS_SPIN     0x8000UL     /* (лише лог) не дочекались завершення записів в інших ядрах */
+/* FailSafe causes (Pep_FailSafe is a mask) */
+#define FS_TSENS    0x0001UL     /* TSENS: valid=0 after retries / value outside -40..150 C / not mapped */
+#define FS_LUT      0x0002UL     /* LUT failed validation (enable, rows, L) or safe index outside LUT */
+#define FS_POFX     0x0004UL     /* PoFx call failed (PoFxRegisterPluginEx) */
+#define FS_NOTIFY   0x0008UL     /* unknown critical PPM notification (ID >= 0x40), PERF_SET with foreign handle/NULL */
+#define FS_D0EXIT   0x0010UL     /* our node is leaving D0 (shutdown, D3) */
+#define FS_UNLOAD   0x0020UL     /* EvtDriverUnload (must not happen - driver is pinned) */
+#define FS_UNREG    0x0040UL     /* UNREGISTER_DEVICE for a CPU */
+#define FS_SYSSTATE 0x0080UL     /* PEP_NOTIFY_PPM_ENTER_SYSTEM_STATE (sleep/hibernate/shutdown) */
+#define FS_MAP      0x0100UL     /* MmMapIoSpaceEx (RW for E2) failed */
+#define FS_IDLE     0x0200UL     /* kernel sends us IDLE_EXECUTE/IDLE_PRE_EXECUTE - idle is not ours */
+#define FS_TSCAP    0x0400UL     /* 3.0.0.26: +0x320 readback mismatched 3 ticks in a row while the TSENS cap was active */
+#define FS_EPSS     0x0800UL     /* 3.0.0.27: emergency stop of the "EPSS direct" module (hot / readback / TSENS) */
+#define FS_SPIN     0x8000UL     /* (log only) did not wait for writes on other cores to finish */
 
-/* ------------------------------------------------------------------ залізо: EPSS і TSENS (живий DT) */
+/* ------------------------------------------------------------------ hardware: EPSS and TSENS (live DT) */
 
 #define EPSS_DOMAINS   3
 #define EPSS_MAP_SIZE  0x1000
 #define EPSS_ENABLE    0x000
-#define EPSS_STATE     0x020     /* біти 7:0 = L після LMh */
-#define EPSS_DCVS      0x0B0     /* біт0 = per-core perf_state (НЕ пишемо) */
+#define EPSS_STATE     0x020     /* bits 7:0 = L after LMh */
+#define EPSS_DCVS      0x0B0     /* bit0 = per-core perf_state (NOT written) */
 #define EPSS_LUT       0x100     /* +4*i: src 31:30, cores 18:16, L 7:0 */
-#define EPSS_VLUT      0x200     /* +4*i: V 11:0 мВ */
-#define EPSS_PERF      0x320     /* індекс LUT (+4*i для per-core) */
+#define EPSS_VLUT      0x200     /* +4*i: V 11:0 mV */
+#define EPSS_PERF      0x320     /* LUT index (+4*i for per-core) */
 #define EPSS_ROWS_MAX  40
 #define EPSS_XO_KHZ    19200UL
 #define EPSS_SRC0_KHZ  300000UL  /* src=0: GPLL0/2 */
-#define EPSS_SRC0_L    15UL      /* «ефективне» L для рядка src=0 (300 МГц / 19,2) */
+#define EPSS_SRC0_L    15UL      /* "effective" L for the src=0 row (300 MHz / 19.2) */
 #define EPSS_L_MIN     15UL
 #define EPSS_L_MAX     170UL
 #define PEP_NO_CAP     0xFFL
@@ -239,12 +241,12 @@ static VOID Slp0NoteReg(_In_ PPEP_REGISTER_DEVICE R, _In_ ULONG Why, _In_ ULONG 
 static const ULONG64 gEpssPhys[EPSS_DOMAINS]  = { 0x18591000ULL, 0x18592000ULL, 0x18593000ULL };
 static const ULONG   gDomFirst[EPSS_DOMAINS]  = { 0, 4, 7 };     /* silver cpu0-3, gold cpu4-6, prime cpu7 */
 static const ULONG   gDomCpus[EPSS_DOMAINS]   = { 4, 3, 1 };
-static const ULONG   gDomRowsExp[EPSS_DOMAINS] = { 17, 18, 21 }; /* як у Linux (qcom-cpufreq-hw, sysfs) */
-static const UCHAR   gMaxIdxDef[EPSS_DOMAINS] = { 16, 11, 10 };  /* 1804,8 / 1862,4 / 1977,6 МГц */
+static const ULONG   gDomRowsExp[EPSS_DOMAINS] = { 17, 18, 21 }; /* as in Linux (qcom-cpufreq-hw, sysfs) */
+static const UCHAR   gMaxIdxDef[EPSS_DOMAINS] = { 16, 11, 10 };  /* 1804.8 / 1862.4 / 1977.6 MHz */
 
-/* 3.0.0.7: очікувана LUT (ефективне L; рядок 0 silver — src=0, 300 МГц) з Linux qcom-cpufreq-hw/sysfs на цьому планшеті.
- * Можливості P-станів оголошуються ядру на СТАРТІ з цієї таблиці (реальна LUT читається лише через PepDelayS);
- * E2 стартує лише якщо прочитана LUT ТОЧНО збігається (Pep_Dn_LutMatch), інакше fail-safe FS_LUT без записів. */
+/* 3.0.0.7: expected LUT (effective L; silver row 0 is src=0, 300 MHz) from Linux qcom-cpufreq-hw/sysfs on this tablet.
+ * P-state capabilities are advertised to the kernel at START from this table (the real LUT is read only via PepDelayS);
+ * E2 starts only if the LUT read matches EXACTLY (Pep_Dn_LutMatch), otherwise fail-safe FS_LUT with no writes. */
 #define PEP_EXPL0_LIST 15, 21, 27, 32, 36, 41, 46, 51, 56, 61, 65, 70, 74, 79, 84, 89, 94
 #define PEP_EXPL1_LIST 37, 43, 49, 55, 61, 67, 72, 77, 82, 87, 92, 97, 102, 107, 112, 117, 122, 126
 #define PEP_EXPL2_LIST 44, 50, 56, 62, 68, 73, 79, 85, 91, 97, 103, 108, 113, 118, 123, 128, 133, 138, 143, 148, 166
@@ -253,10 +255,10 @@ static const UCHAR gExpL1[18] = { PEP_EXPL1_LIST };
 static const UCHAR gExpL2[21] = { PEP_EXPL2_LIST };
 static const UCHAR *const gExpL[EPSS_DOMAINS] = { gExpL0, gExpL1, gExpL2 };
 
-/* 3.0.0.16 (§10.16.4): fxppm перевіряє, що Performance станів 0x29 СТРОГО спадає (E0x18), тобто Mhz[0..AdvTop] має строго
- * зростати. Статично — для всієї очікуваної таблиці (будь-яка стеля AdvTop <= Rows-1 тоді теж строго зростає) тією ж
- * формулою, що PepExpInit: Mhz = L * 19200 / 1000 (цілочисельно), рядок 0 silver (src=0) = 300 МГц. Рантайм-guard —
- * PepMhzMonoOk (DriverEntry, по фактичних Mhz[] і gAdvTop; невдача => P-стани не оголошуємо). */
+/* 3.0.0.16: fxppm checks that Performance of the 0x29 states is STRICTLY decreasing (E0x18), i.e. Mhz[0..AdvTop] must be strictly
+ * increasing. Statically - for the whole expected table (any ceiling AdvTop <= Rows-1 then also increases strictly) with the same
+ * formula as PepExpInit: Mhz = L * 19200 / 1000 (integer), silver row 0 (src=0) = 300 MHz. Runtime guard -
+ * PepMhzMonoOk (DriverEntry, over the actual Mhz[] and gAdvTop; failure => P-states are not advertised). */
 #define PEP_MHZ_L(l)   ((((ULONG)(l)) * EPSS_XO_KHZ) / 1000UL)
 #define PEP_UP(a, b)   (PEP_MHZ_L(a) < PEP_MHZ_L(b))
 #define PEP_APPLY(m, args) m args
@@ -274,10 +276,10 @@ C_ASSERT(sizeof(gExpL0) == 17 && sizeof(gExpL1) == 18 && sizeof(gExpL2) == 21);
 C_ASSERT(PEP_APPLY(PEP_MONO17, (PEP_EXPL0_LIST)));
 C_ASSERT(PEP_APPLY(PEP_MONO18, (PEP_EXPL1_LIST)));
 C_ASSERT(PEP_APPLY(PEP_MONO21, (PEP_EXPL2_LIST)));
-C_ASSERT(EPSS_SRC0_KHZ / 1000UL < PEP_MHZ_L(PEP_APPLY(PEP_ARG1_17, (PEP_EXPL0_LIST))));   /* 300 < Mhz рядка 1 silver */
+C_ASSERT(EPSS_SRC0_KHZ / 1000UL < PEP_MHZ_L(PEP_APPLY(PEP_ARG1_17, (PEP_EXPL0_LIST))));   /* 300 < Mhz of silver row 1 */
 C_ASSERT(EPSS_SRC0_KHZ / 1000UL != 0);
-/* Розкладка структур, яку читає fxppm (дизасемблі: 0x09 — Count@+0, лічильники по 8 байт з +4; 0x0A — буфер 0x18 байт,
- * CounterIndex@+0, InstantaneousValue@+8; біти: Affinitized 0, Type 1-2, Counter 3-6, DiscountIdle 7, Reserved 8-31). */
+/* Structure layout read by fxppm (disassembly: 0x09 - Count@+0, counters of 8 bytes from +4; 0x0A - buffer of 0x18 bytes,
+ * CounterIndex@+0, InstantaneousValue@+8; bits: Affinitized 0, Type 1-2, Counter 3-6, DiscountIdle 7, Reserved 8-31). */
 C_ASSERT(sizeof(PEP_PROCESSOR_FEEDBACK_COUNTER) == 8);
 C_ASSERT(FIELD_OFFSET(PEP_PROCESSOR_FEEDBACK_COUNTER, NominalRate) == 4);
 C_ASSERT(FIELD_OFFSET(PEP_PPM_QUERY_FEEDBACK_COUNTERS, Counters) == 4);
@@ -288,46 +290,46 @@ C_ASSERT(PROCESSOR_FEEDBACK_TYPE_INSTANTANEOUS == 0 && PROCESSOR_FEEDBACK_COUNTE
 
 #define TSENS_COUNT     2
 #define TSENS_SENSORS   16
-#define TSENS_STATUS    0x0A0    /* +4*n: 11:0 = °C*10 зі знаком, біт21 = valid */
+#define TSENS_STATUS    0x0A0    /* +4*n: 11:0 = signed C*10, bit21 = valid */
 #define TSENS_VALID     (1UL << 21)
 #define TSENS_TRIES     20
 #define TSENS_T_MIN     (-400L)
 #define TSENS_T_MAX     1500L
-#define TSENS_BAD_RUN   3        /* E2: fail-safe лише після 3 поспіль невалідних відліків */
-#define PEP_RESTORE_RETRY 30     /* після fail-safe таймер ще 30 разів (1/с) переписує безпечні індекси */
-#define PEP_STALE_100NS (5LL * 10 * 1000 * 1000)   /* 5 с */
+#define TSENS_BAD_RUN   3        /* E2: fail-safe only after 3 consecutive invalid readings */
+#define PEP_RESTORE_RETRY 30     /* after fail-safe the timer rewrites the safe indexes 30 more times (1/s) */
+#define PEP_STALE_100NS (5LL * 10 * 1000 * 1000)   /* 5 s */
 
 static const ULONG64 gTsPhys[TSENS_COUNT] = { 0x0C263000ULL, 0x0C265000ULL };
 static const UCHAR   gTsSel[] = { 1, 5, 7, 10, 15 };   /* tsens0: cpu0, cluster0, cpu4-top, cpu7-top, gpu-top */
 
 typedef struct _PEP_DOM {
-    PUCHAR        Ro;                       /* відображення для читання (READONLY, якщо вдалося) */
-    PUCHAR        Rw;                       /* відображення для запису — лише при E2 */
-    ULONG         En, Dcvs, State, Perf;    /* R1: останні прочитані */
+    PUCHAR        Ro;                       /* read mapping (READONLY if it succeeded) */
+    PUCHAR        Rw;                       /* write mapping - E2 only */
+    ULONG         En, Dcvs, State, Perf;    /* R1: last values read */
     BOOLEAN       Enabled, PerCore, LutOk;
-    ULONG         Safe[4];                  /* безпечний індекс (до нашого запису), [0] = +0x320 */
+    ULONG         Safe[4];                  /* safe index (before our write), [0] = +0x320 */
     ULONG         Lut[EPSS_ROWS_MAX], Vlut[EPSS_ROWS_MAX];
     ULONG         Rows, LutErr;
     ULONG         Mhz[EPSS_ROWS_MAX];
-    UCHAR         L[EPSS_ROWS_MAX];         /* ефективне L рядка */
+    UCHAR         L[EPSS_ROWS_MAX];         /* effective L of the row */
     UCHAR         Src[EPSS_ROWS_MAX];
-    /* прочитана LUT (R2); L/Src/Mhz/Rows вище — ОЧІКУВАНА таблиця (незмінна після DriverEntry, її читають PPM-колбеки) */
+    /* LUT as read (R2); L/Src/Mhz/Rows above are the EXPECTED table (unchanged after DriverEntry, read by PPM callbacks) */
     UCHAR         RL[EPSS_ROWS_MAX], RSrc[EPSS_ROWS_MAX];
     ULONG         RowsRead;
     BOOLEAN       LutMatch;
-    ULONG         MaxIdx;                   /* стеля з PepMaxIdx, <= Rows-1 */
-    ULONG         SoftIdx;                  /* м'яка стеля = min(Safe[0], MaxIdx-2), не нижче 0 */
-    volatile LONG Cap;                      /* теплова стеля (PEP_NO_CAP = нема) */
-    volatile LONG LastIdx;                  /* останній записаний індекс, -1 = не писали */
-    volatile LONG LmhReq, LmhL;             /* остання пара (+0x320, +0x20 L) */
+    ULONG         MaxIdx;                   /* ceiling from PepMaxIdx, <= Rows-1 */
+    ULONG         SoftIdx;                  /* soft ceiling = min(Safe[0], MaxIdx-2), not below 0 */
+    volatile LONG Cap;                      /* thermal ceiling (PEP_NO_CAP = none) */
+    volatile LONG LastIdx;                  /* last written index, -1 = never written */
+    volatile LONG LmhReq, LmhL;             /* last pair (+0x320, +0x20 L) */
 } PEP_DOM;
 
 static PEP_DOM gDom[EPSS_DOMAINS];
 static PUCHAR  gTs[TSENS_COUNT];
 static ULONG   gTsRaw[TSENS_COUNT][TSENS_SENSORS];
-static ULONG   gMapMask = 0, gMapRoFallback = 0;      /* біти 0..2 = домени, 4..5 = TSENS, 8..10 = RW доменів */
+static ULONG   gMapMask = 0, gMapRoFallback = 0;      /* bits 0..2 = domains, 4..5 = TSENS, 8..10 = domain RW */
 
-/* ------------------------------------------------------------------ білий список (v2) */
+/* ------------------------------------------------------------------ whitelist (v2) */
 
 typedef struct _PEP_ALLOW {
     PCWSTR  Text;
@@ -347,7 +349,7 @@ static const PEP_ALLOW gWatch[] = {
     PEP_ALLOW_ENTRY(L"257D", TRUE),
 };
 
-static const WCHAR gCpuPrefix[] = L"\\_SB.SYSM.CLUS.CPU";   /* + одна цифра 0..7 (DSDT v22) */
+static const WCHAR gCpuPrefix[] = L"\\_SB.SYSM.CLUS.CPU";   /* + one digit 0..7 (DSDT v22) */
 #define PEP_CPU_PREFIX_CCH (ARRAYSIZE(gCpuPrefix) - 1)
 #define PEP_CPUS 8
 
@@ -355,13 +357,13 @@ static WCHAR     gExtraRaw[PEP_EXTRA_RAW_CCH];
 static PEP_ALLOW gExtra[PEP_EXTRA_MAX];
 static ULONG     gExtraCount = 0;
 
-/* ------------------------------------------------------------------ стан */
+/* ------------------------------------------------------------------ state */
 
 typedef struct _PEP_DEV {
     volatile LONG InUse;
     POHANDLE      KernelHandle;
     BOOLEAN       IsCpu;
-    UCHAR         Kind;                     /* 3.0.0.19: 0 — як було (UCP0/CPU), PEP_KIND_UART_SE6 — \_SB.UAR7 */
+    UCHAR         Kind;                     /* 3.0.0.19: 0 - as before (UCP0/CPU), PEP_KIND_UART_SE6 - \_SB.UAR7 */
     ULONG         Cpu;
     ULONG         ComponentCount;
     ULONG         PerfSetCount;
@@ -373,37 +375,37 @@ static PEP_DEV                gDev[PEP_MAX_DEV];
 static PEP_KERNEL_INFORMATION gKernelInfo;
 static KSPIN_LOCK             gLock;
 
-static ULONG    gMode      = 1;                 /* сирий режим: PepModeE2 > PepModeNext > PepMode (перше наявне) */
+static ULONG    gMode      = 1;                 /* raw mode: PepModeE2 > PepModeNext > PepMode (first present) */
 static ULONG    gModeSrc   = 0;                 /* 0 = PepMode, 1 = PepModeNext, 2 = PepModeE2 (3.0.0.12) */
-static ULONG    gModeNextRaw = 0xFFFFFFFFUL;    /* PepModeNext як прочитано; 0xFFFFFFFF = немає */
-static ULONG    gModeE2Raw   = 0xFFFFFFFFUL;    /* 3.0.0.12: PepModeE2 як прочитано; 0xFFFFFFFF = немає */
-static ULONG    gModePepRaw  = 0xFFFFFFFFUL;    /* PepMode як прочитано (лише лог, коли є PepModeNext) */
-static ULONG    gModeEff   = 1;                 /* фактичний режим (Pep_Mode) */
-static ULONG    gE2Ignored = 0;                 /* E2 без R1+R2+E1 */
-static ULONG    gDiscrete  = 0;                 /* PepDiscrete: з 3.0.0.14 лише лог (дискретні стани оголошуються завжди) */
+static ULONG    gModeNextRaw = 0xFFFFFFFFUL;    /* PepModeNext as read; 0xFFFFFFFF = absent */
+static ULONG    gModeE2Raw   = 0xFFFFFFFFUL;    /* 3.0.0.12: PepModeE2 as read; 0xFFFFFFFF = absent */
+static ULONG    gModePepRaw  = 0xFFFFFFFFUL;    /* PepMode as read (log only, when PepModeNext is present) */
+static ULONG    gModeEff   = 1;                 /* effective mode (Pep_Mode) */
+static ULONG    gE2Ignored = 0;                 /* E2 without R1+R2+E1 */
+static ULONG    gDiscrete  = 0;                 /* PepDiscrete: log only since 3.0.0.14 (discrete states are always advertised) */
 static ULONG    gTempSoft  = 850, gTempHard = 950;
-static ULONG    gMaxIdxRaw = 0;                 /* 0xPPGGSS або 0xFFFFFFFF = типові */
-static UCHAR    gMaxIdxPar[EPSS_DOMAINS];        /* PepMaxIdx (типові — gMaxIdxDef) */
+static ULONG    gMaxIdxRaw = 0;                 /* 0xPPGGSS or 0xFFFFFFFF = defaults */
+static UCHAR    gMaxIdxPar[EPSS_DOMAINS];        /* PepMaxIdx (defaults - gMaxIdxDef) */
 static NTSTATUS gRegStatus = PEP_NOT_TRIED;
 static NTSTATUS gPpmStatus = PEP_NOT_TRIED;
 static NTSTATUS gPinStatus = PEP_NOT_TRIED;
-static BOOLEAN  gPpmWanted = FALSE;             /* приймаємо CPU (реєстрація з PPM у процесі/вдалася) */
-static volatile LONG gE2On = 0;                 /* P-стани оголошено й дозволено */
+static BOOLEAN  gPpmWanted = FALSE;             /* accept CPUs (registration with PPM in progress/succeeded) */
+static volatile LONG gE2On = 0;                 /* P-states advertised and enabled */
 
-static volatile LONG gFailSafe = 0;             /* маска причин; != 0 => більше не пишемо */
+static volatile LONG gFailSafe = 0;             /* cause mask; != 0 => no more writes */
 static volatile LONG gFailMs = 0;
-static volatile LONG gFailSrc = 0;                /* джерело ПЕРШОГО FailSafe: 0x100|ID PPM, 0x200|ID DPM, 0 — не колбек */
-static volatile LONG gInFlight = 0;             /* скільки виконавців зараз усередині запису */
-static volatile LONG gWroteMask = 0;            /* у які домени ми писали */
+static volatile LONG gFailSrc = 0;                /* source of the FIRST FailSafe: 0x100|PPM ID, 0x200|DPM ID, 0 - not a callback */
+static volatile LONG gInFlight = 0;             /* how many executors are currently inside a write */
+static volatile LONG gWroteMask = 0;            /* which domains we wrote to */
 static volatile LONG gFlushNow = 0;
-static WDFWAITLOCK gFlushLock = NULL;           /* 3.0.0.19: серіалізація PepFlush (таймер / D0Exit / shutdown) */
+static WDFWAITLOCK gFlushLock = NULL;           /* 3.0.0.19: serializes PepFlush (timer / D0Exit / shutdown) */
 
-static volatile LONG gCpuWant[PEP_CPUS];        /* бажаний індекс LUT від кожного CPU */
+static volatile LONG gCpuWant[PEP_CPUS];        /* desired LUT index from each CPU */
 static volatile LONG gCpuMask = 0, gCpuRej = 0, gCpuRegComp = 0, gCpuDup = 0;
 
 static volatile LONG   gTlast = 0, gTmaxDC = (LONG)0x80000000, gThrState = 0;
 static volatile LONG   gThrSoftCnt = 0, gThrHardCnt = 0, gTsBad = 0, gTsBadSensor = 0, gThermStale = 0;
-static volatile LONG   gTsBadRun = 0;                   /* невалідних відліків TSENS поспіль */
+static volatile LONG   gTsBadRun = 0;                   /* consecutive invalid TSENS readings */
 static volatile LONG   gRestoreRetry = 0, gRestorePost = 0;
 static volatile LONG64 gThermOkTime = 0;
 static volatile LONG   gLmhDiffCnt = 0, gLmhMaxDiff = 0;
@@ -432,297 +434,297 @@ static WCHAR gWatchId[PEP_WATCH][PEP_STR_CCH + 1];
 static ULONG gSeenPrepN = 0, gSeenRegN = 0, gWatchN = 0;
 static ULONG gTick = 0;
 
-/* 3.0.0.26: стеля модуля «TSENS-кап» (pipapep_tscap.h); PEP_NO_CAP — немає (завжди так при TsCapMode 0/1). */
+/* 3.0.0.26: ceiling of the "TSENS cap" module (pipapep_tscap.h); PEP_NO_CAP - none (always so with TsCapMode 0/1). */
 static volatile LONG gTsCapIdx[EPSS_DOMAINS] = { PEP_NO_CAP, PEP_NO_CAP, PEP_NO_CAP };
 
-/* ------------------------------------------------------------------ 3.0.0.18 (§10.18): обмежувач, журнал, підсумок */
+/* ------------------------------------------------------------------ 3.0.0.18: limiter, journal, summary */
 C_ASSERT(PEPTHR_DOMS == EPSS_DOMAINS);
 C_ASSERT(PEPTHR_NOCAP == (ULONG)PEP_NO_CAP);
 C_ASSERT(EPSS_ROWS_MAX < PEPTHR_NOCAP);
-static ULONG    gThrMode = 1, gThrModeRaw = 0xFFFFFFFFUL;  /* PepThrMode: 1 — ступінчастий (типовий), 0 — як до 3.0.0.18 */
+static ULONG    gThrMode = 1, gThrModeRaw = 0xFFFFFFFFUL;  /* PepThrMode: 1 - stepped (default), 0 - as before 3.0.0.18 */
 static ULONG    gTempHyst = 40;                            /* PepTempHyst, °C*10, 20..100 */
-static ULONG    gTempMid = 880, gTempHigh = 920;           /* PepTempMid / PepTempHigh: межі смуг 2 і 3, Soft..Hard */
+static ULONG    gTempMid = 880, gTempHigh = 920;           /* PepTempMid / PepTempHigh: boundaries of bands 2 and 3, Soft..Hard */
 static ULONG    gThrHoldS = 5, gThrUpS = 3;                /* PepThrHoldS 1..60, PepThrUpS 1..30 */
-static ULONG    gTsSet = 1;                                /* PepTsSet: 1 — рішення за TSENS0 1..15, 0 — лише 1,5,7,10,15 */
-static UCHAR    gThrFloorPar[EPSS_DOMAINS] = { 10, 7, 6 }; /* PepThrFloor (REG_BINARY 3 байти): 1248/1478/1516 МГц */
+static ULONG    gTsSet = 1;                                /* PepTsSet: 1 - decision from TSENS0 1..15, 0 - only 1,5,7,10,15 */
+static UCHAR    gThrFloorPar[EPSS_DOMAINS] = { 10, 7, 6 }; /* PepThrFloor (REG_BINARY 3 bytes): 1248/1478/1516 MHz */
 static ULONG    gThrFloorRaw = 0xFFFFFFFFUL;
-static PEPTHR_ST gThr;                                     /* лише PepThermal (таймер, один потік) */
-static ULONG    gThrStepTick = 0xFFFFFFFFUL;               /* тік останнього кроку (не більше одного кроку за тік) */
-static ULONG    gThrAccTick = 0xFFFFFFFFUL;                /* тік останнього обліку TBand */
-static BOOLEAN  gThrAbove = FALSE;                         /* T > Soft на попередньому кроці (ThrSoftCnt = входи) */
-static ULONG    gThrCapS = 0, gThrHardS = 0;               /* секунд під будь-якою стелею / під Hard */
-static ULONG    gThrTBand[PEPTHR_BANDS];                   /* секунд у смугах T (PepThrBand) */
+static PEPTHR_ST gThr;                                     /* PepThermal only (timer, single thread) */
+static ULONG    gThrStepTick = 0xFFFFFFFFUL;               /* tick of the last step (at most one step per tick) */
+static ULONG    gThrAccTick = 0xFFFFFFFFUL;                /* tick of the last TBand accounting */
+static BOOLEAN  gThrAbove = FALSE;                         /* T > Soft on the previous step (ThrSoftCnt = entries) */
+static ULONG    gThrCapS = 0, gThrHardS = 0;               /* seconds under any ceiling / under Hard */
+static ULONG    gThrTBand[PEPTHR_BANDS];                   /* seconds in T bands (PepThrBand) */
 static ULONG    gCapMin[EPSS_DOMAINS], gCapDn[EPSS_DOMAINS], gCapUp[EPSS_DOMAINS];
-static ULONG    gResS[EPSS_DOMAINS][EPSS_ROWS_MAX];        /* секунд на реальному індексі (L з +0x20 => рядок LUT) */
-static ULONG    gResMis[EPSS_DOMAINS];                     /* секунд, коли +0x20 біти 15:8 != індекс за L */
+static ULONG    gResS[EPSS_DOMAINS][EPSS_ROWS_MAX];        /* seconds at the real index (L from +0x20 => LUT row) */
+static ULONG    gResMis[EPSS_DOMAINS];                     /* seconds when +0x20 bits 15:8 != index by L */
 static volatile LONG gTsDom[EPSS_DOMAINS] = { (LONG)0x80000000, (LONG)0x80000000, (LONG)0x80000000 };
-static volatile LONG gTsXBad = 0;                          /* невалідні відліки ДОДАТКОВИХ датчиків (пропущено) */
-static volatile LONG gTlastOld = 0;                        /* максимум старих 5 датчиків (для порівняння з Tlast) */
+static volatile LONG gTsXBad = 0;                          /* invalid readings of ADDITIONAL sensors (skipped) */
+static volatile LONG gTlastOld = 0;                        /* maximum of the old 5 sensors (for comparison with Tlast) */
 
-/* TSENS0 датчик => домен для Pep_TsDom (0xFF — ні): 1-4 cpu0-3, 5 cluster0 => silver; 6 cluster1, 7-9 cpu4-6-top,
- * 11-13 cpu4-6-bottom => gold; 10 cpu7-top, 14 cpu7-bottom => prime; 15 gpu-top — лише рішення. */
+/* TSENS0 sensor => domain for Pep_TsDom (0xFF - none): 1-4 cpu0-3, 5 cluster0 => silver; 6 cluster1, 7-9 cpu4-6-top,
+ * 11-13 cpu4-6-bottom => gold; 10 cpu7-top, 14 cpu7-bottom => prime; 15 gpu-top - decision only. */
 static const UCHAR gTsDomOf[TSENS_SENSORS] = { 0xFF, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 1, 1, 1, 2, 0xFF };
 #define PEP_TS_EXT_FIRST 1UL
 #define PEP_TS_EXT_LAST  15UL
 
-typedef struct _PEP_RING_REC {           /* 12 байт, little-endian */
-    ULONG  UpS;                          /* с від старту ОС (KeQueryInterruptTime) */
-    SHORT  T;                            /* °C*10 (рішення) */
-    UCHAR  Cap[EPSS_DOMAINS];            /* стелі ПІСЛЯ події (0xFF — без стелі) */
+typedef struct _PEP_RING_REC {           /* 12 bytes, little-endian */
+    ULONG  UpS;                          /* s since OS start (KeQueryInterruptTime) */
+    SHORT  T;                            /* C*10 (decision) */
+    UCHAR  Cap[EPSS_DOMAINS];            /* ceilings AFTER the event (0xFF - no ceiling) */
     UCHAR  Reason;                       /* PEPTHR_R_* */
-    USHORT Rsv;                          /* біти 7:0 — Pep_ThrState після події */
+    USHORT Rsv;                          /* bits 7:0 - Pep_ThrState after the event */
 } PEP_RING_REC;
 C_ASSERT(sizeof(PEP_RING_REC) == 12);
 #define PEP_RING_N 64
 static PEP_RING_REC gRing[PEP_RING_N];
-static ULONG    gRingPos = 0;                              /* усього подій; наступний запис — [gRingPos % 64] */
+static ULONG    gRingPos = 0;                              /* total events; next record goes to [gRingPos % 64] */
 
 #define PEP_SUM_VER 1UL
 typedef struct _PEP_SUM {                /* REG_BINARY Pep_Sum / Pep_SumPrev1..3: 45 DWORD, little-endian */
     ULONG Ver, Size, Build, BootSeq, UpS, Clean;           /* 0..5 */
-    LONG  TmaxDC, Tlast;                                   /* 6..7  °C*10 (0x80000000 — не було) */
+    LONG  TmaxDC, Tlast;                                   /* 6..7  C*10 (0x80000000 - never) */
     ULONG ThrSoftCnt, ThrHardCnt, ThrRev, ThrCapS, ThrHardS;   /* 8..12 */
     ULONG CapMin[EPSS_DOMAINS];                            /* 13..15 */
     ULONG LmhDiffCnt, LmhMaxDiff, FbThr, FailSafe, FailSrc, SysStateCnt;   /* 16..21 */
     ULONG TBand[PEPTHR_BANDS];                             /* 22..29 */
-    ULONG ResTop[EPSS_DOMAINS];                            /* 30..32 секунд на MaxIdx (за L) */
+    ULONG ResTop[EPSS_DOMAINS];                            /* 30..32 seconds at MaxIdx (by L) */
     ULONG ThrMode, E2Was, TsXBad, TsBad;                   /* 33..36 */
     ULONG CapDn[EPSS_DOMAINS], CapUp[EPSS_DOMAINS];        /* 37..42 */
     ULONG FailMs, Rsv;                                     /* 43..44 */
 } PEP_SUM;
 C_ASSERT(sizeof(PEP_SUM) == 45 * sizeof(ULONG));
 C_ASSERT(FIELD_OFFSET(PEP_SUM, TBand) == 22 * sizeof(ULONG) && FIELD_OFFSET(PEP_SUM, CapDn) == 37 * sizeof(ULONG));
-static PEP_SUM  gRotSum[3];                                /* лише PepRotate (DeviceAdd): Pep_Sum, Prev1, Prev2 */
+static PEP_SUM  gRotSum[3];                                /* PepRotate only (DeviceAdd): Pep_Sum, Prev1, Prev2 */
 static UCHAR    gRotRing[sizeof(gRing)];
-static BOOLEAN  gRotated = FALSE;                          /* ротація — раз на завантаження драйвера */
-static ULONG    gRotSt = 0;                                /* 0 не було, 1 ротовано, 2 той самий BootSeq, 3 немає Pep_Sum,
-                                                            * 4 ключ не відкрився, 5 підсумок старої збірки (плоскі) */
+static BOOLEAN  gRotated = FALSE;                          /* rotation - once per driver load */
+static ULONG    gRotSt = 0;                                /* 0 none, 1 rotated, 2 same BootSeq, 3 no Pep_Sum,
+                                                            * 4 key did not open, 5 summary of an old build (flat) */
 static ULONG    gBootSeq = 0;
 static volatile LONG gTmaxEver = (LONG)0x80000000;
-static volatile LONG gClean = 0;                           /* 1 — останньою подією живлення був D0Exit */
+static volatile LONG gClean = 0;                           /* 1 - the last power event was D0Exit */
 static volatile LONG gD0EntryN = 0, gD0ExitN = 0;
 
-/* ------------------------------------------------------------------ запобіжник від BSOD-циклу (3.0.0.5)
- * Services\pipapep\Parameters: Stage_Attempt / Stage_Done (маски етапів = біти PepMode 0x2/0x4/0x8/0x10).
- * Перед першим небезпечним кроком етапу — біт у Stage_Attempt + ZwFlushKey (якщо етап ще не Done); після успіху —
- * біт у Stage_Done + ZwFlushKey. На старті етап з Attempt=1, Done=0 (і E2, якщо такий R1/R2/E1) ПРОПУСКАЄТЬСЯ.
- * Драйвер сам Attempt не скидає. E2 додатково — по індексах: E2_TryIdx / E2_OkIdx (REG_BINARY 3 байти).
- * Усі записи реєстру — лише з PASSIVE (DriverEntry / таймер), ніколи з PPM-колбека. */
+/* ------------------------------------------------------------------ safeguard against a BSOD loop (3.0.0.5)
+ * Services\pipapep\Parameters: Stage_Attempt / Stage_Done (stage masks = PepMode bits 0x2/0x4/0x8/0x10).
+ * Before the first dangerous step of a stage - a bit in Stage_Attempt + ZwFlushKey (if the stage is not Done yet); after success -
+ * a bit in Stage_Done + ZwFlushKey. At start a stage with Attempt=1, Done=0 (and E2, if such R1/R2/E1) is SKIPPED.
+ * The driver never clears Attempt itself. E2 additionally per index: E2_TryIdx / E2_OkIdx (REG_BINARY 3 bytes).
+ * All registry writes - only from PASSIVE (DriverEntry / timer), never from a PPM callback. */
 #define PEP_STAGE_MASK   (PM_R1 | PM_R2 | PM_E1 | PM_E2)
-#define PEP_CONFIRM_100NS (60LL * 10 * 1000 * 1000)   /* 60 с без FailSafe => Done */
-#define PEP_CONFIRM_S     60UL                         /* E2_OkIdx: 60 с (тіків) на TryIdx */
+#define PEP_CONFIRM_100NS (60LL * 10 * 1000 * 1000)   /* 60 s without FailSafe => Done */
+#define PEP_CONFIRM_S     60UL                         /* E2_OkIdx: 60 s (ticks) on TryIdx */
 
 static ULONG    gStageAttempt = 0, gStageDone = 0, gStagePend = 0;
-static ULONG    gSkipMask = 0, gSkipReason = 0;       /* SkipReason: біти 0-7 Attempt без Done, 8-15 залежність, 16-23 не вдалось записати Attempt */
+static ULONG    gSkipMask = 0, gSkipReason = 0;       /* SkipReason: bits 0-7 Attempt without Done, 8-15 dependency, 16-23 Attempt write failed */
 static volatile LONG gStageWrErr = 0;
 static volatile LONG gStageWrLast = 0;
 static UCHAR    gTryIdx[EPSS_DOMAINS], gOkIdx[EPSS_DOMAINS];
 static BOOLEAN  gTryPresent = FALSE, gOkPresent = FALSE;
-static ULONG    gE2Fallback = 0, gE2FbReason = 0;     /* FbReason: біти 0-2 спроба без підтвердження, 8-10 не записався TryIdx */
+static ULONG    gE2Fallback = 0, gE2FbReason = 0;     /* FbReason: bits 0-2 attempt without confirmation, 8-10 TryIdx not written */
 static ULONG    gTryPend = 0, gOkConfirmed = 0;
 static ULONG    gTryRunS[EPSS_DOMAINS], gTryRealS[EPSS_DOMAINS], gTryLmhS[EPSS_DOMAINS];
 static LONG64   gE1Time = 0, gE2Time = 0;
-static LONG64   gDrvStart = 0;                        /* KeQueryInterruptTime у DriverEntry */
-static ULONG    gDelayS = 60;                         /* PepDelayS: R1/R2/E2 не раніше ніж через стільки с (мін. 60) */
-static BOOLEAN  gHwDone = FALSE;                      /* відкладена ініціалізація R1/R2/E2 виконана */
-static volatile LONG gE2Adv = 0;                      /* PEP_ADV_*: чи оголошено P-стани ядру (E2 заплановано в цьому буті) */
-/* 3.0.0.11 (К-2): стани gE2Adv. Лише ON = «оголошено»; решта для PPM-колбеків = «не оголошено». */
-#define PEP_ADV_NO        0L   /* не оголошуємо */
-#define PEP_ADV_ON        1L   /* оголошено */
-#define PEP_ADV_WAIT      2L   /* 3.0.0.11/12 (з 3.0.0.13 не ставиться): чекали durable Arm=2 з таймера; CAPS => FALSE */
-#define PEP_ADV_LATE      3L   /* QUERY_CAPABILITIES прийшов, поки WAIT (засувка в колбеку; з 3.0.0.13 недосяжно) */
-#define PEP_ADV_OFF       4L   /* 3.0.0.13: бут з Arm=1, запис Arm=2 у DriverEntry не вдався => P-стани не оголошуємо */
-static ULONG    gLmhBlock = 0;                        /* домени, чий TryIdx >= 60 с обмежений LMh без підтвердження */
-static LONG64   gHwTime = 0;                          /* коли виконано PepDeferredInit */
-static ULONG    gDeferStop = 0;                       /* С-2: FS_D0EXIT|FS_SYSSTATE|FS_UNLOAD на момент PepDeferredInit */
+static LONG64   gDrvStart = 0;                        /* KeQueryInterruptTime in DriverEntry */
+static ULONG    gDelayS = 60;                         /* PepDelayS: R1/R2/E2 no earlier than this many s (min 60) */
+static BOOLEAN  gHwDone = FALSE;                      /* deferred R1/R2/E2 initialization done */
+static volatile LONG gE2Adv = 0;                      /* PEP_ADV_*: whether P-states are advertised to the kernel (E2 planned this boot) */
+/* 3.0.0.11 (K-2): gE2Adv states. Only ON = "advertised"; the rest mean "not advertised" to PPM callbacks. */
+#define PEP_ADV_NO        0L   /* not advertising */
+#define PEP_ADV_ON        1L   /* advertised */
+#define PEP_ADV_WAIT      2L   /* 3.0.0.11/12 (not set since 3.0.0.13): waiting for durable Arm=2 from the timer; CAPS => FALSE */
+#define PEP_ADV_LATE      3L   /* QUERY_CAPABILITIES arrived while WAIT (latch in the callback; unreachable since 3.0.0.13) */
+#define PEP_ADV_OFF       4L   /* 3.0.0.13: boot with Arm=1, Arm=2 write in DriverEntry failed => P-states not advertised */
+static ULONG    gLmhBlock = 0;                        /* domains whose TryIdx >= 60 s is limited by LMh without confirmation */
+static LONG64   gHwTime = 0;                          /* when PepDeferredInit ran */
+static ULONG    gDeferStop = 0;                       /* S-2: FS_D0EXIT|FS_SYSSTATE|FS_UNLOAD at the time of PepDeferredInit */
 
-/* 3.0.0.8 (С-1): «озброєння» оголошення P-станів. E2_Arm/E2_ArmOk (REG_DWORD у Parameters):
- *   Arm=1 ставить ЛИШЕ таймер буту, який НЕ оголошував (E2 запитано, R1+R2+E1 Done, >= 60 с після PepDeferredInit
- *   без FailSafe); ArmOk=0 перед цим. 3.0.0.11 (К-2): бут з Arm=1 у DriverEntry НІЧОГО не пише (gE2Adv=WAIT);
- *   таймер після першого успішного ZwFlushKey пише Arm=2 + flush і лише після успіху відкриває P-стани (ON).
- *   QUERY_CAPABILITIES раніше за це => засувка LATE, P-стани в цьому буті не оголошено, Arm повертається в 1.
- *   PepDeferredInit ще раз пише Arm=2 + flush; через >= 60 с після цього без FailSafe => ArmOk=1.
- *   3.0.0.12: ArmOk=1 — лише після QUERY_CAPABILITIES CPU з perf=TRUE після ON, gE2On і E2 Done (не раніше за E2Init
- *   навіть при PepDelayS > 60); інакше ArmOk не пишемо, E2_ArmWhy 8/9/10.
- *   Старт з Arm=2 і ArmOk!=1 => НЕ оголошувати. Arm=2+ArmOk=1 => оголошувати без записів.
- *   3.0.0.13 (рішення: вікно К-1 — лише для ОГОЛОШЕННЯ): бут з Arm=1 у DriverEntry пише Arm=2 з AllowPend (відкладено
- *   при IO_FAILED) і ДО PoFxRegisterPluginEx ставить ON (QUERY_CAPABILITIES приходить через ~69 мс, синхронно).
- *   Частота (E2Init: TryIdx, Attempt E2, RW-map, gE2On) — лише після durable Arm=2 (gArmDurable: успішний ZwFlushKey
- *   після запису, PepArmGate). Не durable до PepDeferredInit => E2 цього буту вимкнено (ArmSkip=13).
- *   ArmOk=1 і Done E2 — лише якщо після gE2On ядро надіслало PERF_SET (gPerfSetCnt > знімка), інакше ArmWhy=11. */
+/* 3.0.0.8 (S-1): "arming" of P-state advertisement. E2_Arm/E2_ArmOk (REG_DWORD in Parameters):
+ *   Arm=1 is set ONLY by the timer of a boot that did NOT advertise (E2 requested, R1+R2+E1 Done, >= 60 s after PepDeferredInit
+ *   without FailSafe); ArmOk=0 before that. 3.0.0.11 (K-2): a boot with Arm=1 in DriverEntry writes NOTHING (gE2Adv=WAIT);
+ *   after the first successful ZwFlushKey the timer writes Arm=2 + flush and only after success opens P-states (ON).
+ *   QUERY_CAPABILITIES earlier than that => LATE latch, P-states not advertised this boot, Arm returns to 1.
+ *   PepDeferredInit writes Arm=2 + flush once more; >= 60 s after that without FailSafe => ArmOk=1.
+ *   3.0.0.12: ArmOk=1 only after a CPU QUERY_CAPABILITIES with perf=TRUE after ON, gE2On and E2 Done (no earlier than E2Init
+ *   even with PepDelayS > 60); otherwise ArmOk is not written, E2_ArmWhy 8/9/10.
+ *   Start with Arm=2 and ArmOk!=1 => do NOT advertise. Arm=2+ArmOk=1 => advertise without writes.
+ *   3.0.0.13 (decision: window K-1 only for ADVERTISING): a boot with Arm=1 in DriverEntry writes Arm=2 with AllowPend (deferred
+ *   on IO_FAILED) and sets ON BEFORE PoFxRegisterPluginEx (QUERY_CAPABILITIES arrives after ~69 ms, synchronously).
+ *   Frequency (E2Init: TryIdx, Attempt E2, RW map, gE2On) only after durable Arm=2 (gArmDurable: successful ZwFlushKey
+ *   after the write, PepArmGate). Not durable before PepDeferredInit => E2 of this boot is disabled (ArmSkip=13).
+ *   ArmOk=1 and Done E2 only if after gE2On the kernel sent PERF_SET (gPerfSetCnt > snapshot), otherwise ArmWhy=11. */
 static ULONG    gArm = 0, gArmOk = 0;
-static ULONG    gArmSkip = 0;                         /* 1 не озброєно, 2 Arm=2 без ArmOk, 3 запис Arm=2 не вдався, 4 невідоме Arm,
-                                                       * 5 QUERY_CAPABILITIES до durable Arm=2, 6 ворота не відкрились до PepDelayS,
-                                                       * 7 FailSafe / без PPM до воріт (3.0.0.11);
-                                                       * 3.0.0.12 — ArmOk=1 НЕ записано: 8 після ON жоден QUERY_CAPABILITIES
-                                                       * CPU не повернув perf=TRUE, 9 FailSafe після ON до ArmOk,
-                                                       * 10 E2 у цьому буті не стартував (E2Init не дійшов до gE2On);
-                                                       * 3.0.0.13 — 11 після gE2On жодного PERF_SET від ядра (ArmOk/Done E2
-                                                       * не пишемо), 13 Arm=2 не став durable до PepDeferredInit (E2 вимкнено);
-                                                       * 3 — також запис Arm=2 у DriverEntry (не IO_FAILED); 5/6 недосяжні.
-                                                       * 12 — лише в E2_ArmWhy (gArmWhy12), не тут: див. PepArmWhy12;
-                                                       * 3.0.0.16 — 14 Mhz[0..AdvTop] не строго зростає (Pep_MhzBad), E2 вимкнено */
-static ULONG    gArmAct = 0;                          /* біти: 1 таймер Arm=1, 2 Arm=2 у DriverEntry + ON (3.0.0.13; у 3.0.0.11/12 —
-                                                       * ворота), 4 PepDeferredInit Arm=2, 8 ArmOk=1, 0x40 Arm=2 durable (3.0.0.13),
-                                                       * 0x10/0x20 повернення Arm у 1 (лише 3.0.0.11/12) */
-static BOOLEAN  gArmCand = FALSE;                     /* бут з Arm=1 (3.0.0.13: Arm=2 з DriverEntry, частота — після gArmDurable) */
-static BOOLEAN  gArmWhyWr = FALSE;                    /* E2_ArmWhy уже записано в цьому буті */
-static ULONG    gArmProbeN = 0;                       /* спроби ZwFlushKey воріт */
-static NTSTATUS gArmProbeSt = (NTSTATUS)0xFFFFFFFFUL; /* останній статус flush воріт (0xFFFFFFFF — не було) */
-static ULONG    gArmGateMs = 0xFFFFFFFFUL;            /* коли ON (3.0.0.13: DriverEntry, до PoFx), мс від DriverEntry */
-static volatile LONG64 gCapsT0 = 0;                   /* перший QUERY_CAPABILITIES для CPU (KeQueryInterruptTime), 0 — не було */
-static volatile LONG64 gCapsPerfT0 = 0;               /* 3.0.0.12: перший QUERY_CAPABILITIES CPU з perf=TRUE (лише після ON), 0 — не було */
-static ULONG    gArmOkNo = 0;                         /* 3.0.0.12: ArmOk=1 у цьому буті відмовлено (код 8/9/10/11), засувка */
-static LONG64   gArmT2 = 0;                           /* коли Arm=2 став durable (3.0.0.13) / повтор у PepDeferredInit */
-static BOOLEAN  gArmDurable = FALSE;                  /* 3.0.0.13: Arm=2 цього буту гарантовано на диску (бар'єр частоти) */
-static ULONG    gArmDurMs = 0xFFFFFFFFUL;             /* 3.0.0.13: коли gArmDurable, мс від DriverEntry */
-static NTSTATUS gArmEntrySt = PEP_NOT_TRIED;          /* 3.0.0.13: PepParamPutEx(E2_Arm=2, AllowPend) у DriverEntry */
-static BOOLEAN  gArmEntryPend = FALSE;                /* 3.0.0.13: той запис відкладено (flush = REGISTRY_IO_FAILED) */
-static volatile LONG gPerfSetOn0 = -1;                /* 3.0.0.13: gPerfSetCnt одразу після gE2On=1; -1 — E2 не стартував */
-static BOOLEAN  gArmWhy12 = FALSE;                    /* 3.0.0.13 (З2): E2_ArmWhy=12 — perf=TRUE було, Done E2 ще ні */
-static BOOLEAN  gArmWhy14 = FALSE;                    /* 3.0.0.17 (З3): шкала Mhz не строго зростає при запитаному E2 — E2_ArmWhy=14
-                                                       * з пріоритетом над будь-яким gArmSkip (PepArmWhyVal) */
-/* 3.0.0.13 (вимога власника): PERF_SET до бар'єра (gE2On == 0) => TRUE, у залізо нічого; останній запит кожного CPU —
- * у gCpuWant (Interlocked). Перший тік таймера після gE2On застосовує їх звичайним PepApplyDomain (кап MaxIdx/TryIdx/OkIdx,
- * теплова стеля; LMh не обходиться). До З1/ArmOk ці запити НЕ рахуються (знімок gPerfSetOn0 — після gE2On=1). */
-static volatile LONG gPreBarReq = 0;                  /* запитів PERF_SET до бар'єра (дійшли до PepRequestIdx при gE2On == 0) */
-static volatile LONG gPreBarLast = -1;                /* останній такий: (CPU << 16) | індекс LUT; -1 — не було */
-static volatile LONG gPreBarApplied = 0;              /* 1 — запити до бар'єра застосовано першим тіком після gE2On */
-static volatile LONG gPreBarAppIdx = -1;              /* індекси доменів після обрізання на тому тіку: (d2<<16)|(d1<<8)|d0 */
-static BOOLEAN  gE2Req = FALSE;                       /* біт E2 запитано (після PM_KNOWN/PM_E2_NEED) */
-static BOOLEAN  gInEntry = FALSE;                     /* виконується DriverEntry */
-static BOOLEAN  gEarlyFlush = FALSE;                  /* у DriverEntry писали Parameters => щотіку ZwFlushKey до PepDelayS */
+static ULONG    gArmSkip = 0;                         /* 1 not armed, 2 Arm=2 without ArmOk, 3 Arm=2 write failed, 4 unknown Arm,
+                                                       * 5 QUERY_CAPABILITIES before durable Arm=2, 6 gate did not open before PepDelayS,
+                                                       * 7 FailSafe / no PPM before the gate (3.0.0.11);
+                                                       * 3.0.0.12 - ArmOk=1 NOT written: 8 no CPU QUERY_CAPABILITIES returned perf=TRUE
+                                                       * after ON, 9 FailSafe after ON before ArmOk,
+                                                       * 10 E2 did not start this boot (E2Init did not reach gE2On);
+                                                       * 3.0.0.13 - 11 no PERF_SET from the kernel after gE2On (ArmOk/Done E2
+                                                       * not written), 13 Arm=2 did not become durable before PepDeferredInit (E2 disabled);
+                                                       * 3 - also the Arm=2 write in DriverEntry (not IO_FAILED); 5/6 unreachable.
+                                                       * 12 - only in E2_ArmWhy (gArmWhy12), not here: see PepArmWhy12;
+                                                       * 3.0.0.16 - 14 Mhz[0..AdvTop] not strictly increasing (Pep_MhzBad), E2 disabled */
+static ULONG    gArmAct = 0;                          /* bits: 1 timer Arm=1, 2 Arm=2 in DriverEntry + ON (3.0.0.13; in 3.0.0.11/12 -
+                                                       * gate), 4 PepDeferredInit Arm=2, 8 ArmOk=1, 0x40 Arm=2 durable (3.0.0.13),
+                                                       * 0x10/0x20 Arm back to 1 (3.0.0.11/12 only) */
+static BOOLEAN  gArmCand = FALSE;                     /* boot with Arm=1 (3.0.0.13: Arm=2 from DriverEntry, frequency after gArmDurable) */
+static BOOLEAN  gArmWhyWr = FALSE;                    /* E2_ArmWhy already written this boot */
+static ULONG    gArmProbeN = 0;                       /* gate ZwFlushKey attempts */
+static NTSTATUS gArmProbeSt = (NTSTATUS)0xFFFFFFFFUL; /* last gate flush status (0xFFFFFFFF - none) */
+static ULONG    gArmGateMs = 0xFFFFFFFFUL;            /* when ON (3.0.0.13: DriverEntry, before PoFx), ms since DriverEntry */
+static volatile LONG64 gCapsT0 = 0;                   /* first QUERY_CAPABILITIES for a CPU (KeQueryInterruptTime), 0 - none */
+static volatile LONG64 gCapsPerfT0 = 0;               /* 3.0.0.12: first CPU QUERY_CAPABILITIES with perf=TRUE (only after ON), 0 - none */
+static ULONG    gArmOkNo = 0;                         /* 3.0.0.12: ArmOk=1 refused this boot (code 8/9/10/11), latch */
+static LONG64   gArmT2 = 0;                           /* when Arm=2 became durable (3.0.0.13) / retry in PepDeferredInit */
+static BOOLEAN  gArmDurable = FALSE;                  /* 3.0.0.13: Arm=2 of this boot is guaranteed on disk (frequency barrier) */
+static ULONG    gArmDurMs = 0xFFFFFFFFUL;             /* 3.0.0.13: when gArmDurable, ms since DriverEntry */
+static NTSTATUS gArmEntrySt = PEP_NOT_TRIED;          /* 3.0.0.13: PepParamPutEx(E2_Arm=2, AllowPend) in DriverEntry */
+static BOOLEAN  gArmEntryPend = FALSE;                /* 3.0.0.13: that write was deferred (flush = REGISTRY_IO_FAILED) */
+static volatile LONG gPerfSetOn0 = -1;                /* 3.0.0.13: gPerfSetCnt right after gE2On=1; -1 - E2 did not start */
+static BOOLEAN  gArmWhy12 = FALSE;                    /* 3.0.0.13 (Z2): E2_ArmWhy=12 - perf=TRUE was seen, E2 not Done yet */
+static BOOLEAN  gArmWhy14 = FALSE;                    /* 3.0.0.17 (Z3): Mhz scale not strictly increasing with E2 requested - E2_ArmWhy=14
+                                                       * with priority over any gArmSkip (PepArmWhyVal) */
+/* 3.0.0.13 (design requirement): PERF_SET before the barrier (gE2On == 0) => TRUE, nothing to hardware; the last request of each CPU is
+ * in gCpuWant (Interlocked). The first timer tick after gE2On applies them via the normal PepApplyDomain (MaxIdx/TryIdx/OkIdx cap,
+ * thermal ceiling; LMh is not bypassed). These requests are NOT counted before Z1/ArmOk (snapshot gPerfSetOn0 is taken after gE2On=1). */
+static volatile LONG gPreBarReq = 0;                  /* PERF_SET requests before the barrier (reached PepRequestIdx with gE2On == 0) */
+static volatile LONG gPreBarLast = -1;                /* last such: (CPU << 16) | LUT index; -1 - none */
+static volatile LONG gPreBarApplied = 0;              /* 1 - pre-barrier requests applied on the first tick after gE2On */
+static volatile LONG gPreBarAppIdx = -1;              /* domain indexes after clamping on that tick: (d2<<16)|(d1<<8)|d0 */
+static BOOLEAN  gE2Req = FALSE;                       /* E2 bit requested (after PM_KNOWN/PM_E2_NEED) */
+static BOOLEAN  gInEntry = FALSE;                     /* DriverEntry is running */
+static BOOLEAN  gEarlyFlush = FALSE;                  /* Parameters were written in DriverEntry => ZwFlushKey every tick until PepDelayS */
 static ULONG    gEarlyFlushN = 0;
 
 #define PEP_ST_NONE_E1    0xFFFFFFFFUL
-/* 3.0.0.9: стійка діагностика E1 у Parameters (E1_Last*). Пише ЛИШЕ PASSIVE (таймер, D0Exit), одним відкриттям
- * ключа і одним ZwFlushKey; лише якщо E1 реально активний у цьому буті — інакше лишаються дані попереднього буту з E1. */
-static BOOLEAN  gE1Diag = FALSE;                      /* E1 дійшов до реєстрації PoFx у цьому буті */
-static ULONG    gE1BootPrev = 0;                      /* E1_LastBoot зі старту */
-static volatile LONG gE1BootDone = 0;                 /* лічильник бутів уже збільшено в цьому буті */
-static volatile LONG gE1DiagNow = 0;                  /* подія (ENTER_SYSTEM_STATE) => записати на наступному тіку */
-static LONG64   gE1DiagLast = 0;                      /* час останнього запису */
-static ULONG    gE1DiagFs = 0, gE1DiagSys = 0;        /* що вже записано (зміна => запис) */
+/* 3.0.0.9: durable E1 diagnostics in Parameters (E1_Last*). Written ONLY at PASSIVE (timer, D0Exit), with one key open
+ * and one ZwFlushKey; only if E1 was really active this boot - otherwise data from the previous E1 boot stays. */
+static BOOLEAN  gE1Diag = FALSE;                      /* E1 reached PoFx registration this boot */
+static ULONG    gE1BootPrev = 0;                      /* E1_LastBoot from start */
+static volatile LONG gE1BootDone = 0;                 /* boot counter already incremented this boot */
+static volatile LONG gE1DiagNow = 0;                  /* event (ENTER_SYSTEM_STATE) => write on the next tick */
+static LONG64   gE1DiagLast = 0;                      /* time of the last write */
+static ULONG    gE1DiagFs = 0, gE1DiagSys = 0;        /* what has been written already (change => write) */
 static ULONG    gE1DiagN = 0;
 static NTSTATUS gE1DiagSt = STATUS_SUCCESS;
-static NTSTATUS gFbStatus = (NTSTATUS)PEP_ST_NONE_E1;  /* реєстрація DPM-only після невдалої з PPM */
+static NTSTATUS gFbStatus = (NTSTATUS)PEP_ST_NONE_E1;  /* DPM-only registration after a failed one with PPM */
 static volatile LONG gSysStateCnt = 0, gSysStateIrql = 0;
 static NTSTATUS gEarlyFlushSt = STATUS_SUCCESS;
-static volatile LONG gStageWrPend = 0;                /* 3.0.0.10: записи в DriverEntry, де flush = REGISTRY_IO_FAILED (відкладено) */
-static NTSTATUS gStageWrPendSt = STATUS_SUCCESS;      /* останній такий статус flush */
-static ULONG    gEfOkMs = 0xFFFFFFFFUL;               /* перший УСПІШНИЙ ранній flush, мс від DriverEntry */
-static ULONG    gEfFailN = 0;                         /* невдалі ранні flush */
+static volatile LONG gStageWrPend = 0;                /* 3.0.0.10: DriverEntry writes where flush = REGISTRY_IO_FAILED (deferred) */
+static NTSTATUS gStageWrPendSt = STATUS_SUCCESS;      /* last such flush status */
+static ULONG    gEfOkMs = 0xFFFFFFFFUL;               /* first SUCCESSFUL early flush, ms since DriverEntry */
+static ULONG    gEfFailN = 0;                         /* failed early flushes */
 
-/* 3.0.0.14 (§10.14): kill-switch, boot-start, perf-ланцюжок, діагностика часу. */
-static ULONG    gEnableRaw = 0xFFFFFFFFUL;            /* Parameters\Enable як прочитано (0xFFFFFFFF — немає/не DWORD) */
-static NTSTATUS gEnableSt = PEP_NOT_TRIED;            /* статус читання Enable (лише лог; при Enable=0 нічого не пишемо) */
-static UCHAR    gAdvTop[EPSS_DOMAINS];                /* найвищий ОГОЛОШЕНИЙ індекс LUT (= MaxIdx у DriverEntry, далі не міняється) */
-static UCHAR    gCoord[EPSS_DOMAINS];                 /* CoordinationType для 0x2A: dcvs_ctrl біт0 ? HW_ALL : SW_ALL */
-static BOOLEAN  gCoordKnown = FALSE;                  /* dcvs_ctrl прочитано в DriverEntry (лише при оголошенні і R1 Done) */
-static ULONG    gDcvsEntry[EPSS_DOMAINS];             /* +0xB0 з DriverEntry (лише лог); 0xFFFFFFFF — не читали */
-static ULONG    gEnEntry[EPSS_DOMAINS];               /* +0x0 з DriverEntry (лише лог); 0xFFFFFFFF — не читали */
-static ULONG    gDcvsWhy = 0xFFFFFFFFUL;              /* 0 прочитано; 1 не оголошуємо; 2 R1 не Done/у спробі; 3 map; 4 enable=0 */
-/* Мітки KeQuerySystemTimePrecise (UTC, 100 нс, FILETIME); 0 — не було. Пишуться будь-де (Interlocked), у реєстр — таймер. */
+/* 3.0.0.14: kill-switch, boot-start, perf chain, timing diagnostics. */
+static ULONG    gEnableRaw = 0xFFFFFFFFUL;            /* Parameters\Enable as read (0xFFFFFFFF - absent/not a DWORD) */
+static NTSTATUS gEnableSt = PEP_NOT_TRIED;            /* Enable read status (log only; with Enable=0 nothing is written) */
+static UCHAR    gAdvTop[EPSS_DOMAINS];                /* highest ADVERTISED LUT index (= MaxIdx in DriverEntry, never changes after) */
+static UCHAR    gCoord[EPSS_DOMAINS];                 /* CoordinationType for 0x2A: dcvs_ctrl bit0 ? HW_ALL : SW_ALL */
+static BOOLEAN  gCoordKnown = FALSE;                  /* dcvs_ctrl read in DriverEntry (only when advertising and R1 Done) */
+static ULONG    gDcvsEntry[EPSS_DOMAINS];             /* +0xB0 from DriverEntry (log only); 0xFFFFFFFF - not read */
+static ULONG    gEnEntry[EPSS_DOMAINS];               /* +0x0 from DriverEntry (log only); 0xFFFFFFFF - not read */
+static ULONG    gDcvsWhy = 0xFFFFFFFFUL;              /* 0 read; 1 not advertising; 2 R1 not Done/in attempt; 3 map; 4 enable=0 */
+/* KeQuerySystemTimePrecise stamps (UTC, 100 ns, FILETIME); 0 - none. Written anywhere (Interlocked), to the registry - by the timer. */
 static volatile LONG64 gTsDrvEntry = 0, gTsDevAdd = 0, gTsPofxPre = 0, gTsPofxPost = 0;
 static volatile LONG64 gTsCaps = 0, gTsCapsPerf = 0, gTsPerfCaps = 0, gTsDisc = 0, gTsDomInfo = 0, gTsConstr = 0;
 static volatile LONG64 gTsPerfSet = 0, gTsPerfSetState = 0, gTsPerfCheck = 0, gTsE2On = 0;
-static volatile LONG gCapsCpu[PEP_CPUS];              /* остання відповідь 0x01: 0x80000000 | perf<<8 | DiscreteCount */
-static volatile LONG gCapsCpuN[PEP_CPUS];             /* скільки разів 0x01 для кожного CPU */
-static volatile LONG gPerfCapsMask = 0, gDiscMask = 0, gDomInfoMask = 0, gConstrMask = 0;   /* біт cpu = отримали TRUE */
-static volatile LONG gDiscCntIn = -1;                 /* останній вхідний Count у 0x29; -1 — не було */
-static volatile LONG gDiscCntBad = 0;                 /* 0x29 з Count != оголошеному */
-/* 3.0.0.16 (§10.16): feedback-лічильник для fxppm. Колбеки — лише Interlocked; у реєстр пише PepFlush (PASSIVE). */
-static volatile LONG64 gTsFbQry = 0, gTsFbRead = 0;    /* перша мітка UTC: 0x09 (будь-яка відповідь), 0x0A (TRUE) */
-static volatile LONG gFbQryMask = 0;                  /* біт cpu = 0x09 повернув TRUE */
-static volatile LONG gFbQryRej = 0;                   /* 0x09 => FALSE (не perf / Count < 1 / NULL) */
-static volatile LONG gFbQryCntIn = -1;                /* останній вхідний Count у 0x09; -1 — не було */
-static volatile LONG gFbQryRate = 0;                  /* останній NominalRate (МГц): (dom << 24) | МГц */
-static volatile LONG gFbReadLast = 0;                 /* значення 0x0A: (cpu << 24) | (src << 20) | МГц; 3.0.0.17 — лише
-                                                       * 1-й і далі кожен PEP_FB_LAST_EVERY-й TRUE кожного CPU (З2) */
-static volatile LONG gFbReadMask = 0;                 /* біт cpu = 0x0A повернув TRUE (3.0.0.17: InterlockedOr раз на CPU) */
-/* 3.0.0.17 (§10.17): 0x0A — реальна частота з EPSS +0x20. Джерело значення (src у Pep_FbReadLast / Pep_FbCpuLast): */
-#define PEP_FB_SRC_NOM    0UL                         /* Nominal (нічого кращого: до PepHwInit) */
-#define PEP_FB_SRC_LAST   1UL                         /* Mhz[LastIdx] — кеш останнього запису (як 3.0.0.16), лише при gE2On */
-#define PEP_FB_SRC_MMIO   2UL                         /* EPSS +0x20: L після LMh => МГц */
-#define PEP_FB_SRC_SAFE   3UL                         /* Mhz[Safe[0]] — безпечний індекс (до gE2On і після fail-safe, З1) */
+static volatile LONG gCapsCpu[PEP_CPUS];              /* last 0x01 reply: 0x80000000 | perf<<8 | DiscreteCount */
+static volatile LONG gCapsCpuN[PEP_CPUS];             /* how many times 0x01 per CPU */
+static volatile LONG gPerfCapsMask = 0, gDiscMask = 0, gDomInfoMask = 0, gConstrMask = 0;   /* bit cpu = got TRUE */
+static volatile LONG gDiscCntIn = -1;                 /* last incoming Count in 0x29; -1 - none */
+static volatile LONG gDiscCntBad = 0;                 /* 0x29 with Count != advertised */
+/* 3.0.0.16: feedback counter for fxppm. Callbacks use Interlocked only; PepFlush (PASSIVE) writes to the registry. */
+static volatile LONG64 gTsFbQry = 0, gTsFbRead = 0;    /* first UTC stamp: 0x09 (any reply), 0x0A (TRUE) */
+static volatile LONG gFbQryMask = 0;                  /* bit cpu = 0x09 returned TRUE */
+static volatile LONG gFbQryRej = 0;                   /* 0x09 => FALSE (not perf / Count < 1 / NULL) */
+static volatile LONG gFbQryCntIn = -1;                /* last incoming Count in 0x09; -1 - none */
+static volatile LONG gFbQryRate = 0;                  /* last NominalRate (MHz): (dom << 24) | MHz */
+static volatile LONG gFbReadLast = 0;                 /* 0x0A value: (cpu << 24) | (src << 20) | MHz; 3.0.0.17 - only
+                                                       * 1st and then every PEP_FB_LAST_EVERY-th TRUE of each CPU (Z2) */
+static volatile LONG gFbReadMask = 0;                 /* bit cpu = 0x0A returned TRUE (3.0.0.17: InterlockedOr once per CPU) */
+/* 3.0.0.17: 0x0A - real frequency from EPSS +0x20. Value source (src in Pep_FbReadLast / Pep_FbCpuLast): */
+#define PEP_FB_SRC_NOM    0UL                         /* Nominal (nothing better: before PepHwInit) */
+#define PEP_FB_SRC_LAST   1UL                         /* Mhz[LastIdx] - cache of the last write (as 3.0.0.16), only with gE2On */
+#define PEP_FB_SRC_MMIO   2UL                         /* EPSS +0x20: L after LMh => MHz */
+#define PEP_FB_SRC_SAFE   3UL                         /* Mhz[Safe[0]] - safe index (before gE2On and after fail-safe, Z1) */
 #define PEP_FB_NSRC       4
-#define PEP_FB_SLOTS      (PEP_CPUS + 1)              /* [PEP_CPUS] — Handle не наш CPU / NULL */
-#define PEP_FB_LAST_EVERY 64UL                        /* степінь 2 */
-#define PEP_FS_NOMMIO     (FS_D0EXIT | FS_SYSSTATE | FS_UNLOAD)   /* перехід живлення/вивантаження => без MMIO у 0x0A */
-/* 3.0.0.18 (зауваження reviewer до 3.0.0.17): окрема маска «зараз без MMIO у 0x0A». Ставить PepFailSafeSrc (ті самі
- * біти, що й gFailSafe); D0Entry знімає FS_D0EXIT (повернення в D0 => 0x0A знову читає +0x20). gFailSafe не змінюється:
- * запис +0x320 після будь-якого fail-safe заборонено до ребуту, як і раніше. */
+#define PEP_FB_SLOTS      (PEP_CPUS + 1)              /* [PEP_CPUS] - Handle is not our CPU / NULL */
+#define PEP_FB_LAST_EVERY 64UL                        /* power of 2 */
+#define PEP_FS_NOMMIO     (FS_D0EXIT | FS_SYSSTATE | FS_UNLOAD)   /* power transition/unload => no MMIO in 0x0A */
+/* 3.0.0.18 (reviewer note on 3.0.0.17): a separate mask "no MMIO in 0x0A right now". Set by PepFailSafeSrc (the same
+ * bits as gFailSafe); D0Entry clears FS_D0EXIT (return to D0 => 0x0A reads +0x20 again). gFailSafe is unchanged:
+ * writing +0x320 after any fail-safe is forbidden until reboot, as before. */
 static volatile LONG gNoMmio = 0;
-/* Per-CPU статистика 0x0A: окремий рядок кешу на слот (SYSTEM_CACHE_ALIGNMENT_SIZE = 128 на ARM64) — без false sharing.
- * Слот = CPU з Handle (не поточний процесор): лічильники — InterlockedIncrementNoFence (атомарні навіть якщо 0x0A
- * для одного CPU прийде з двох процесорів), MaxIrql/Last/Seen — прості записи (лише діагностика). Читає PepFlush. */
+/* Per-CPU 0x0A statistics: a separate cache line per slot (SYSTEM_CACHE_ALIGNMENT_SIZE = 128 on ARM64) - no false sharing.
+ * Slot = CPU from Handle (not the current processor): counters use InterlockedIncrementNoFence (atomic even if 0x0A
+ * for one CPU arrives from two processors), MaxIrql/Last/Seen are plain writes (diagnostics only). Read by PepFlush. */
 typedef struct DECLSPEC_CACHEALIGN _PEP_FBPC {
     volatile LONG Ok;                                 /* 0x0A => TRUE */
     volatile LONG Rej;                                /* 0x0A => FALSE */
-    volatile LONG Src[PEP_FB_NSRC];                   /* TRUE за джерелом PEP_FB_SRC_* */
-    volatile LONG Bad;                                /* відображення є, але L поза [EPSS_L_MIN, gFbMaxL] => fallback */
-    volatile LONG Clamp;                              /* значення > Nominal => обрізано до Nominal */
-    volatile LONG Thr;                                /* MMIO < Mhz[LastIdx] при gE2On (LMh/перехід тримає нижче запиту) */
-    volatile LONG Last;                               /* останнє значення: (src << 20) | МГц */
+    volatile LONG Src[PEP_FB_NSRC];                   /* TRUE by source PEP_FB_SRC_* */
+    volatile LONG Bad;                                /* mapping present, but L outside [EPSS_L_MIN, gFbMaxL] => fallback */
+    volatile LONG Clamp;                              /* value > Nominal => clamped to Nominal */
+    volatile LONG Thr;                                /* MMIO < Mhz[LastIdx] with gE2On (LMh/transition holds below the request) */
+    volatile LONG Last;                               /* last value: (src << 20) | MHz */
     volatile LONG MaxIrql;
-    volatile LONG Seen;                               /* 1 — мітка gTsFbRead і біт gFbReadMask уже поставлено */
-    LONG          Pad[SYSTEM_CACHE_ALIGNMENT_SIZE / sizeof(LONG) - 12];   /* рівно рядок: без неявного вирівнювання (C4324) */
+    volatile LONG Seen;                               /* 1 - gTsFbRead stamp and gFbReadMask bit already set */
+    LONG          Pad[SYSTEM_CACHE_ALIGNMENT_SIZE / sizeof(LONG) - 12];   /* exactly one line: no implicit alignment (C4324) */
 } PEP_FBPC;
 C_ASSERT(sizeof(PEP_FBPC) == SYSTEM_CACHE_ALIGNMENT_SIZE && SYSTEM_CACHE_ALIGNMENT_SIZE >= 64);
 C_ASSERT((PEP_FB_LAST_EVERY & (PEP_FB_LAST_EVERY - 1)) == 0);
 static PEP_FBPC gFbPc[PEP_FB_SLOTS];
-/* READONLY-відображення EPSS для 0x0A: публікує PepHwInit (InterlockedExchangePointer) ПІСЛЯ проходу R1 (домен enable=1);
- * далі НІКОЛИ не знімається (PEP не відреєструється; PepUnmapAll опубліковане Ro не чіпає) => читач не гониться з unmap. */
+/* READONLY EPSS mapping for 0x0A: published by PepHwInit (InterlockedExchangePointer) AFTER the R1 pass (domain enable=1);
+ * never unmapped afterwards (the PEP is not unregistered; PepUnmapAll does not touch the published Ro) => the reader does not race with unmap. */
 static PUCHAR volatile gFbRo[EPSS_DOMAINS];
-static UCHAR    gFbMaxL[EPSS_DOMAINS];                /* найбільше L очікуваної LUT (94/126/166), PepExpInit */
-static volatile LONG gFbSafeMhz[EPSS_DOMAINS];        /* Mhz[Safe[0]] (публікує PepHwInit); 0 — невідомо */
-static ULONG    gMhzBad = 0;                          /* 3.0.0.16 (§10.16.4): біти 0..2 — домени з Mhz[0..AdvTop] НЕ строго зростаючими
-                                                       * (або AdvTop >= Rows, Mhz[0] = 0); 0 — ок. Лише DriverEntry. */
-static ULONG    gMhzBadAt = 0xFFFFFFFFUL;             /* перша невдача: (dom << 16) | i (Mhz[i] >= Mhz[i+1]); 0xFFFFFFFF — нема */
+static UCHAR    gFbMaxL[EPSS_DOMAINS];                /* largest L of the expected LUT (94/126/166), PepExpInit */
+static volatile LONG gFbSafeMhz[EPSS_DOMAINS];        /* Mhz[Safe[0]] (published by PepHwInit); 0 - unknown */
+static ULONG    gMhzBad = 0;                          /* 3.0.0.16 (fxppm check): bits 0..2 - domains with Mhz[0..AdvTop] NOT strictly increasing
+                                                       * (or AdvTop >= Rows, Mhz[0] = 0); 0 - ok. DriverEntry only. */
+static ULONG    gMhzBadAt = 0xFFFFFFFFUL;             /* first failure: (dom << 16) | i (Mhz[i] >= Mhz[i+1]); 0xFFFFFFFF - none */
 
-/* 3.0.0.15 (§10.15): ЛИШЕ лог необроблених PPM-ID >= 0x2C (default-гілка PepPpmNotify). Статичний буфер — без алокацій,
- * локів і реєстру в колбеку (IRQL до HIGH_LEVEL); пише лише PepFlush (PASSIVE). Повернене значення не змінюється. */
-#define PEP_UNK_SLOTS   6                     /* 3.0.0.16: 4 -> 6 (+0x2C/0x2F, які тепер теж тут) */
+/* 3.0.0.15: LOG ONLY of unhandled PPM IDs >= 0x2C (default branch of PepPpmNotify). Static buffer - no allocations,
+ * locks or registry in the callback (IRQL up to HIGH_LEVEL); written only by PepFlush (PASSIVE). The returned value is unchanged. */
+#define PEP_UNK_SLOTS   6                     /* 3.0.0.16: 4 -> 6 (+0x2C/0x2F, which are now here too) */
 #define PEP_UNK_BYTES   64
 #define PEP_UNK_MIN_ID  0x2CUL
 #define PEP_UNK_F_DATA  0x1UL                 /* Data != NULL */
-#define PEP_UNK_F_SYS   0x2UL                 /* усі перевірки пройдено => копіювали (Len > 0) */
-#define PEP_UNK_F_PAGE  0x4UL                 /* копію обрізано межею сторінки Data (Len < 64) */
+#define PEP_UNK_F_SYS   0x2UL                 /* all checks passed => copied (Len > 0) */
+#define PEP_UNK_F_PAGE  0x4UL                 /* copy truncated by the Data page boundary (Len < 64) */
 #define PEP_UNK_F_NOH   0x8UL                 /* Handle == NULL */
-#define PEP_UNK_F_NCAN  0x10UL                /* Data >= MM_SYSTEM_RANGE_START, але не канонічна 48-біт адреса ядра => НЕ копіювали */
-#define PEP_UNK_F_HIRQL 0x20UL                /* Irql > DISPATCH_LEVEL: MmIsAddressValid недоступний => НЕ копіювали */
-#define PEP_UNK_F_INVAL 0x40UL                /* MmIsAddressValid == FALSE для першого чи останнього байта => НЕ копіювали */
+#define PEP_UNK_F_NCAN  0x10UL                /* Data >= MM_SYSTEM_RANGE_START, but not a canonical 48-bit kernel address => NOT copied */
+#define PEP_UNK_F_HIRQL 0x20UL                /* Irql > DISPATCH_LEVEL: MmIsAddressValid unavailable => NOT copied */
+#define PEP_UNK_F_INVAL 0x40UL                /* MmIsAddressValid == FALSE for the first or last byte => NOT copied */
 typedef struct _PEP_UNK {
-    volatile LONG Id;                         /* 0 — вільний; інакше Notification (захоплення через CAS) */
-    volatile LONG Ready;                      /* 1 — поля нижче заповнено (після цього не змінюються) */
-    volatile LONG Cnt;                        /* скільки разів прийшов цей ID */
-    LONG    Cpu;                              /* 0..7; -1 — Handle не наш CPU; -2 — Handle == NULL */
+    volatile LONG Id;                         /* 0 - free; otherwise Notification (claimed via CAS) */
+    volatile LONG Ready;                      /* 1 - the fields below are filled (unchanged after that) */
+    volatile LONG Cnt;                        /* how many times this ID arrived */
+    LONG    Cpu;                              /* 0..7; -1 - Handle is not our CPU; -2 - Handle == NULL */
     ULONG   Irql;
-    ULONG   Len;                              /* скільки байт *Data скопійовано (0..64), решта Data[] = 0 */
+    ULONG   Len;                              /* how many bytes of *Data were copied (0..64), the rest of Data[] = 0 */
     ULONG   Flags;                            /* PEP_UNK_F_* */
-    ULONG64 Ptr;                              /* значення Data (щоб розпізнати вкладені вказівники в дампі) */
-    LONG64  Ts;                               /* UTC, FILETIME 100 нс (KeQuerySystemTimePrecise) */
+    ULONG64 Ptr;                              /* Data value (to recognize nested pointers in a dump) */
+    LONG64  Ts;                               /* UTC, FILETIME 100 ns (KeQuerySystemTimePrecise) */
     UCHAR   Data[PEP_UNK_BYTES];
 } PEP_UNK;
 static PEP_UNK gUnk[PEP_UNK_SLOTS];
-static volatile LONG gUnkDrop = 0;                    /* виклики з (PEP_UNK_SLOTS+1)-м і далі різним ID (не записано) */
+static volatile LONG gUnkDrop = 0;                    /* calls with the (PEP_UNK_SLOTS+1)-th and later distinct ID (not recorded) */
 
-/* 3.0.0.8: дослід E1 файлом (лише PepMode == 1 рівно і заданий PepStageTest). Див. NOTES §10.7. */
+/* 3.0.0.8: E1 file experiment (only PepMode == 1 exactly and PepStageTest set). */
 #define PEP_STG_SIZE      8192
 #define PEP_STG_SECTOR    4096
 #define PEP_STG_SEQ_MAX   600
-#define PEP_STG_MAGIC0    0x47545350UL   /* 'P','S','T','G' у файлі */
-#define PEP_STG_MAGIC1    0x31515350UL   /* 'P','S','Q','1' у файлі */
-#define PEP_ST_NONE       ((LONG)-1)     /* «не виконувалось» */
+#define PEP_STG_MAGIC0    0x47545350UL   /* 'P','S','T','G' in the file */
+#define PEP_STG_MAGIC1    0x31515350UL   /* 'P','S','Q','1' in the file */
+#define PEP_ST_NONE       ((LONG)-1)     /* "not executed" */
 #pragma pack(push, 1)
-typedef struct _PEP_STG_REC {            /* little-endian, 56 байт; CRC32 (IEEE, як zlib) по байтах 0..51 */
+typedef struct _PEP_STG_REC {            /* little-endian, 56 bytes; CRC32 (IEEE, like zlib) over bytes 0..51 */
     ULONG   Magic;
     ULONG   Ver;                         /* 1 */
     ULONG   BootNo;
-    ULONG   Seq;                         /* сектор 0: прапори (біт0 попередній сектор 0 валідний, біт1 StageTest=1); сектор 1: 1..600 */
-    ULONG64 ITime;                       /* KeQueryInterruptTime, 100 нс від старту */
+    ULONG   Seq;                         /* sector 0: flags (bit0 previous sector 0 valid, bit1 StageTest=1); sector 1: 1..600 */
+    ULONG64 ITime;                       /* KeQueryInterruptTime, 100 ns since start */
     ULONG64 STime;                       /* KeQuerySystemTimePrecise, FILETIME UTC */
-    ULONG   St[4];                       /* сектор 0: open, query, read, розмір файлу; сектор 1: s0 write, s0 flush, попередній write, попередній flush */
+    ULONG   St[4];                       /* sector 0: open, query, read, file size; sector 1: s0 write, s0 flush, previous write, previous flush */
     ULONG   Build;                       /* PEP_BUILD */
     ULONG   Crc;
 } PEP_STG_REC;
@@ -730,11 +732,11 @@ typedef struct _PEP_STG_REC {            /* little-endian, 56 байт; CRC32 (I
 C_ASSERT(sizeof(PEP_STG_REC) == 56);
 static ULONG    gStageTest = 0;
 static BOOLEAN  gStageTestSet = FALSE;
-static ULONG    gStageTestIgn = 0;                    /* 1 PepMode != 1, 2 значення не 0/1 */
-static KMUTEX   gFileMx;                              /* PASSIVE; не guarded (синхронне I/O потребує спец. APC) */
+static ULONG    gStageTestIgn = 0;                    /* 1 PepMode != 1, 2 value is not 0/1 */
+static KMUTEX   gFileMx;                              /* PASSIVE; not guarded (synchronous I/O needs special APCs) */
 static HANDLE   gFile = NULL;
-static PUCHAR   gFileBuf = NULL;                      /* NonPaged, PAGE_SIZE => вирівняний */
-static BOOLEAN  gFileLoop = FALSE;                    /* сектор 1 щосекунди */
+static PUCHAR   gFileBuf = NULL;                      /* NonPaged, PAGE_SIZE => aligned */
+static BOOLEAN  gFileLoop = FALSE;                    /* sector 1 every second */
 static LONG     gFileOpenSt = PEP_ST_NONE, gFileQuerySt = PEP_ST_NONE, gFileRdSt = PEP_ST_NONE;
 static LONG     gFileWrSt = PEP_ST_NONE, gFileFlSt = PEP_ST_NONE, gFileS0WrSt = PEP_ST_NONE, gFileS0FlSt = PEP_ST_NONE;
 static ULONG    gFileSeq = 0, gFileErr = 0, gFileBootNo = 0, gFileSize = 0, gFileClosed = 0;
@@ -758,7 +760,7 @@ static VOID     PepE2Init(VOID);
 static ULONG    PepArmWhyVal(VOID);
 static VOID     PepRotate(_In_ WDFDEVICE Device);                                         /* 3.0.0.18 */
 static BOOLEAN  PepSumGet(_In_ WDFKEY Key, _In_ PCUNICODE_STRING Name, _Out_ PEP_SUM *S);  /* 3.0.0.18 */
-/* 3.0.0.19 (pipapep_se6.h, включено перед PepDpmNotify) */
+/* 3.0.0.19 (pipapep_se6.h, included before PepDpmNotify) */
 static VOID     PepUnmap(_Inout_ PUCHAR *Pp);
 static VOID     PepUnmapRw(VOID);                                                         /* 3.0.0.27 */
 static PUCHAR   PepMap(_In_ ULONG64 Phys, _In_ BOOLEAN Write, _Out_ PBOOLEAN Fallback);
@@ -782,25 +784,17 @@ EVT_WDF_DEVICE_SHUTDOWN_NOTIFICATION PepEvtShutdown;
 #pragma alloc_text(PAGE, PepRotate)
 #pragma alloc_text(PAGE, PepSumGet)
 #endif
-/* Усе, що викликається з колбеків PoFx, — у невивантажуваній .text без локів/алокацій:
- * DPM приходить до DISPATCH_LEVEL (REGISTER_CRASHDUMP_DEVICE — до HIGH), PPM — до HIGH_LEVEL (pepfx.h:
+/* Everything called from PoFx callbacks lives in non-pageable .text with no locks/allocations:
+ * DPM arrives at up to DISPATCH_LEVEL (REGISTER_CRASHDUMP_DEVICE - up to HIGH), PPM - up to HIGH_LEVEL (pepfx.h:
  * PEPCALLBACKNOTIFYPPM _IRQL_requires_max_(HIGH_LEVEL)). */
 
-/* ------------------------------------------------------------------ дрібні помічники (будь-який IRQL) */
+#include "pephelp.h"
+
+/* ------------------------------------------------------------------ small helpers (any IRQL) */
 
 static VOID PepTouch(VOID)
 {
     InterlockedExchange(&gDirty, 1);
-}
-
-static VOID PepMaxL(_Inout_ volatile LONG *Dst, _In_ LONG Val)
-{
-    LONG cur = *Dst;
-    while (Val > cur) {
-        LONG prev = InterlockedCompareExchange(Dst, Val, cur);
-        if (prev == cur) break;
-        cur = prev;
-    }
 }
 
 static ULONG PepNowMs(VOID)
@@ -808,7 +802,7 @@ static ULONG PepNowMs(VOID)
     return (ULONG)(KeQueryInterruptTime() / 10000);
 }
 
-/* 3.0.0.14: перша мітка UTC (KeQuerySystemTimePrecise — будь-який IRQL), без локів. */
+/* 3.0.0.14: first UTC stamp (KeQuerySystemTimePrecise - any IRQL), no locks. */
 static VOID PepStampOnce(_Inout_ volatile LONG64 *Dst)
 {
     LARGE_INTEGER t;
@@ -817,11 +811,6 @@ static VOID PepStampOnce(_Inout_ volatile LONG64 *Dst)
     KeQuerySystemTimePrecise(&t);
     if (t.QuadPart == 0) t.QuadPart = 1;
     (VOID)InterlockedCompareExchange64(Dst, t.QuadPart, 0);
-}
-
-static WCHAR PepUp(_In_ WCHAR c)
-{
-    return (c >= L'a' && c <= L'z') ? (WCHAR)(c - (L'a' - L'A')) : c;
 }
 
 static BOOLEAN PepEqNoCase(_In_reads_(Cch) const WCHAR *A, _In_reads_(Cch) const WCHAR *B, _In_ ULONG Cch)
@@ -862,7 +851,7 @@ static BOOLEAN PepIdAllowed(_In_opt_ PCUNICODE_STRING Id)
     return PepMatch(Id, gExtra, gExtraCount);
 }
 
-/* \_SB.SYSM.CLUS.CPUn (n = 0..7) => n; інакше -1. */
+/* \_SB.SYSM.CLUS.CPUn (n = 0..7) => n; otherwise -1. */
 static LONG PepCpuFromId(_In_opt_ PCUNICODE_STRING Id)
 {
     ULONG cch;
@@ -946,14 +935,14 @@ static ULONG PepStateCount(_In_ const PEP_DEV *d, _In_ ULONG Set)
     return PEP_DEF_STATES;
 }
 
-/* ------------------------------------------------------------------ MMIO (будь-який IRQL; лише вирівняні 32 біти) */
+/* ------------------------------------------------------------------ MMIO (any IRQL; aligned 32 bits only) */
 
 static ULONG PepRd(_In_ PUCHAR Base, _In_ ULONG Off)
 {
     return READ_REGISTER_ULONG((volatile ULONG *)(Base + (Off & ~3UL)));
 }
 
-/* ЄДИНЕ місце, де ми пишемо в залізо: лише +0x320 (+4*i у per-core), лише через RW-відображення домену. */
+/* The ONLY place where we write to hardware: only +0x320 (+4*i in per-core), only via the domain's RW mapping. */
 static VOID PepWrPerf(_In_ ULONG Dom, _In_ ULONG Core, _In_ ULONG Idx)
 {
     PUCHAR b = gDom[Dom].Rw;
@@ -965,7 +954,7 @@ static VOID PepHwSetIdx(_In_ ULONG Dom, _In_ ULONG Idx)
 {
     ULONG i;
     if (gDom[Dom].PerCore) {
-        for (i = 0; i < gDomCpus[Dom]; i++) PepWrPerf(Dom, i, Idx);   /* як Linux: той самий індекс у кожне ядро */
+        for (i = 0; i < gDomCpus[Dom]; i++) PepWrPerf(Dom, i, Idx);   /* as Linux: the same index to every core */
     } else {
         PepWrPerf(Dom, 0, Idx);
     }
@@ -982,14 +971,14 @@ static VOID PepHwRestore(_In_ ULONG Dom)
     InterlockedExchange(&gDom[Dom].LastIdx, (LONG)gDom[Dom].Safe[0]);
 }
 
-/* ------------------------------------------------------------------ FAIL-SAFE (будь-який IRQL) */
+/* ------------------------------------------------------------------ FAIL-SAFE (any IRQL) */
 
 /*
- * Порядок (Деккер на повних бар'єрах Interlocked*):
- *   запис:     InterlockedIncrement(gInFlight); if (gFailSafe == 0) { ... пишемо ... }; InterlockedDecrement(gInFlight)
- *   fail-safe: InterlockedOr(gFailSafe); чекаємо gInFlight == 0 (обмежено); пишемо безпечні індекси.
- * Після того, як прапор стоїть, новий запис почати неможливо; ті, хто вже всередині, дописують ДО нашого відновлення.
- * Викликати НЕ можна зсередини власного запису (gInFlight включав би нас) — у коді такого немає.
+ * Order (Dekker on the full barriers of Interlocked*):
+ *    write:     InterlockedIncrement(gInFlight); if (gFailSafe == 0) { ... write ... }; InterlockedDecrement(gInFlight)
+ *    fail-safe: InterlockedOr(gFailSafe); wait for gInFlight == 0 (bounded); write the safe indexes.
+ * Once the flag is set a new write cannot start; those already inside finish BEFORE our restore.
+ * Must NOT be called from inside our own write (gInFlight would include us) - the code has no such case.
  */
 static VOID PepFailSafeSrc(_In_ ULONG Reason, _In_ ULONG Src)
 {
@@ -999,14 +988,14 @@ static VOID PepFailSafeSrc(_In_ ULONG Reason, _In_ ULONG Src)
     if ((Reason & PEP_FS_NOMMIO) != 0) InterlockedOr(&gNoMmio, (LONG)(Reason & PEP_FS_NOMMIO));   /* 3.0.0.18 */
     old = InterlockedOr(&gFailSafe, (LONG)Reason);
     PepTouch();
-    if (old != 0) return;                                   /* уже відновлено */
+    if (old != 0) return;                                   /* already restored */
 
-    InterlockedExchange(&gFailSrc, (LONG)Src);              /* 3.0.0.9: лише перший FailSafe (old == 0) */
+    InterlockedExchange(&gFailSrc, (LONG)Src);              /* 3.0.0.9: first FailSafe only (old == 0) */
     InterlockedExchange(&gFailMs, (LONG)PepNowMs());
     InterlockedExchange(&gE2On, 0);
-    /* Усі секції запису виконуються на >= DISPATCH_LEVEL, тож викликач на <= DISPATCH не може перервати секцію на
-     * своєму CPU — чекаємо довго. Викликач на HIGH_LEVEL міг перервати секцію на ЦЬОМУ ж CPU — там спін не завершиться,
-     * тому лише коротко; решту закривають пост-перевірка в PepApplyDomain і повтори таймера (PEP_RESTORE_RETRY). */
+    /* All write sections run at >= DISPATCH_LEVEL, so a caller at <= DISPATCH cannot interrupt a section on
+     * its own CPU - we wait long. A caller at HIGH_LEVEL may have interrupted a section on THIS CPU - the spin cannot finish there,
+     * so only briefly; the rest is covered by the post-check in PepApplyDomain and the timer retries (PEP_RESTORE_RETRY). */
     limit = (KeGetCurrentIrql() <= DISPATCH_LEVEL) ? 1000000UL : 2000UL;
     for (spins = 0; spins < limit && InterlockedCompareExchange(&gInFlight, 0, 0) != 0; spins++) {
         YieldProcessor();
@@ -1024,15 +1013,15 @@ static VOID PepFailSafe(_In_ ULONG Reason)
     PepFailSafeSrc(Reason, 0);
 }
 
-/* ------------------------------------------------------------------ P-стани (будь-який IRQL) */
+/* ------------------------------------------------------------------ P-states (any IRQL) */
 
-/* Стеля домену: PepMaxIdx, теплова стеля, «застаріла температура» => безпечний індекс. */
+/* Domain ceiling: PepMaxIdx, thermal ceiling, "stale temperature" => safe index. */
 static ULONG PepDomCap(_In_ ULONG Dom)
 {
     const PEP_DOM *D = &gDom[Dom];
     ULONG cap = D->MaxIdx;
     LONG tc = D->Cap;
-    LONG sc = gTsCapIdx[Dom];                                /* 3.0.0.26: лише обмежує згори */
+    LONG sc = gTsCapIdx[Dom];                                /* 3.0.0.26: only limits from above */
     LONG64 age = (LONG64)KeQueryInterruptTime() - gThermOkTime;
 
     if (tc >= 0 && (ULONG)tc < cap) cap = (ULONG)tc;
@@ -1044,7 +1033,7 @@ static ULONG PepDomCap(_In_ ULONG Dom)
     return cap;
 }
 
-/* Викликати лише між InterlockedIncrement/Decrement(gInFlight) і лише якщо gFailSafe == 0. */
+/* Call only between InterlockedIncrement/Decrement(gInFlight) and only if gFailSafe == 0. */
 static VOID PepApplyDomain(_In_ ULONG Dom, _In_ BOOLEAN Force)
 {
     PEP_DOM *D = &gDom[Dom];
@@ -1052,8 +1041,8 @@ static VOID PepApplyDomain(_In_ ULONG Dom, _In_ BOOLEAN Force)
     BOOLEAN voted = FALSE;
 
     if (D->Rw == NULL) return;
-    /* 3.0.0.14: ядро, що ще не голосувало (-1), не враховується (SW_ALL: ядро може слати запит лише одному CPU домену);
-     * жодного голосу => безпечний індекс, як раніше. Спільний домен: максимум бажань тих, хто голосував. */
+    /* 3.0.0.14: a core that has not voted yet (-1) is not counted (SW_ALL: the kernel may send a request to only one CPU of the domain);
+     * no votes at all => safe index, as before. Shared domain: maximum of the wishes of those who voted. */
     for (i = 0; i < gDomCpus[Dom]; i++) {
         LONG wl = gCpuWant[gDomFirst[Dom] + i];
         if (wl < 0) continue;
@@ -1063,15 +1052,15 @@ static VOID PepApplyDomain(_In_ ULONG Dom, _In_ BOOLEAN Force)
     if (!voted) want = D->Safe[0];
     cap = PepDomCap(Dom);
     if (want > cap) want = cap;
-    if (want >= D->Rows) want = D->Safe[0];                  /* не має статися (MaxIdx <= Rows-1) */
+    if (want >= D->Rows) want = D->Safe[0];                  /* must not happen (MaxIdx <= Rows-1) */
     if (!Force && D->LastIdx == (LONG)want) return;
 
-    InterlockedOr(&gWroteMask, 1L << Dom);                   /* ДО запису: fail-safe знатиме, що відновлювати */
-    if (InterlockedCompareExchange(&gFailSafe, 0, 0) != 0) return;   /* К1(1): перевірка безпосередньо перед записом */
+    InterlockedOr(&gWroteMask, 1L << Dom);                   /* BEFORE the write: fail-safe will know what to restore */
+    if (InterlockedCompareExchange(&gFailSafe, 0, 0) != 0) return;   /* K1(1): check right before the write */
     PepHwSetIdx(Dom, want);
     InterlockedExchange(&D->LastIdx, (LONG)want);
     InterlockedIncrement(&gPerfWrites);
-    if (InterlockedCompareExchange(&gFailSafe, 0, 0) != 0) {        /* К1(2): fail-safe настав під час запису */
+    if (InterlockedCompareExchange(&gFailSafe, 0, 0) != 0) {        /* K1(2): fail-safe occurred during the write */
         PepHwRestore(Dom);
         InterlockedIncrement(&gRestorePost);
     }
@@ -1083,17 +1072,17 @@ static VOID PepRequestIdx(_In_ ULONG Cpu, _In_ ULONG Idx)
     KIRQL old = PASSIVE_LEVEL;
     BOOLEAN raised = FALSE;
 
-    if (KeGetCurrentIrql() < DISPATCH_LEVEL) {               /* секція запису — завжди >= DISPATCH (див. PepFailSafe) */
+    if (KeGetCurrentIrql() < DISPATCH_LEVEL) {               /* the write section is always >= DISPATCH (see PepFailSafe) */
         KeRaiseIrql(DISPATCH_LEVEL, &old);
         raised = TRUE;
     }
     InterlockedIncrement(&gInFlight);
     if (gFailSafe == 0) {
-        InterlockedExchange(&gCpuWant[Cpu], (LONG)Idx);       /* бажання пам'ятаємо і до старту E2 */
+        InterlockedExchange(&gCpuWant[Cpu], (LONG)Idx);       /* the wish is remembered even before E2 starts */
         InterlockedExchange(&gPerfLastIdx, (LONG)((Cpu << 16) | Idx));
         if (gE2On != 0) {
-            PepApplyDomain(dom, FALSE);                      /* запис +0x320 — лише після відкладеного старту E2 */
-        } else {                                             /* 3.0.0.13: до бар'єра — лише запам'ятали, «прийнято» */
+            PepApplyDomain(dom, FALSE);                      /* write +0x320 - only after the deferred E2 start */
+        } else {                                             /* 3.0.0.13: before the barrier - only remembered, "accepted" */
             InterlockedIncrement(&gPreBarReq);
             InterlockedExchange(&gPreBarLast, (LONG)((Cpu << 16) | Idx));
         }
@@ -1102,7 +1091,7 @@ static VOID PepRequestIdx(_In_ ULONG Cpu, _In_ ULONG Idx)
     if (raised) KeLowerIrql(old);
 }
 
-/* Найменший індекс <= MaxIdx з частотою >= Mhz (або MaxIdx). */
+/* Smallest index <= MaxIdx with frequency >= Mhz (or MaxIdx). */
 static ULONG PepIdxUp(_In_ ULONG Dom, _In_ ULONG Mhz)
 {
     ULONG i;
@@ -1112,7 +1101,7 @@ static ULONG PepIdxUp(_In_ ULONG Dom, _In_ ULONG Mhz)
     return gDom[Dom].MaxIdx;
 }
 
-/* Найбільший індекс <= MaxIdx з частотою <= Mhz (або 0). */
+/* Largest index <= MaxIdx with frequency <= Mhz (or 0). */
 static ULONG PepIdxDown(_In_ ULONG Dom, _In_ ULONG Mhz)
 {
     ULONG i = gDom[Dom].MaxIdx + 1;
@@ -1123,9 +1112,9 @@ static ULONG PepIdxDown(_In_ ULONG Dom, _In_ ULONG Mhz)
     return 0;
 }
 
-/* Дискретні стани (0x29/0x2B): k = 0 — найвищий (як _PSS), k = AdvTop — індекс LUT 0.
- * 3.0.0.14: шкала станів = gAdvTop (заморожено в DriverEntry до PoFx), а НЕ поточний MaxIdx: якщо MaxIdx потім знизиться
- * (E2Init, невдалий запис TryIdx), індекси ядра не зсуваються; обрізання до MaxIdx/теплової стелі — у PepApplyDomain. */
+/* Discrete states (0x29/0x2B): k = 0 - highest (as _PSS), k = AdvTop - LUT index 0.
+ * 3.0.0.14: the state scale = gAdvTop (frozen in DriverEntry before PoFx), NOT the current MaxIdx: if MaxIdx later drops
+ * (E2Init, failed TryIdx write), the kernel's indexes do not shift; clamping to MaxIdx/thermal ceiling is in PepApplyDomain. */
 static ULONG PepIdxFromState(_In_ ULONG Dom, _In_ ULONG K)
 {
     ULONG top = gAdvTop[Dom];
@@ -1133,21 +1122,21 @@ static ULONG PepIdxFromState(_In_ ULONG Dom, _In_ ULONG K)
     return top - K;
 }
 
-/* 3.0.0.14: значення шкали (МГц, ЄДИНА для всіх CPU) для 0x0B/0x0C; усі вони — серед станів 0x29 (індекси 0..AdvTop). */
+/* 3.0.0.14: scale value (MHz, SINGLE for all CPUs) for 0x0B/0x0C; all of them are among the 0x29 states (indexes 0..AdvTop). */
 static ULONG PepAdvMhz(_In_ ULONG Dom, _In_ ULONG Idx)
 {
     ULONG top = gAdvTop[Dom];
     return gDom[Dom].Mhz[(Idx > top) ? top : Idx];
 }
 
-/* 3.0.0.16: Nominal МГц домену — ОДНЕ значення для 0x0B (Highest/Nominal), 0x0C, стану k=0 у 0x29 і NominalRate у 0x09. */
+/* 3.0.0.16: domain Nominal MHz - ONE value for 0x0B (Highest/Nominal), 0x0C, state k=0 in 0x29 and NominalRate in 0x09. */
 static ULONG PepNomMhz(_In_ ULONG Dom)
 {
     return PepAdvMhz(Dom, gAdvTop[Dom]);
 }
 
-/* 3.0.0.16 (§10.16.4, DriverEntry після заморожування gAdvTop): Mhz[0..AdvTop] кожного домену строго зростає, Mhz[0] != 0,
- * AdvTop < Rows. Інакше fxppm відкине 0x29 (E0x18/E0x15) — краще не оголошувати P-стани взагалі (fail-closed). */
+/* 3.0.0.16 (DriverEntry after gAdvTop is frozen): Mhz[0..AdvTop] of each domain strictly increases, Mhz[0] != 0,
+ * AdvTop < Rows. Otherwise fxppm rejects 0x29 (E0x18/E0x15) - better not to advertise P-states at all (fail-closed). */
 static BOOLEAN PepMhzMonoOk(VOID)
 {
     ULONG d, i;
@@ -1175,17 +1164,17 @@ static BOOLEAN PepMhzMonoOk(VOID)
     return (gMhzBad == 0);
 }
 
-/* ------------------------------------------------------------------ 3.0.0.15: лог необроблених PPM-ID (будь-який IRQL) */
+/* ------------------------------------------------------------------ 3.0.0.15: log of unhandled PPM IDs (any IRQL) */
 
-/* Перший виклик кожного з до PEP_UNK_SLOTS різних ID — знімок у gUnk; повтори — лише Cnt. Нічого не повертає і не
- * змінює *Data. Безпека читання *Data (§10.15.2): копіюємо лише в межах ТІЄЇ Ж сторінки, що й Data. Ядро передає Data
- * як структуру, доступну на IRQL виклику, тож її сторінка відображена (на DISPATCH+ — ще й резидентна і не може бути
- * вивантажена: інакше доступ самого ядра був би помилкою); резидентність — посторінкова, тож будь-який байт цієї
- * сторінки читається без фолту. Наступну сторінку НЕ читаємо (MmIsAddressValid — лише <= DISPATCH і не гарантує
- * відсутність фолту для вивантажуваної пам'яті). Адреси нижче MM_SYSTEM_RANGE_START не читаємо взагалі.
- * Додатково (рішення власника, ще в 3.0.0.15): Data має бути канонічною 48-біт адресою ядра (біти 63..47 = 1; на
- * 52-біт VA це консервативно — лише відмова копіювати), і MmIsAddressValid(перший) && MmIsAddressValid(останній байт
- * копії) — лише на Irql <= DISPATCH_LEVEL; на вищому IRQL не копіюємо, лише прапорець. */
+/* The first call of each of up to PEP_UNK_SLOTS distinct IDs - snapshot into gUnk; repeats - only Cnt. Returns nothing and does not
+ * change *Data. Safety of reading *Data: we copy only within the SAME page as Data. The kernel passes Data
+ * as a structure accessible at the call IRQL, so its page is mapped (at DISPATCH+ also resident and cannot be
+ * paged out: otherwise the kernel's own access would be an error); residency is per page, so any byte of that
+ * page is readable without a fault. We do NOT read the next page (MmIsAddressValid is only <= DISPATCH and does not guarantee
+ * no fault for pageable memory). Addresses below MM_SYSTEM_RANGE_START are not read at all.
+ * Additionally (design requirement, already in 3.0.0.15): Data must be a canonical 48-bit kernel address (bits 63..47 = 1; with
+ * 52-bit VA this is conservative - only a refusal to copy), and MmIsAddressValid(first) && MmIsAddressValid(last byte
+ * of the copy) - only at Irql <= DISPATCH_LEVEL; at a higher IRQL we do not copy, only set a flag. */
 static VOID PepUnkNote(_In_ ULONG Notification, _In_ LONG Cpu, _In_ BOOLEAN NoHandle, _In_opt_ PVOID Data, _In_ KIRQL Irql)
 {
     ULONG s, i, n, fl;
@@ -1200,7 +1189,7 @@ static VOID PepUnkNote(_In_ ULONG Notification, _In_ LONG Cpu, _In_ BOOLEAN NoHa
         }
         if (prev != 0) continue;
 
-        /* слот захоплено: перший виклик цього ID */
+        /* slot claimed: first call of this ID */
         fl = NoHandle ? PEP_UNK_F_NOH : 0;
         n = 0;
         if (Data != NULL) {
@@ -1208,7 +1197,7 @@ static VOID PepUnkNote(_In_ ULONG Notification, _In_ LONG Cpu, _In_ BOOLEAN NoHa
             if ((ULONG_PTR)Data >= (ULONG_PTR)MM_SYSTEM_RANGE_START) {
                 const volatile UCHAR *p = (const volatile UCHAR *)Data;
                 ULONG room = (ULONG)PAGE_SIZE - BYTE_OFFSET(Data);
-                ULONG want = (room < PEP_UNK_BYTES) ? room : PEP_UNK_BYTES;   /* 1..64, у межах сторінки Data */
+                ULONG want = (room < PEP_UNK_BYTES) ? room : PEP_UNK_BYTES;   /* 1..64, within the Data page */
                 if (((ULONG64)(ULONG_PTR)Data >> 47) != 0x1FFFFULL) {
                     fl |= PEP_UNK_F_NCAN;
                 } else if (Irql > DISPATCH_LEVEL) {
@@ -1232,44 +1221,44 @@ static VOID PepUnkNote(_In_ ULONG Notification, _In_ LONG Cpu, _In_ BOOLEAN NoHa
         u->Ptr = (ULONG64)(ULONG_PTR)Data;
         u->Ts = t.QuadPart;
         InterlockedIncrement(&u->Cnt);
-        InterlockedExchange(&u->Ready, 1);           /* публікація: повний бар'єр після полів */
+        InterlockedExchange(&u->Ready, 1);           /* publication: full barrier after the fields */
         return;
     }
     InterlockedIncrement(&gUnkDrop);
 }
 
-/* ------------------------------------------------------------------ 3.0.0.17: 0x0A FEEDBACK_READ (будь-який IRQL) */
+/* ------------------------------------------------------------------ 3.0.0.17: 0x0A FEEDBACK_READ (any IRQL) */
 
-/* МГц домену з EPSS +0x20 (біти 7:0 = L після LMh; та сама формула, що й Pep_D*_LmhL / gTryRealS у PepStageTick і
- * qcom_lmh_get_throttle_freq у Linux: L * 19,2 МГц), або 0, якщо читати не можна чи значення поза межами (*Bad).
- * Безпечність на DISPATCH/HIGH (§10.17.2): відображення — nonpaged системні PTE (MmMapIoSpaceEx NOCACHE, READONLY), не
- * пейджиться і після публікації не знімається; READ_REGISTER_ULONG дозволено на будь-якому IRQL; +0x20 — регістр
- * стану без побічних ефектів читання (не read-to-clear: переривання LMh чистить окремий +0x308, який ми не чіпаємо);
- * той самий регістр уже читає таймер (PepLmh) щосекунди з R1 і Linux у .get/LMh-poll. Без локів, алокацій, реєстру. */
+/* Domain MHz from EPSS +0x20 (bits 7:0 = L after LMh; the same formula as Pep_D*_LmhL / gTryRealS in PepStageTick and
+ * qcom_lmh_get_throttle_freq in Linux: L * 19.2 MHz), or 0 if it cannot be read or the value is out of range (*Bad).
+ * Safety at DISPATCH/HIGH: the mapping is nonpaged system PTEs (MmMapIoSpaceEx NOCACHE, READONLY), not
+ * paged and not unmapped after publication; READ_REGISTER_ULONG is allowed at any IRQL; +0x20 is a status register
+ * with no read side effects (not read-to-clear: the LMh interrupt is cleared by a separate +0x308, which we do not touch);
+ * the same register is already read by the timer (PepLmh) every second from R1 and by Linux in .get/LMh-poll. No locks, allocations, registry. */
 static ULONG PepFbMmioMhz(_In_ ULONG Dom, _Out_ PBOOLEAN Bad)
 {
     PUCHAR b;
     ULONG l;
 
     *Bad = FALSE;
-    if (((ULONG)gNoMmio & PEP_FS_NOMMIO) != 0) return 0;     /* вимкнення/сон/вивантаження: лише кеш/безпечне;
-                                                              * 3.0.0.18: D0Entry знімає FS_D0EXIT з gNoMmio */
+    if (((ULONG)gNoMmio & PEP_FS_NOMMIO) != 0) return 0;     /* shutdown/sleep/unload: cache/safe only;
+                                                              * 3.0.0.18: D0Entry clears FS_D0EXIT from gNoMmio */
     b = (PUCHAR)ReadPointerAcquire((PVOID const volatile *)&gFbRo[Dom]);
-    if (b == NULL) return 0;                                 /* до PepHwInit / R1 вимкнено / домен enable=0 */
+    if (b == NULL) return 0;                                 /* before PepHwInit / R1 disabled / domain enable=0 */
     l = PepRd(b, EPSS_STATE) & 0xFFUL;
-    if (l < EPSS_L_MIN || l > gFbMaxL[Dom]) {                /* у т.ч. L == 0 */
+    if (l < EPSS_L_MIN || l > gFbMaxL[Dom]) {                /* including L == 0 */
         *Bad = TRUE;
         return 0;
     }
-    if (gDom[Dom].Src[0] == 0 && l <= gDom[Dom].L[0]) return gDom[Dom].Mhz[0];   /* рядок src=0 (GPLL0/2): 300 МГц */
+    if (gDom[Dom].Src[0] == 0 && l <= gDom[Dom].L[0]) return gDom[Dom].Mhz[0];   /* src=0 row (GPLL0/2): 300 MHz */
     return PEP_MHZ_L(l);
 }
 
-/* 0x0A: InstantaneousValue у МГц (fxppm: percent = Value * 100 / NominalRate, статус ігнорує). Джерела по черзі:
- * MMIO (+0x20) -> Mhz[LastIdx] (лише gE2On, як 3.0.0.16) -> Mhz[Safe[0]] (З1: до gE2On і після fail-safe залізо стоїть
- * на безпечному індексі — ми або не писали, або відновили його) -> Nominal (до PepHwInit нічого не відомо). Результат
- * <= Nominal (Highest = Nominal у 0x0B). Лише per-CPU рядок gFbPc; спільне — лише раз на CPU (маска, мітка) і кожен
- * PEP_FB_LAST_EVERY-й виклик (gFbReadLast). */
+/* 0x0A: InstantaneousValue in MHz (fxppm: percent = Value * 100 / NominalRate, status ignored). Sources in order:
+ * MMIO (+0x20) -> Mhz[LastIdx] (only gE2On, as 3.0.0.16) -> Mhz[Safe[0]] (Z1: before gE2On and after fail-safe the hardware stands
+ * at the safe index - we either did not write or restored it) -> Nominal (nothing is known before PepHwInit). The result is
+ * <= Nominal (Highest = Nominal in 0x0B). Only the per-CPU line gFbPc; shared data - only once per CPU (mask, stamp) and every
+ * PEP_FB_LAST_EVERY-th call (gFbReadLast). */
 static BOOLEAN PepFbRead(_In_opt_ PEPHANDLE Handle, _In_opt_ PVOID Data, _In_ KIRQL Irql)
 {
     PPEP_PPM_FEEDBACK_READ r = (PPEP_PPM_FEEDBACK_READ)Data;
@@ -1289,7 +1278,7 @@ static BOOLEAN PepFbRead(_In_opt_ PEPHANDLE Handle, _In_opt_ PVOID Data, _In_ KI
     nom = PepNomMhz(dom);
     mhz = nom;
     src = PEP_FB_SRC_NOM;
-    li = gDom[dom].LastIdx;                                  /* volatile 32-біт читання (атомарне) */
+    li = gDom[dom].LastIdx;                                  /* volatile 32-bit read (atomic) */
     if (li >= 0 && ((ULONG)li >= gDom[dom].Rows || (ULONG)li >= EPSS_ROWS_MAX)) li = -1;
     v = PepFbMmioMhz(dom, &bad);
     if (v != 0) {
@@ -1318,7 +1307,7 @@ static BOOLEAN PepFbRead(_In_opt_ PEPHANDLE Handle, _In_opt_ PVOID Data, _In_ KI
     n = InterlockedIncrementNoFence(&pc->Ok);
     InterlockedIncrementNoFence(&pc->Src[src]);
     pc->Last = (LONG)((src << 20) | (mhz & 0xFFFFFUL));
-    if (pc->Seen == 0) {                                     /* раз на CPU: мітка першого TRUE і біт маски (З2) */
+    if (pc->Seen == 0) {                                     /* once per CPU: first-TRUE stamp and mask bit (Z2) */
         pc->Seen = 1;
         if (gTsFbRead == 0) PepStampOnce(&gTsFbRead);
         InterlockedOr(&gFbReadMask, 1L << cpu);
@@ -1329,7 +1318,7 @@ static BOOLEAN PepFbRead(_In_opt_ PEPHANDLE Handle, _In_opt_ PVOID Data, _In_ KI
     return TRUE;
 }
 
-/* ------------------------------------------------------------------ PPM-колбек (до HIGH_LEVEL: без локів, алокацій, реєстру) */
+/* ------------------------------------------------------------------ PPM callback (up to HIGH_LEVEL: no locks, allocations, registry) */
 
 _Use_decl_annotations_
 BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
@@ -1339,8 +1328,8 @@ BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
     LONG cpu = -1;
     ULONG dom = 0, i;
 
-    /* 3.0.0.17 (З2): 0x0A — найчастіше сповіщення (DISPATCH); спільні лічильники прологу (gPpmCnt, gPpmLastId, gDirty,
-     * gPpmMaxIrql, gPpmNoDev) він НЕ чіпає — лише свій per-CPU рядок (Pep_PpmCnt[0x0A] складає PepFlush). */
+    /* 3.0.0.17 (Z2): 0x0A is the most frequent notification (DISPATCH); it does NOT touch the shared prologue counters (gPpmCnt, gPpmLastId, gDirty,
+     * gPpmMaxIrql, gPpmNoDev) - only its own per-CPU line (Pep_PpmCnt[0x0A] is summed by PepFlush). */
     if (Notification == PEP_NOTIFY_PPM_FEEDBACK_READ) return PepFbRead(Handle, Data, irql);
 
     if (Notification < PEP_NCNT) {
@@ -1372,17 +1361,17 @@ BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         if (cpu >= 0) {
             (VOID)InterlockedCompareExchange64(&gCapsT0, (LONG64)KeQueryInterruptTime(), 0);
             PepStampOnce(&gTsCaps);
-            /* 3.0.0.11 (К-2): ворота ще не відкрито (Arm=2 не durable) => засувка LATE: у цьому буті P-станів не буде
-             * для ЖОДНОГО CPU (без змішаного оголошення). 3.0.0.13: WAIT більше не ставиться, CAS — no-op. */
+            /* 3.0.0.11 (K-2): gate not open yet (Arm=2 not durable) => LATE latch: no P-states this boot
+             * for ANY CPU (no mixed advertising). 3.0.0.13: WAIT is no longer set, CAS is a no-op. */
             adv = InterlockedCompareExchange(&gE2Adv, PEP_ADV_LATE, PEP_ADV_WAIT);
         }
-        perf = (adv == PEP_ADV_ON && gFailSafe == 0 && cpu >= 0);   /* запис у залізо — лише після gE2On */
-        /* 3.0.0.14 (вимога власника): дискретні стани ЗАВЖДИ при perf=TRUE (PepDiscrete більше не впливає);
-         * кількість = рядки LUT домену до стелі (AdvTop = MaxIdx з DriverEntry) — стани вище капу ядро не бачить. */
+        perf = (adv == PEP_ADV_ON && gFailSafe == 0 && cpu >= 0);   /* write to hardware - only after gE2On */
+        /* 3.0.0.14 (design requirement): discrete states ALWAYS with perf=TRUE (PepDiscrete no longer matters);
+         * count = LUT rows of the domain up to the ceiling (AdvTop = MaxIdx from DriverEntry) - states above the cap are not visible to the kernel. */
         disc = perf ? (UCHAR)(gAdvTop[dom] + 1) : 0;
-        /* 3.0.0.16 (REPORT §3.2): fxppm InitPepPerfStates без лічильника => E0xB, біт PEP-perf знято, 0x0B не шлеться */
+        /* 3.0.0.16 (fxppm analysis): InitPepPerfStates without a counter => E0xB, PEP-perf bit cleared, 0x0B is not sent */
         c->FeedbackCounterCount = perf ? 1UL : 0UL;
-        c->IdleStateCount = 0;                           /* idle — не наш: _LPI з DSDT */
+        c->IdleStateCount = 0;                           /* idle is not ours: _LPI from DSDT */
         c->PerformanceStatesSupported = perf;
         c->ParkingSupported = FALSE;
         c->DiscretePerformanceStateCount = disc;
@@ -1402,16 +1391,16 @@ BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
     case PEP_NOTIFY_PPM_LPI_SUPPORTED: {                /* 0x22 */
         PPEP_PPM_LPI_SUPPORTED l = (PPEP_PPM_LPI_SUPPORTED)Data;
         if (l == NULL) return FALSE;
-        l->OverrideLpiStates = FALSE;                    /* ядро бере _LPI з ACPI */
+        l->OverrideLpiStates = FALSE;                    /* the kernel takes _LPI from ACPI */
         return TRUE;
     }
 
-    case PEP_NOTIFY_PPM_IDLE_EXECUTE:                   /* 0x05 — не наші idle-стани */
+    case PEP_NOTIFY_PPM_IDLE_EXECUTE:                   /* 0x05 - not our idle states */
     case PEP_NOTIFY_PPM_IDLE_PRE_EXECUTE:               /* 0x15 */
         PepFailSafeSrc(FS_IDLE, 0x100UL | Notification);
         return FALSE;
 
-    case PEP_NOTIFY_PPM_LPI_PRE_EXECUTE: {              /* 0x25 — нічого не міняємо, «можна входити» */
+    case PEP_NOTIFY_PPM_LPI_PRE_EXECUTE: {              /* 0x25 - change nothing, "may enter" */
         PPEP_PPM_LPI_PRE_EXECUTE p = (PPEP_PPM_LPI_PRE_EXECUTE)Data;
         if (p == NULL) return FALSE;
         p->Status = STATUS_SUCCESS;
@@ -1419,11 +1408,11 @@ BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         return TRUE;
     }
 
-    case PEP_NOTIFY_PPM_PERF_CHECK_COMPLETE:            /* 0x21 (DISPATCH) — лише до відома, no-op */
+    case PEP_NOTIFY_PPM_PERF_CHECK_COMPLETE:            /* 0x21 (DISPATCH) - informational only, no-op */
         PepStampOnce(&gTsPerfCheck);
         return TRUE;
 
-    case PEP_NOTIFY_PPM_LPI_COMPLETE:                   /* 0x26; 3.0.0.32: окремо лише для M0 (відповідь — TRUE, як .31) */
+    case PEP_NOTIFY_PPM_LPI_COMPLETE:                   /* 0x26; 3.0.0.32: separate only for M0 (the answer is TRUE, as in .31) */
         if (gSlp0.On && Data != NULL) {
             Slp0LpiCpl(&gSlp0, ((PPEP_PPM_LPI_COMPLETE)Data)->CoordinatedStateCount,
                        ((PPEP_PPM_LPI_COMPLETE)Data)->CoordinatedStates, (slp_q)KeQueryInterruptTime());
@@ -1432,27 +1421,27 @@ BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
 
     case PEP_NOTIFY_PPM_RESUME_FROM_SYSTEM_STATE:       /* 0x28 */
         if (gSlp0.On) Slp0Sys(&gSlp0, 0, (slp_q)KeQueryInterruptTime());
-        if (gBcm.On) BcmGlbSys(&gBcm, 0);              /* 3.0.0.33: лише прапорець (TCS -- з тіку) */
-        if (gSlg.On) SlgSys(&gSlg, 0);                 /* 3.0.0.34: лише прапорець */
+        if (gBcm.On) BcmGlbSys(&gBcm, 0);              /* 3.0.0.33: only a flag (the TCS is written from the tick) */
+        if (gSlg.On) SlgSys(&gSlg, 0);                 /* 3.0.0.34: only a flag */
         return TRUE;
 
-    case PEP_NOTIFY_PPM_ENTER_SYSTEM_STATE:             /* 0x27 — перед сном/вимкненням повертаємо безпечні індекси */
+    case PEP_NOTIFY_PPM_ENTER_SYSTEM_STATE:             /* 0x27 - before sleep/shutdown return the safe indexes */
         InterlockedIncrement(&gSysStateCnt);
         if (gSlp0.On) Slp0Sys(&gSlp0, 1, (slp_q)KeQueryInterruptTime());
-        if (gBcm.On) BcmGlbSys(&gBcm, 1);              /* 3.0.0.33: до 0x28 модуль BCM TCS не чіпає */
-        if (gSlg.On) SlgSys(&gSlg, 1);                 /* 3.0.0.34: до 0x28 M1 не читає, M2 не тихий */
+        if (gBcm.On) BcmGlbSys(&gBcm, 1);              /* 3.0.0.33: until 0x28 the BCM module does not touch the TCS */
+        if (gSlg.On) SlgSys(&gSlg, 1);                 /* 3.0.0.34: until 0x28 M1 does not read and M2 is not quiet */
         PepMaxL(&gSysStateIrql, (LONG)irql);
         PepFailSafeSrc(FS_SYSSTATE, 0x100UL | Notification);
-        InterlockedExchange(&gE1DiagNow, 1);           /* запис — таймером (з колбеку в переході живлення реєстр не чіпаємо) */
+        InterlockedExchange(&gE1DiagNow, 1);           /* the write is done by the timer (no registry access from a power-transition callback) */
         return TRUE;
 
-    case PEP_NOTIFY_PPM_QUERY_PERF_CAPABILITIES: {      /* 0x0B (PASSIVE) — одиниці = МГц, шкала єдина для всіх CPU */
+    case PEP_NOTIFY_PPM_QUERY_PERF_CAPABILITIES: {      /* 0x0B (PASSIVE) - units = MHz, one scale for all CPUs */
         PPEP_PPM_QUERY_PERF_CAPABILITIES q = (PPEP_PPM_QUERY_PERF_CAPABILITIES)Data;
         ULONG top;
         if (q == NULL || cpu < 0 || gE2Adv != PEP_ADV_ON) return FALSE;
         top = gAdvTop[dom];
-        /* 3.0.0.14 (§5.2): Highest = верхній ОГОЛОШЕНИЙ рядок (стеля; boost-рядки вище стелі не оголошуються), Nominal =
-         * він же (не-boost), LowestNonlinear = 2-й рядок знизу, Lowest = LUT[0]. Усі чотири — серед станів 0x29. */
+        /* 3.0.0.14 (fxppm flow): Highest = top ADVERTISED row (ceiling; boost rows above the ceiling are not advertised), Nominal =
+         * the same (non-boost), LowestNonlinear = 2nd row from the bottom, Lowest = LUT[0]. All four are among the 0x29 states. */
         q->HighestPerformance = PepAdvMhz(dom, top);
         q->NominalPerformance = PepAdvMhz(dom, top);
         q->LowestNonlinearPerformance = PepAdvMhz(dom, (top >= 1) ? 1UL : 0UL);
@@ -1464,12 +1453,12 @@ BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         return TRUE;
     }
 
-    case PEP_NOTIFY_PPM_QUERY_FEEDBACK_COUNTERS: {      /* 0x09 (з ProcLibDeviceStart, до 0x0B) */
+    case PEP_NOTIFY_PPM_QUERY_FEEDBACK_COUNTERS: {      /* 0x09 (from ProcLibDeviceStart, before 0x0B) */
         PPEP_PPM_QUERY_FEEDBACK_COUNTERS q = (PPEP_PPM_QUERY_FEEDBACK_COUNTERS)Data;
         PEP_PROCESSOR_FEEDBACK_COUNTER fc;
         ULONG nom;
-        /* 3.0.0.16: той самий perf, що в 0x01 (fxppm шле 0x09 лише при FeedbackCounterCount != 0). Буфер ядра:
-         * Count (= наш FeedbackCounterCount) + Count*8 байт; після TRUE fxppm копіює рівно Count лічильників. */
+        /* 3.0.0.16: the same perf as in 0x01 (fxppm sends 0x09 only with FeedbackCounterCount != 0). Kernel buffer:
+         * Count (= our FeedbackCounterCount) + Count*8 bytes; after TRUE fxppm copies exactly Count counters. */
         PepStampOnce(&gTsFbQry);
         if (q != NULL) InterlockedExchange(&gFbQryCntIn, (LONG)q->Count);
         if (q == NULL || cpu < 0 || gE2Adv != PEP_ADV_ON || gFailSafe != 0 || q->Count < 1) {
@@ -1483,7 +1472,7 @@ BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         fc.Counter = PROCESSOR_FEEDBACK_COUNTER_FREQUENCY;
         fc.DiscountIdle = 0;
         fc.Reserved = 0;
-        fc.NominalRate = nom;                            /* != 0 (E0xE): PepMhzMonoOk гарантує Mhz[0] != 0 і зростання */
+        fc.NominalRate = nom;                            /* != 0 (E0xE): PepMhzMonoOk guarantees Mhz[0] != 0 and increase */
         q->Counters[0] = fc;
         q->Count = 1;
         InterlockedExchange(&gFbQryRate, (LONG)((dom << 24) | (nom & 0xFFFFFFUL)));
@@ -1491,47 +1480,47 @@ BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         return TRUE;
     }
 
-    /* 0x0A (PEP_NOTIFY_PPM_FEEDBACK_READ) обробляє PepFbRead ДО спільного прологу (3.0.0.17, З2) — сюди не доходить */
+    /* 0x0A (PEP_NOTIFY_PPM_FEEDBACK_READ) is handled by PepFbRead BEFORE the shared prologue (3.0.0.17, Z2) - not reached here */
 
-    case PEP_NOTIFY_PPM_QUERY_DOMAIN_INFO: {            /* 0x2A — DomainId не чіпаємо (вхід/вихід не задокументовано) */
+    case PEP_NOTIFY_PPM_QUERY_DOMAIN_INFO: {            /* 0x2A - DomainId is not touched (input/output undocumented) */
         PPEP_PPM_QUERY_DOMAIN_INFO q = (PPEP_PPM_QUERY_DOMAIN_INFO)Data;
-        /* 3.0.0.14: CoordinationType — за +0xB0 (dcvs_ctrl) біт0, прочитаним у DriverEntry: 1 (per-core) => HW_ALL, 0 =>
-         * SW_ALL. Не прочитано => FALSE (необов'язкова нотифікація; ядро бере SW_ALL). Наш агрегатор — максимум голосів
-         * ядер домену, тож коректний для обох типів. */
+        /* 3.0.0.14: CoordinationType - by bit0 of +0xB0 (dcvs_ctrl) read in DriverEntry: 1 (per-core) => HW_ALL, 0 =>
+         * SW_ALL. Not read => FALSE (optional notification; the kernel takes SW_ALL). Our aggregator is the maximum of the votes of
+         * the domain's cores, so it is correct for both types. */
         if (q == NULL || cpu < 0 || gE2Adv != PEP_ADV_ON || !gCoordKnown) return FALSE;
         q->CoordinationType = gCoord[dom];
         q->IdleProcessorsDiscounted = FALSE;
         q->SchedulerDirectedTransitionsSupported = FALSE;
         q->AffinitizePerfSet = FALSE;
-        q->WorstCaseTransitionLatency = 1000;            /* 100 нс => 100 мкс [здогад, §5.2: 50–100 мкс] */
+        q->WorstCaseTransitionLatency = 1000;            /* 100 ns => 100 us [guess, 50-100 us] */
         q->WorstCaseTransitionOverhead = 0;
         PepStampOnce(&gTsDomInfo);
         InterlockedOr(&gDomInfoMask, 1L << cpu);
         return TRUE;
     }
 
-    case PEP_NOTIFY_PPM_QUERY_DISCRETE_PERF_STATES: {   /* 0x29 (PASSIVE) — States: буфер ядра, fastest -> slowest */
+    case PEP_NOTIFY_PPM_QUERY_DISCRETE_PERF_STATES: {   /* 0x29 (PASSIVE) - States: kernel buffer, fastest -> slowest */
         PPEP_PPM_QUERY_DISCRETE_PERF_STATES q = (PPEP_PPM_QUERY_DISCRETE_PERF_STATES)Data;
         ULONG n, top;
         if (q == NULL || q->States == NULL || cpu < 0 || gE2Adv != PEP_ADV_ON) return FALSE;
         top = gAdvTop[dom];
-        n = top + 1;                                     /* = DiscretePerformanceStateCount з 0x01 */
+        n = top + 1;                                     /* = DiscretePerformanceStateCount from 0x01 */
         InterlockedExchange(&gDiscCntIn, (LONG)q->Count);
         if (q->Count != n) InterlockedIncrement(&gDiscCntBad);
         if (q->Count < n) n = q->Count;
         for (i = 0; i < n; i++) {
-            ULONG idx = top - i;                         /* k = 0 — найвищий */
+            ULONG idx = top - i;                         /* k = 0 - highest */
             q->States[i].Performance = gDom[dom].Mhz[idx];
             q->States[i].Frequency = gDom[dom].Mhz[idx];
             q->States[i].Reserved[0] = q->States[i].Reserved[1] = q->States[i].Reserved[2] = q->States[i].Reserved[3] = 0;
         }
-        if (q->Count > n) q->Count = n;                  /* заповнено лише n елементів */
+        if (q->Count > n) q->Count = n;                  /* only n elements filled */
         PepStampOnce(&gTsDisc);
         InterlockedOr(&gDiscMask, 1L << cpu);
         return TRUE;
     }
 
-    case PEP_NOTIFY_PPM_PERF_CONSTRAINTS: {             /* 0x0C (PASSIVE): гарантовано = Nominal, без обмежень */
+    case PEP_NOTIFY_PPM_PERF_CONSTRAINTS: {             /* 0x0C (PASSIVE): guaranteed = Nominal, no constraints */
         PPEP_PPM_PERF_CONSTRAINTS q = (PPEP_PPM_PERF_CONSTRAINTS)Data;
         if (q == NULL || cpu < 0 || gE2Adv != PEP_ADV_ON) return FALSE;
         q->GuaranteedPerformanceLimit = PepAdvMhz(dom, gAdvTop[dom]);
@@ -1541,14 +1530,14 @@ BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         return TRUE;
     }
 
-    case PEP_NOTIFY_PPM_PERF_SET: {                     /* 0x0D — Min/Max/Desired у МГц */
+    case PEP_NOTIFY_PPM_PERF_SET: {                     /* 0x0D - Min/Max/Desired in MHz */
         PPEP_PPM_PERF_SET p = (PPEP_PPM_PERF_SET)Data;
         ULONG lo, hi, idx;
         InterlockedIncrement(&gPerfSetCnt);
         PepMaxL(&gPerfSetIrql, (LONG)irql);
         PepStampOnce(&gTsPerfSet);
-        /* до gE2On: лише «прийнято» + останній запит у gCpuWant (PepRequestIdx), без запису EPSS (3.0.0.13) */
-        if (gE2Adv != PEP_ADV_ON || gFailSafe != 0) return TRUE;  /* fail-safe: «зроблено», без запису */
+        /* before gE2On: only "accepted" + the last request in gCpuWant (PepRequestIdx), no EPSS write (3.0.0.13) */
+        if (gE2Adv != PEP_ADV_ON || gFailSafe != 0) return TRUE;  /* fail-safe: "done", no write */
         if (p == NULL || cpu < 0) {
             PepFailSafeSrc(FS_NOTIFY, 0x100UL | Notification);
             return TRUE;
@@ -1566,13 +1555,13 @@ BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         return TRUE;
     }
 
-    case PEP_NOTIFY_PPM_PERF_SET_STATE: {               /* 0x2B — індекси нашого списку з 0x29 */
+    case PEP_NOTIFY_PPM_PERF_SET_STATE: {               /* 0x2B - indexes of our list from 0x29 */
         PPEP_PPM_PERF_SET_STATE p = (PPEP_PPM_PERF_SET_STATE)Data;
         ULONG a, b, lo, hi, idx;
-        InterlockedIncrement(&gPerfSetCnt);             /* З1: рахується так само, як 0x0D */
+        InterlockedIncrement(&gPerfSetCnt);             /* Z1: counted the same as 0x0D */
         PepMaxL(&gPerfSetIrql, (LONG)irql);
         PepStampOnce(&gTsPerfSetState);
-        /* 3.0.0.14: PepDiscrete більше не вимикає 0x2B (дискретні стани оголошуються завжди) */
+        /* 3.0.0.14: PepDiscrete no longer disables 0x2B (discrete states are always advertised) */
         if (gE2Adv != PEP_ADV_ON || gFailSafe != 0) return TRUE;
         if (p == NULL || cpu < 0) {
             PepFailSafeSrc(FS_NOTIFY, 0x100UL | Notification);
@@ -1581,7 +1570,7 @@ BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         InterlockedExchange(&gPerfStateLast, (LONG)(((ULONG)p->MinimumPerformanceState << 16) |
                                                     ((ULONG)p->MaximumPerformanceState << 8) |
                                                     (ULONG)p->DesiredPerformanceState));
-        if (p->DesiredPerformanceState == PEP_SET_STATE_AUTONOMOUS_MODE) return TRUE;   /* автономного режиму немає */
+        if (p->DesiredPerformanceState == PEP_SET_STATE_AUTONOMOUS_MODE) return TRUE;   /* there is no autonomous mode */
         a = PepIdxFromState(dom, p->MinimumPerformanceState);
         b = PepIdxFromState(dom, p->MaximumPerformanceState);
         lo = (a < b) ? a : b;
@@ -1593,31 +1582,32 @@ BOOLEAN PepPpmNotify(PEPHANDLE Handle, ULONG Notification, PVOID Data)
         return TRUE;
     }
 
-    /* 3.0.0.16 (рішення власника): 0x2C (EPP) і 0x2F (autonomous) більше НЕ обробляємо — default: FALSE + знімок
-     * PepUnkNote. fxppm (InitPepPerfStates 0x140035350/0x140035378) передає 1-байтовий буфер, попередньо обнулений
-     * (strb wzr), і при помилці лише не копіює його (tbnz w0,#31) — далі ланцюжок іде до перевірки H>=N>=LNL>=L і 0x29. */
+    /* 3.0.0.16 (design decision): 0x2C (EPP) and 0x2F (autonomous) are NO LONGER handled - default: FALSE + snapshot
+     * PepUnkNote. fxppm (InitPepPerfStates 0x140035350/0x140035378) passes a 1-byte buffer pre-zeroed
+     * (strb wzr) and on error just does not copy it (tbnz w0,#31) - the chain then goes on to the H>=N>=LNL>=L check and 0x29. */
 
     default:
-        /* Відомі запити, яких не підтримуємо (0x0E/0x1F/0x20 parking, 0x10..0x1E platform/coordinated idle, 0x23/0x24
-         * LPI states, 0x2C EPP і 0x2F autonomous (з 3.0.0.16), 0x30, 0x32/0x33 WPS ...) — FALSE = «не обробляю».
-         * ID поза відомою таблицею (>= 0x40) — критичне невідоме => fail-safe.
-         * 3.0.0.15: ID >= 0x2C — лише знімок для логу (§10.15); відповідь і fail-safe як у 3.0.0.14. */
+        /* Known requests we do not support (0x0E/0x1F/0x20 parking, 0x10..0x1E platform/coordinated idle, 0x23/0x24
+         * LPI states, 0x2C EPP and 0x2F autonomous (since 3.0.0.16), 0x30, 0x32/0x33 WPS ...) - FALSE = "not handled".
+         * An ID outside the known table (>= 0x40) is a critical unknown => fail-safe.
+         * 3.0.0.15: ID >= 0x2C - only a snapshot for the log; reply and fail-safe as in 3.0.0.14. */
         if (Notification >= PEP_UNK_MIN_ID) PepUnkNote(Notification, cpu, (BOOLEAN)(Handle == NULL), Data, irql);
         if (Notification >= PEP_NCNT) PepFailSafeSrc(FS_NOTIFY, 0x100UL | (Notification & 0xFFUL));
         return FALSE;
     }
 }
 
-/* ------------------------------------------------------------------ DPM-колбек */
+/* ------------------------------------------------------------------ DPM callback */
 
-#include "pipapep_se6.h"   /* 3.0.0.19: сервіс UART SE6 (\_SB.UAR7) */
-#include "pipapep_qc.h"    /* 3.0.0.22: інтерфейси Qualcomm PEP, WLAN_EN, логи PCIe0, Uar7_Ring, ProdProfile */
-#include "pipapep_rpmh.h"  /* 3.0.0.25: модуль 1 -- cmd-db (лише читання), RpmhMode=0 => вимкнено */
-#include "pipapep_tscap.h" /* 3.0.0.26: TSENS-кап, TsCapMode=0 => як .22 */
-#include "pipapep_epss.h"  /* 3.0.0.27: EPSS напряму, EpssMode=0 => як .26 */
-#include "pipapep_adsp.h"  /* 3.0.0.28: ADSP rails (QMP load_state, голоси LCX/LMX, pepif v2), AdspMode=0 => як .27 */
-#include "pipapep_bcm.h"   /* 3.0.0.33: DDR/BCM, BcmMode=0 => як .32 */
-#include "pipapep_sst.h"   /* 3.0.0.34: сон M1/M2, SlpStats=SlpQuiet=0 => як .33 */
+#include "pipapep_se6.h"   /* 3.0.0.19: UART SE6 service (\_SB.UAR7) */
+#include "pipapep_qc.h"    /* 3.0.0.22: Qualcomm PEP interfaces, WLAN_EN, PCIe0 logs, Uar7_Ring, ProdProfile */
+#include "pipapep_rpmh.h"  /* 3.0.0.25: module 1 -- cmd-db (read-only), RpmhMode=0 => disabled */
+#include "pipapep_tscap.h" /* 3.0.0.26: TSENS cap, TsCapMode=0 => as .22 */
+#include "pipapep_epss.h"  /* 3.0.0.27: EPSS direct, EpssMode=0 => as .26 */
+#include "pipapep_adsp.h"  /* 3.0.0.28: ADSP rails (QMP load_state, votes LCX/LMX, pepif v2), AdspMode=0 => as .27 */
+#include "pipapep_bcm.h"   /* 3.0.0.33: DDR/BCM, BcmMode=0 => as .32 */
+#include "pipapep_sst.h"   /* 3.0.0.34: sleep M1/M2, SlpStats=SlpQuiet=0 => as .33 */
+#include "pipapep_l3.h"    /* 3.0.0.46: L3 frequency, reads only; L3Read not 1 => nothing */
 
 _Use_decl_annotations_
 
@@ -1646,7 +1636,7 @@ BOOLEAN PepDpmNotify(ULONG Notification, PVOID Data)
     case PEP_DPM_PREPARE_DEVICE: {
         PPEP_PREPARE_DEVICE p = (PPEP_PREPARE_DEVICE)Data;
         BOOLEAN ours;
-        if (PepIsUar7(p->DeviceId)) {                    /* 3.0.0.19: лише Se6Enable=1 (gSe6On) */
+        if (PepIsUar7(p->DeviceId)) {                    /* 3.0.0.19: only Se6Enable=1 (gSe6On) */
             PepMaxL(&gSe6MaxIrql, (LONG)irql);
             InterlockedIncrement(&gSe6PrepN);
             ours = (gSe6On != 0);
@@ -1718,7 +1708,7 @@ BOOLEAN PepDpmNotify(ULONG Notification, PVOID Data)
         }
         if (r->Register != NULL) {
             d->ComponentCount = r->Register->ComponentCount;
-            if (uart) {                                  /* 3.0.0.19: лічильники UCP0 не чіпаємо (очікуємо 2 компоненти) */
+            if (uart) {                                  /* 3.0.0.19: UCP0 counters untouched (2 components expected) */
                 InterlockedExchange(&gSe6RegComp, (LONG)r->Register->ComponentCount);
                 if (r->Register->ComponentCount >= 1 && r->Register->Components[0] != NULL) {
                     InterlockedExchange(&gSe6RegFStates, (LONG)r->Register->Components[0]->IdleStateCount);
@@ -1760,7 +1750,7 @@ BOOLEAN PepDpmNotify(ULONG Notification, PVOID Data)
         if (d == NULL) return FALSE;
         if (gSlp0.On) Slp0DevD(&gSlp0, (ULONG)(d - &gDev[0]), (ULONG)s->PowerState);
         if (d->Kind == PEP_KIND_UART_SE6) {
-            InterlockedExchange(&gSe6DState, (LONG)s->PowerState);   /* лише лог; піни лишаються qup6 */
+            InterlockedExchange(&gSe6DState, (LONG)s->PowerState);   /* log only; pins stay qup6 */
             Se6Ring(SE6_EV_DSTATE, (ULONG)s->PowerState, s->Complete ? 1UL : 0UL, s->SystemTransition ? 1UL : 0UL);
         } else if (!d->IsCpu) {
             InterlockedExchange(&gDState, (LONG)s->PowerState);
@@ -1817,10 +1807,10 @@ BOOLEAN PepDpmNotify(ULONG Notification, PVOID Data)
     case PEP_DPM_SYSTEM_LATENCY_UPDATE:
         return TRUE;
 
-    case PEP_DPM_LOW_POWER_EPOCH_LEGACY:                /* 0x18; 3.0.0.32: окремо лише для M0 (відповідь — TRUE, як .31) */
+    case PEP_DPM_LOW_POWER_EPOCH_LEGACY:                /* 0x18; 3.0.0.32: separate only for M0 (the answer is TRUE, as in .31) */
         if (gSlp0.On) Slp0Epoch(&gSlp0, (ULONG)*(const volatile UCHAR *)Data, (slp_q)KeQueryInterruptTime());
-        if (gBcm.On && Data != NULL) BcmGlbEpoch(&gBcm, (ULONG)*(const volatile UCHAR *)Data);   /* 3.0.0.33: екран вимкнено => floor */
-        if (gSlg.On && Data != NULL) SlgEpoch(&gSlg, (ULONG)*(const volatile UCHAR *)Data);      /* 3.0.0.34: лише прапорці */
+        if (gBcm.On && Data != NULL) BcmGlbEpoch(&gBcm, (ULONG)*(const volatile UCHAR *)Data);   /* 3.0.0.33: display off => floor */
+        if (gSlg.On && Data != NULL) SlgEpoch(&gSlg, (ULONG)*(const volatile UCHAR *)Data);      /* 3.0.0.34: only flags */
         return TRUE;
 
     case PEP_DPM_REGISTER_COMPONENT_PERF_STATES: {
@@ -1939,9 +1929,9 @@ BOOLEAN PepDpmNotify(ULONG Notification, PVOID Data)
     }
 }
 
-/* ------------------------------------------------------------------ читання заліза (PASSIVE) */
+/* ------------------------------------------------------------------ hardware reads (PASSIVE) */
 
-/* R1: +0x0, +0x20, +0x320, +0xb0 (і +0x320+4i у per-core). Домен з enable=0 далі не читаємо. */
+/* R1: +0x0, +0x20, +0x320, +0xb0 (and +0x320+4i in per-core). A domain with enable=0 is not read further. */
 static VOID PepReadR1(_In_ ULONG Dom)
 {
     PEP_DOM *D = &gDom[Dom];
@@ -1950,7 +1940,7 @@ static VOID PepReadR1(_In_ ULONG Dom)
     D->Perf = PepRd(D->Ro, EPSS_PERF);
 }
 
-/* TSENS: один датчик з повторами, поки valid=0 (у Linux — до 20 мс; valid = 0 лише ~6 тактів AHB). */
+/* TSENS: one sensor with retries while valid=0 (Linux - up to 20 ms; valid = 0 for only ~6 AHB clocks). */
 static BOOLEAN PepTsRead(_In_ ULONG Ts, _In_ ULONG Sensor, _Out_ PLONG DeciC)
 {
     ULONG raw = 0, k;
@@ -1971,9 +1961,9 @@ static BOOLEAN PepTsRead(_In_ ULONG Ts, _In_ ULONG Sensor, _Out_ PLONG DeciC)
     return (t >= TSENS_T_MIN && t <= TSENS_T_MAX);
 }
 
-/* Читає всі датчики (лог). MaxOld — максимум старих 5 (gTsSel), MaxDec — максимум датчиків рішення: старі 5 + при Ext
- * усі TSENS0 1..15 (3.0.0.18). FALSE (=> FS_TSENS після 3 поспіль) — лише якщо не читається хоч один із СТАРИХ 5:
- * невалідний додатковий датчик пропускається (Pep_TsXBad++), семантика fail-safe не змінюється. */
+/* Reads all sensors (log). MaxOld - maximum of the old 5 (gTsSel), MaxDec - maximum of the decision sensors: old 5 + with Ext
+ * all TSENS0 1..15 (3.0.0.18). FALSE (=> FS_TSENS after 3 in a row) - only if one of the OLD 5 is unreadable:
+ * an invalid additional sensor is skipped (Pep_TsXBad++), fail-safe semantics unchanged. */
 static BOOLEAN PepTsSample(_Out_ PLONG MaxOld, _Out_ PLONG MaxDec, _In_ BOOLEAN Ext)
 {
     ULONG ts, n, k;
@@ -1991,7 +1981,7 @@ static BOOLEAN PepTsSample(_Out_ PLONG MaxOld, _Out_ PLONG MaxDec, _In_ BOOLEAN 
             }
             ext = (ts == 0 && Ext && !sel && n >= PEP_TS_EXT_FIRST && n <= PEP_TS_EXT_LAST);
             if (!sel && !ext) {
-                gTsRaw[ts][n] = PepRd(gTs[ts], TSENS_STATUS + 4 * n);   /* лише лог, без повторів */
+                gTsRaw[ts][n] = PepRd(gTs[ts], TSENS_STATUS + 4 * n);   /* log only, no retries */
                 continue;
             }
             good = PepTsRead(ts, n, &t);
@@ -2018,20 +2008,20 @@ static BOOLEAN PepTsSample(_Out_ PLONG MaxOld, _Out_ PLONG MaxDec, _In_ BOOLEAN 
     return ok;
 }
 
-/* 3.0.0.18: опублікувати стелю домену (PepDomCap/PepApplyDomain читають D->Cap) + облік CapMin/CapDn/CapUp. */
+/* 3.0.0.18: publish the domain ceiling (PepDomCap/PepApplyDomain read D->Cap) + CapMin/CapDn/CapUp accounting. */
 static VOID PepThrPublish(_In_ ULONG Dom, _In_ LONG Cap)
 {
     LONG old = gDom[Dom].Cap;
 
     if (Cap < 0 || Cap > PEP_NO_CAP) Cap = PEP_NO_CAP;
     if (Cap != old) {
-        if (Cap < old) gCapDn[Dom]++; else gCapUp[Dom]++;      /* PEP_NO_CAP (0xFF) — більший за будь-який індекс */
+        if (Cap < old) gCapDn[Dom]++; else gCapUp[Dom]++;      /* PEP_NO_CAP (0xFF) is larger than any index */
     }
     if (Cap != PEP_NO_CAP && (ULONG)Cap < gCapMin[Dom]) gCapMin[Dom] = (ULONG)Cap;
     InterlockedExchange(&gDom[Dom].Cap, Cap);
 }
 
-/* 3.0.0.18: подія в кільце Pep_ThrRing (лише таймер; PepFlush з D0Exit може прочитати запис наполовину — це лише лог). */
+/* 3.0.0.18: event into the Pep_ThrRing ring (timer only; PepFlush from D0Exit may read a half-written record - it is only a log). */
 static VOID PepRingAdd(_In_ LONG T, _In_ ULONG Reason, _In_ LONG St)
 {
     PEP_RING_REC *r = &gRing[gRingPos % PEP_RING_N];
@@ -2045,7 +2035,7 @@ static VOID PepRingAdd(_In_ LONG T, _In_ ULONG Reason, _In_ LONG St)
     gRingPos++;
 }
 
-/* PepThrMode=0: поведінка до 3.0.0.18 (ідемпотентна; кілька викликів за тік — без змін). */
+/* PepThrMode=0: behaviour before 3.0.0.18 (idempotent; several calls per tick change nothing). */
 static VOID PepThrLegacy(_In_ LONG T)
 {
     LONG st, prev = gThrState;
@@ -2061,7 +2051,7 @@ static VOID PepThrLegacy(_In_ LONG T)
     if (st != prev) PepRingAdd(T, PEPTHR_R_LEG, st);
 }
 
-/* PepThrMode=1: один крок pepthr.h за тік. */
+/* PepThrMode=1: one pepthr.h step per tick. */
 static VOID PepThrTick(_In_ LONG T)
 {
     PEPTHR_CFG c;
@@ -2102,7 +2092,7 @@ static VOID PepThrTick(_In_ LONG T)
     if (reason != PEPTHR_R_NONE) PepRingAdd(T, reason, st);
 }
 
-/* Тепловий крок (PASSIVE, таймер 1 с; також з PepDeferredInit і PepE2Init у тому самому тіку таймера). */
+/* Thermal step (PASSIVE, 1 s timer; also from PepDeferredInit and PepE2Init in the same timer tick). */
 static VOID PepThermal(VOID)
 {
     LONG t = 0, told = 0;
@@ -2112,7 +2102,7 @@ static VOID PepThermal(VOID)
     if ((gModeEff & PM_R2) == 0) return;
     if (!PepTsSample(&told, &t, (BOOLEAN)(gThrMode == 1 && gTsSet == 1))) {
         InterlockedIncrement(&gTsBad);
-        /* R2: лише лог. E2: fail-safe після TSENS_BAD_RUN поспіль (стеля між ними — стара; > 5 с => SoftIdx). */
+        /* R2: log only. E2: fail-safe after TSENS_BAD_RUN in a row (the ceiling in between is the old one; > 5 s => SoftIdx). */
         if (InterlockedIncrement(&gTsBadRun) >= TSENS_BAD_RUN && gE2On != 0) PepFailSafe(FS_TSENS);
         return;
     }
@@ -2121,7 +2111,7 @@ static VOID PepThermal(VOID)
     InterlockedExchange(&gTlastOld, told);
     PepMaxL(&gTmaxDC, t);
     gThermOkTime = (LONG64)KeQueryInterruptTime();
-    if (gThrAccTick != gTick) {                                /* облік смуг — раз на тік */
+    if (gThrAccTick != gTick) {                                /* band accounting - once per tick */
         gThrAccTick = gTick;
         gThrTBand[PepThrBand((int)t)]++;
     }
@@ -2142,7 +2132,7 @@ static VOID PepThermal(VOID)
     }
 }
 
-/* LMh: остання пара (+0x320, +0x20 L) і розходження з LUT[+0x320].L (потрібні R1 і LUT). */
+/* LMh: last pair (+0x320, +0x20 L) and divergence from LUT[+0x320].L (R1 and LUT required). */
 static VOID PepLmh(VOID)
 {
     ULONG d;
@@ -2157,8 +2147,8 @@ static VOID PepLmh(VOID)
         l = D->State & 0xFFUL;
         InterlockedExchange(&D->LmhReq, (LONG)req);
         InterlockedExchange(&D->LmhL, (LONG)l);
-        /* 3.0.0.18: секунд на РЕАЛЬНОМУ рядку LUT — найбільший i з L[i] <= L після LMh (очікувана таблиця). Біти 15:8
-         * +0x20 (на 3.0.0.16: D0 idx 13 при L=79 = рядок 14) лише порівнюємо — Pep_D*_ResIdxMis. */
+        /* 3.0.0.18: seconds at the REAL LUT row - the largest i with L[i] <= L after LMh (expected table). Bits 15:8
+         * of +0x20 (on 3.0.0.16: D0 idx 13 at L=79 = row 14) are only compared - Pep_D*_ResIdxMis. */
         if (D->Rows > 0 && D->Rows <= EPSS_ROWS_MAX && l >= EPSS_L_MIN) {
             ULONG ri = D->Rows - 1;
             while (ri > 0 && D->L[ri] > l) ri--;
@@ -2172,14 +2162,14 @@ static VOID PepLmh(VOID)
     }
 }
 
-/* ------------------------------------------------------------------ ініціалізація заліза (INIT, PASSIVE) */
+/* ------------------------------------------------------------------ hardware initialization (INIT, PASSIVE) */
 
-/* ------------------------------------------------------------------ запобіжник: реєстр Parameters (PASSIVE) */
+/* ------------------------------------------------------------------ safeguard: Parameters registry (PASSIVE) */
 
-/* Записати значення в Services\pipapep\Parameters і одразу ZwFlushKey (до самої дії).
- * AllowPend (3.0.0.11, К-2): лише TRUE дозволяє «відкладений» запис (див. нижче). Такі виклики (обидва в DriverEntry):
- * Attempt E1 (PepStageBeginEx(PM_E1, TRUE)) і з 3.0.0.13 E2_Arm=2 у бут з Arm=1 (PepArmEntry; частоту стримує бар'єр
- * gArmDurable). Усі інші, зокрема TryIdx/OkIdx/Attempt-Done E2/ArmOk, — fail-closed на будь-яку помилку. */
+/* Write a value to Services\pipapep\Parameters and ZwFlushKey immediately (before the action itself).
+ * AllowPend (3.0.0.11, K-2): only TRUE allows a "deferred" write (see below). Such calls (both in DriverEntry):
+ * Attempt E1 (PepStageBeginEx(PM_E1, TRUE)) and, since 3.0.0.13, E2_Arm=2 in a boot with Arm=1 (PepArmEntry; the frequency is held by the barrier
+ * gArmDurable). All the others, including TryIdx/OkIdx/Attempt-Done E2/ArmOk, are fail-closed on any error. */
 static NTSTATUS PepParamPutEx(_In_ PCWSTR Name, _In_ ULONG Type, _In_reads_bytes_(Len) const VOID *Buf, _In_ ULONG Len,
                               _In_ BOOLEAN AllowPend)
 {
@@ -2193,10 +2183,10 @@ static NTSTATUS PepParamPutEx(_In_ PCWSTR Name, _In_ ULONG Type, _In_reads_bytes
         st = WdfRegistryAssignValue(key, &n, Type, Len, (PVOID)Buf);
         if (NT_SUCCESS(st)) {
             st = ZwFlushKey(WdfRegistryWdmGetHandle(key));
-            /* 3.0.0.10: до ініціалізації реєстру (smss) вулик ще не прив'язаний до файлу, ZwFlushKey дає
-             * STATUS_REGISTRY_IO_FAILED, хоча значення у вулику в пам'яті вже є (на залізі 3.0.0.8 його потім
-             * скинув ранній flush). Лише з AllowPend, лише в DriverEntry і лише цей код => «відкладено»: етап не
-             * вимикаємо, таймер дофлашить. Інакше (будь-яка помилка без AllowPend, інший код, поза DriverEntry) =>
+            /* 3.0.0.10: before registry initialization (smss) the hive is not yet bound to a file, ZwFlushKey gives
+             * STATUS_REGISTRY_IO_FAILED although the value is already in the in-memory hive (on 3.0.0.8 hardware the early flush
+             * then dropped it). Only with AllowPend, only in DriverEntry and only this code => "deferred": the stage is not
+             * disabled, the timer flushes later. Otherwise (any error without AllowPend, another code, outside DriverEntry) =>
              * fail-closed. */
             if (st == STATUS_REGISTRY_IO_FAILED && gInEntry && AllowPend) {
                 InterlockedIncrement(&gStageWrPend);
@@ -2206,7 +2196,7 @@ static NTSTATUS PepParamPutEx(_In_ PCWSTR Name, _In_ ULONG Type, _In_reads_bytes
         }
         WdfRegistryClose(key);
     }
-    if (gInEntry) gEarlyFlush = TRUE;                        /* К-1: до smss flush міг не дійти — таймер повторить */
+    if (gInEntry) gEarlyFlush = TRUE;                        /* K-1: ZwFlushKey may not have reached disk before smss - the timer repeats */
     if (!NT_SUCCESS(st)) {
         InterlockedIncrement(&gStageWrErr);
         InterlockedExchange(&gStageWrLast, (LONG)st);
@@ -2215,7 +2205,7 @@ static NTSTATUS PepParamPutEx(_In_ PCWSTR Name, _In_ ULONG Type, _In_reads_bytes
     return st;
 }
 
-/* Лише ZwFlushKey на Parameters (таймер, до PepDelayS, після записів у DriverEntry). */
+/* ZwFlushKey on Parameters only (timer, before PepDelayS, after DriverEntry writes). */
 static NTSTATUS PepParamFlush(VOID)
 {
     WDFKEY key;
@@ -2229,7 +2219,7 @@ static NTSTATUS PepParamFlush(VOID)
     return st;
 }
 
-/* Без відкладення: будь-яка помилка (і REGISTRY_IO_FAILED у DriverEntry) => помилка. */
+/* No deferral: any error (and REGISTRY_IO_FAILED in DriverEntry) => error. */
 static NTSTATUS PepParamPut(_In_ PCWSTR Name, _In_ ULONG Type, _In_reads_bytes_(Len) const VOID *Buf, _In_ ULONG Len)
 {
     return PepParamPutEx(Name, Type, Buf, Len, FALSE);
@@ -2240,14 +2230,14 @@ static NTSTATUS PepParamPutU(_In_ PCWSTR Name, _In_ ULONG V)
     return PepParamPut(Name, REG_DWORD, &V, sizeof(V));
 }
 
-/* Перед першим небезпечним кроком етапу. FALSE => етап вимкнено (Attempt не вдалось записати — без захисту не робимо).
- * AllowPend — лише для Attempt E1 у DriverEntry (§10.9); R1/R2/E2 — завжди FALSE. */
+/* Before the first dangerous step of a stage. FALSE => stage disabled (Attempt could not be written - we do not proceed without protection).
+ * AllowPend - only for Attempt E1 in DriverEntry; R1/R2/E2 - always FALSE. */
 static BOOLEAN PepStageBeginEx(_In_ ULONG Bit, _In_ BOOLEAN AllowPend)
 {
     ULONG v;
 
     if ((gModeEff & Bit) == 0) return FALSE;
-    if ((gStageDone & Bit) != 0) return TRUE;               /* уже Done: Attempt повторно не пишемо */
+    if ((gStageDone & Bit) != 0) return TRUE;               /* already Done: Attempt is not written again */
     v = gStageAttempt | Bit;
     if (!NT_SUCCESS(PepParamPutEx(L"Stage_Attempt", REG_DWORD, &v, sizeof(v), AllowPend))) {
         gModeEff &= ~Bit;
@@ -2274,7 +2264,7 @@ static VOID PepStageEnd(_In_ ULONG Bit)
     if (NT_SUCCESS(PepParamPut(L"Stage_Done", REG_DWORD, &v, sizeof(v)))) gStageDone = v;
 }
 
-/* Старт (DriverEntry, до будь-якого MMIO/PoFx): Attempt=1 і Done=0 => етап і залежні від нього пропускаються. */
+/* Start (DriverEntry, before any MMIO/PoFx): Attempt=1 and Done=0 => the stage and its dependents are skipped. */
 static VOID PepStageCheck(VOID)
 {
     ULONG want = gModeEff & PEP_STAGE_MASK;
@@ -2289,7 +2279,7 @@ static VOID PepStageCheck(VOID)
     if (gSkipMask != 0) InterlockedExchange(&gFlushNow, 1);
 }
 
-/* E2 залежить від R1, R2, E1: якщо котрийсь випав — E2 теж. */
+/* E2 depends on R1, R2, E1: if one drops out, E2 does too. */
 static VOID PepStageDeps(VOID)
 {
     if ((gModeEff & PM_E2) != 0 && (gModeEff & PM_E2_NEED) != PM_E2_NEED) {
@@ -2300,24 +2290,24 @@ static VOID PepStageDeps(VOID)
     }
 }
 
-/* 3.0.0.13 (З1): після gE2On=1 прийшов хоча б один PERF_SET (0x0D/0x2B) від ядра (лічильник колбека, не таймера). */
+/* 3.0.0.13 (Z1): after gE2On=1 at least one PERF_SET (0x0D/0x2B) arrived from the kernel (callback counter, not the timer's). */
 static BOOLEAN PepPerfSetSinceOn(VOID)
 {
     LONG s0 = InterlockedCompareExchange(&gPerfSetOn0, 0, 0);
     return (s0 >= 0 && InterlockedCompareExchange(&gPerfSetCnt, 0, 0) != s0);
 }
 
-/* 3.0.0.12: ArmOk=1 у цьому буті не буде (PASSIVE, таймер). Код у gArmSkip (якщо ще 0) і в E2_ArmWhy: якщо
- * PepArmWhyTick уже писав — переписуємо, інакше він сам запише gArmSkip. */
+/* 3.0.0.12: ArmOk=1 will not happen this boot (PASSIVE, timer). Code in gArmSkip (if still 0) and in E2_ArmWhy: if
+ * PepArmWhyTick already wrote it - we overwrite, otherwise it writes gArmSkip itself. */
 static VOID PepArmOkRefuse(_In_ ULONG Code)
 {
     gArmOkNo = Code;
     if (gArmSkip == 0) gArmSkip = Code;
-    if (gArmWhyWr) (VOID)PepParamPutU(L"E2_ArmWhy", PepArmWhyVal());   /* 3.0.0.17 (З3): з пріоритетом 14 */
+    if (gArmWhyWr) (VOID)PepParamPutU(L"E2_ArmWhy", PepArmWhyVal());   /* 3.0.0.17 (Z3): with priority 14 */
     InterlockedExchange(&gFlushNow, 1);
 }
 
-/* Таймер (PASSIVE): Done для E1/E2 і підтвердження E2_OkIdx. */
+/* Timer (PASSIVE): Done for E1/E2 and confirmation of E2_OkIdx. */
 static VOID PepStageTick(VOID)
 {
     LONG64 now = (LONG64)KeQueryInterruptTime();
@@ -2328,7 +2318,7 @@ static VOID PepStageTick(VOID)
         PepStageEnd(PM_E1);
     }
 
-    /* С-1: Arm=1 — лише з таймера буту, що НЕ оголошував. ArmOk скидаємо ДО Arm=1. */
+    /* S-1: Arm=1 only from the timer of a boot that did NOT advertise. ArmOk is cleared BEFORE Arm=1. */
     if (gE2Req && gArm == 0 && gHwDone && gDeferStop == 0 && gFailSafe == 0 &&
         (gStageDone & PM_E2_NEED) == PM_E2_NEED &&
         (gStageAttempt & ~gStageDone & (PM_E2 | PM_E2_NEED)) == 0 &&
@@ -2338,16 +2328,16 @@ static VOID PepStageTick(VOID)
             gArm = 1;
             gArmAct |= 1;
         } else {
-            gArm = 0xFFFFFFFFUL;                                 /* більше не пробуємо в цьому буті */
+            gArm = 0xFFFFFFFFUL;                                 /* no more attempts this boot */
         }
         InterlockedExchange(&gFlushNow, 1);
     }
-    /* С-1: оголошення дожило >= 60 с без FailSafe => ArmOk=1. 3.0.0.12: лише якщо після ON хоча б один
-     * QUERY_CAPABILITIES CPU повернув perf=TRUE (gCapsPerfT0), E2 у цьому буті стартував (gE2On, тобто вже після
-     * PepDeferredInit/E2Init — і при PepDelayS > 60) і E2 Done; 60 с — від найпізнішого з Arm=2, першого perf=TRUE
-     * і E2Init. Інакше ArmOk не пишемо (засувка gArmOkNo, причина в E2_ArmWhy 8/9/10). */
-    /* 3.0.0.13 (З1): і лише якщо після gE2On ядро надіслало PERF_SET (PepPerfSetSinceOn; таймерний PepApplyDomain не
-     * рахується). Нема за 60 с від base => відмова 11. */
+    /* S-1: an advertisement that lived >= 60 s without FailSafe => ArmOk=1. 3.0.0.12: only if after ON at least one
+     * CPU QUERY_CAPABILITIES returned perf=TRUE (gCapsPerfT0), E2 started this boot (gE2On, i.e. after
+     * PepDeferredInit/E2Init - also with PepDelayS > 60) and E2 is Done; 60 s - from the latest of Arm=2, the first perf=TRUE
+     * and E2Init. Otherwise ArmOk is not written (latch gArmOkNo, reason in E2_ArmWhy 8/9/10). */
+    /* 3.0.0.13 (Z1): and only if after gE2On the kernel sent PERF_SET (PepPerfSetSinceOn; the timer's PepApplyDomain is not
+     * counted). None within 60 s of base => refusal 11. */
     if (gE2Adv == PEP_ADV_ON && gArmOk != 1 && gArmT2 != 0 && gArmOkNo == 0) {
         LONG64 tc = InterlockedCompareExchange64(&gCapsPerfT0, 0, 0);
         LONG64 base = gArmT2;
@@ -2376,21 +2366,21 @@ static VOID PepStageTick(VOID)
 
     if (gE2On == 0 || gFailSafe != 0) return;
     if ((gStageDone & PM_E2) == 0 && now - gE2Time >= PEP_CONFIRM_100NS && gPerfWrites > 0 && PepPerfSetSinceOn()) {
-        PepStageEnd(PM_E2);                                   /* 3.0.0.13 (З1): лише з PERF_SET від ядра після gE2On */
+        PepStageEnd(PM_E2);                                   /* 3.0.0.13 (Z1): only with PERF_SET from the kernel after gE2On */
     }
 
     for (d = 0; d < EPSS_DOMAINS; d++) {
         PEP_DOM *D = &gDom[d];
         ULONG t = gTryIdx[d];
         if ((gTryPend & (1UL << d)) == 0 || t >= D->Rows) continue;
-        if (D->Perf == t) gTryRunS[d]++;                      /* +0x320 цього тіку (PepLmh) */
+        if (D->Perf == t) gTryRunS[d]++;                      /* +0x320 of this tick (PepLmh) */
         if ((D->State & 0xFFUL) >= D->L[t]) {
-            gTryRealS[d]++;                                   /* реальна частота (+0x20 L) >= LUT[TryIdx] */
+            gTryRealS[d]++;                                   /* real frequency (+0x20 L) >= LUT[TryIdx] */
         } else if (D->Perf == t) {
-            gTryLmhS[d]++;                                    /* просили TryIdx, але LMh тримає нижче */
+            gTryLmhS[d]++;                                    /* TryIdx was requested, but LMh holds it lower */
             if (gTryLmhS[d] >= PEP_CONFIRM_S && gTryRealS[d] < PEP_CONFIRM_S) gLmhBlock |= 1UL << d;
         }
-        if (gTryRealS[d] >= PEP_CONFIRM_S) {                 /* 3.0.0.7: OkIdx лише за реальною частотою */
+        if (gTryRealS[d] >= PEP_CONFIRM_S) {                 /* 3.0.0.7: OkIdx only by real frequency */
             UCHAR ok[EPSS_DOMAINS];
             ULONG k;
             for (k = 0; k < EPSS_DOMAINS; k++) ok[k] = gOkIdx[k];
@@ -2406,21 +2396,21 @@ static VOID PepStageTick(VOID)
     }
 }
 
-/* 3.0.0.12: мс від DriverEntry до першого QUERY_CAPABILITIES CPU з perf=TRUE; 0xFFFFFFFF — не було. */
+/* 3.0.0.12: ms from DriverEntry to the first CPU QUERY_CAPABILITIES with perf=TRUE; 0xFFFFFFFF - none. */
 static ULONG PepCapsPerfMs(VOID)
 {
     LONG64 t = InterlockedCompareExchange64(&gCapsPerfT0, 0, 0);
     return (t == 0) ? 0xFFFFFFFFUL : (ULONG)((t - gDrvStart) / 10000);
 }
 
-/* 3.0.0.11: мс від DriverEntry до першого QUERY_CAPABILITIES для CPU; 0xFFFFFFFF — не було. */
+/* 3.0.0.11: ms from DriverEntry to the first QUERY_CAPABILITIES for a CPU; 0xFFFFFFFF - none. */
 static ULONG PepCapsMs(VOID)
 {
     LONG64 t = gCapsT0;
     return (t == 0) ? 0xFFFFFFFFUL : (ULONG)((t - gDrvStart) / 10000);
 }
 
-/* 3.0.0.13: Arm=2 цього буту гарантовано на диску (бар'єр частоти відкрито). */
+/* 3.0.0.13: Arm=2 of this boot is guaranteed on disk (frequency barrier open). */
 static VOID PepArmSetDurable(VOID)
 {
     gArmDurable = TRUE;
@@ -2429,11 +2419,11 @@ static VOID PepArmSetDurable(VOID)
     gArmAct |= 0x40;
 }
 
-/* 3.0.0.13 (DriverEntry, бут з Arm=1, ДО PoFxRegisterPluginEx; рішення: вікно К-1 — лише для оголошення).
- * Arm=2 через PepParamPutEx(AllowPend=TRUE): відкладено лише при REGISTRY_IO_FAILED і gInEntry (як Attempt E1).
- * Успіх (або відкладено) => ON: P-стани оголошуються вже на QUERY_CAPABILITIES у PoFxRegisterPluginEx. Частоту це НЕ
- * відкриває: E2Init — лише після gArmDurable (одразу, якщо flush тут вдався; інакше PepArmGate). Будь-яка інша помилка =>
- * OFF, ArmSkip=3, E2 вимкнено. */
+/* 3.0.0.13 (DriverEntry, boot with Arm=1, BEFORE PoFxRegisterPluginEx; decision: window K-1 only for advertising).
+ * Arm=2 via PepParamPutEx(AllowPend=TRUE): deferred only on REGISTRY_IO_FAILED and gInEntry (like Attempt E1).
+ * Success (or deferred) => ON: P-states are advertised already at QUERY_CAPABILITIES in PoFxRegisterPluginEx. This does NOT open the
+ * frequency: E2Init only after gArmDurable (at once if the flush succeeded here; otherwise PepArmGate). Any other error =>
+ * OFF, ArmSkip=3, E2 disabled. */
 static VOID PepArmEntry(VOID)
 {
     ULONG v = 2;
@@ -2458,14 +2448,14 @@ static VOID PepArmEntry(VOID)
     gArmAct |= 2;
     gArmEntryPend = (InterlockedCompareExchange(&gStageWrPend, 0, 0) != pend0);
     gArmGateMs = (ULONG)(((LONG64)KeQueryInterruptTime() - gDrvStart) / 10000);
-    if (!gArmEntryPend) PepArmSetDurable();                  /* flush у DriverEntry справді вдався */
+    if (!gArmEntryPend) PepArmSetDurable();                  /* the flush in DriverEntry really succeeded */
 }
 
-/* 3.0.0.13: закріплення Arm=2 для буту з Arm=1 (таймер, PASSIVE, щотіку до PepDelayS, доки не durable):
- *   1) ZwFlushKey(Parameters) має вдатися — вулик уже пишеться на носій, з ним пішов і відкладений Arm=2;
- *   2) Arm=2 + ZwFlushKey ще раз без AllowPend (перевірка шляху запису); успіх => gArmDurable.
- * Невдача — нічого не міняємо, повтор на наступному тіку. Не durable до PepDeferredInit => E2 цього буту вимкнено
- * (ArmSkip=13). Arm у 1 НЕ повертаємо: P-стани вже оголошено, тож на диску має бути Arm=2 (безпечний бік). */
+/* 3.0.0.13: pinning Arm=2 for a boot with Arm=1 (timer, PASSIVE, every tick until PepDelayS, until durable):
+ *     1) ZwFlushKey(Parameters) must succeed - the hive is already written to media, and the deferred Arm=2 went with it;
+ *     2) Arm=2 + ZwFlushKey once more without AllowPend (write path check); success => gArmDurable.
+ * On failure nothing changes, retry on the next tick. Not durable before PepDeferredInit => E2 of this boot is disabled
+ * (ArmSkip=13). Arm is NOT returned to 1: P-states are already advertised, so Arm=2 must be on disk (the safe side). */
 static VOID PepArmGate(VOID)
 {
     NTSTATUS st;
@@ -2474,22 +2464,22 @@ static VOID PepArmGate(VOID)
     st = PepParamFlush();
     gArmProbeN++;
     gArmProbeSt = st;
-    if (!NT_SUCCESS(st)) return;                             /* до smss: IO_FAILED */
+    if (!NT_SUCCESS(st)) return;                             /* before smss: IO_FAILED */
     if (!NT_SUCCESS(PepParamPutU(L"E2_Arm", 2))) return;
     PepArmSetDurable();
     InterlockedExchange(&gFlushNow, 1);
 }
 
-/* 3.0.0.13: значення E2_ArmWhy: код gArmSkip; якщо його нема — 12 (З2, діагностика), інакше 0.
- * 3.0.0.17 (З3): 14 (шкала Mhz не строго зростає => P-стани не оголошуються в жодному буті) — найвищий пріоритет. */
+/* 3.0.0.13: E2_ArmWhy value: gArmSkip code; if there is none - 12 (Z2, diagnostics), otherwise 0.
+ * 3.0.0.17 (Z3): 14 (Mhz scale not strictly increasing => P-states are not advertised in any boot) - highest priority. */
 static ULONG PepArmWhyVal(VOID)
 {
     if (gArmWhy14) return 14UL;
     return (gArmSkip != 0) ? gArmSkip : (gArmWhy12 ? 12UL : 0UL);
 }
 
-/* 3.0.0.11: стійка причина в Parameters (E2 запитано): E2_ArmWhy = gArmSkip (0 = оголошено або не через Arm),
- * E2_ArmCapsMs, E2_ArmGateMs (3.0.0.13: + E2_ArmDurMs). Один раз за бут, після PepDeferredInit. */
+/* 3.0.0.11: durable reason in Parameters (E2 requested): E2_ArmWhy = gArmSkip (0 = advertised or not via Arm),
+ * E2_ArmCapsMs, E2_ArmGateMs (3.0.0.13: + E2_ArmDurMs). Once per boot, after PepDeferredInit. */
 static VOID PepArmWhyTick(VOID)
 {
     if (!gE2Req || !gHwDone || gArmWhyWr) return;
@@ -2500,9 +2490,9 @@ static VOID PepArmWhyTick(VOID)
     (VOID)PepParamPutU(L"E2_ArmDurMs", gArmDurMs);
 }
 
-/* 3.0.0.13 (З2, лише діагностика, логіку не міняє): perf=TRUE ядру віддано, але Done E2 немає — E2_ArmWhy=12, якщо
- * іншого коду немає (gArmSkip == 0). Таймер: після PepArmWhyTick і >= 2*60 с від найпізнішого з першого perf=TRUE і
- * E2Init; D0Exit (AtExit): одразу. Якщо E2 потім став Done — E2_ArmWhy повертаємо до gArmSkip. PASSIVE. */
+/* 3.0.0.13 (Z2, diagnostics only, logic unchanged): perf=TRUE was given to the kernel, but E2 is not Done - E2_ArmWhy=12 if
+ * there is no other code (gArmSkip == 0). Timer: after PepArmWhyTick and >= 2*60 s from the later of the first perf=TRUE and
+ * E2Init; D0Exit (AtExit): at once. If E2 later became Done - E2_ArmWhy returns to gArmSkip. PASSIVE. */
 static VOID PepArmWhy12(_In_ BOOLEAN AtExit)
 {
     LONG64 tc = InterlockedCompareExchange64(&gCapsPerfT0, 0, 0);
@@ -2526,7 +2516,7 @@ static VOID PepArmWhy12(_In_ BOOLEAN AtExit)
     (VOID)PepParamPutU(L"E2_ArmWhy", PepArmWhyVal());
 }
 
-/* П.2: зняття відображень (PASSIVE). Спершу NULL, потім MmUnmapIoSpace. */
+/* P.2: removing mappings (PASSIVE). First NULL, then MmUnmapIoSpace. */
 static VOID PepUnmap(_Inout_ PUCHAR *Pp)
 {
     PUCHAR p = *Pp;
@@ -2546,13 +2536,13 @@ static VOID PepUnmapRw(VOID)
     }
 }
 
-/* З2: Rw лишаємо, якщо PPM-колбек міг бути зареєстрований (PEP не відреєстровується) або fail-safe не дочекався
- * записів (FS_SPIN) — інакше запис у зняте відображення = BSOD. Ro/TSENS використовує лише таймер/ініціалізація. */
+/* Z2: Rw is kept if a PPM callback may have been registered (the PEP is not unregistered) or fail-safe did not wait for
+ * writes (FS_SPIN) - otherwise a write into an unmapped mapping = BSOD. Ro/TSENS are used only by the timer/initialization. */
 static VOID PepUnmapAll(VOID)
 {
     ULONG d;
     if (!gPpmWanted && (gFailSafe & (LONG)FS_SPIN) == 0) PepUnmapRw();
-    /* 3.0.0.17: опубліковане для 0x0A Ro (gFbRo) не знімаємо ніколи — PPM-колбек може читати його будь-коли */
+    /* 3.0.0.17: the Ro published for 0x0A (gFbRo) is never unmapped - a PPM callback may read it at any time */
     for (d = 0; d < EPSS_DOMAINS; d++) {
         if (gFbRo[d] == NULL) PepUnmap(&gDom[d].Ro);
     }
@@ -2568,15 +2558,15 @@ static PUCHAR PepMap(_In_ ULONG64 Phys, _In_ BOOLEAN Write, _Out_ PBOOLEAN Fallb
     pa.QuadPart = (LONGLONG)Phys;
     if (Write) return (PUCHAR)MmMapIoSpaceEx(pa, EPSS_MAP_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
     p = MmMapIoSpaceEx(pa, EPSS_MAP_SIZE, PAGE_READONLY | PAGE_NOCACHE);
-    if (p == NULL) {                                          /* якщо READONLY не приймають — RW, але пишемо лише через Rw */
+    if (p == NULL) {                                          /* if READONLY is not accepted - RW, but we write only via Rw */
         p = MmMapIoSpaceEx(pa, EPSS_MAP_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
         *Fallback = (p != NULL);
     }
     return (PUCHAR)p;
 }
 
-/* Перевірка LUT: enable=1, кількість рядків (до першого повтору частоти, як у Linux) = 17/18/21,
- * ефективне L строго зростає і лежить у 15..170, src=0 лише в рядку 0. LutErr = код<<8 | рядок. */
+/* LUT check: enable=1, number of rows (up to the first repeated frequency, as in Linux) = 17/18/21,
+ * effective L strictly increasing and within 15..170, src=0 only in row 0. LutErr = code<<8 | row. */
 static VOID PepCheckLut(_In_ ULONG Dom)
 {
     PEP_DOM *D = &gDom[Dom];
@@ -2606,17 +2596,17 @@ static VOID PepCheckLut(_In_ ULONG Dom)
     }
     D->LutErr = 0;
     D->LutOk = TRUE;
-    /* Збіг з очікуваною таблицею (з неї оголошено можливості ядру): кількість рядків, L і «src=0» у кожному рядку. */
+    /* Match with the expected table (from which capabilities were advertised to the kernel): number of rows, L and "src=0" in each row. */
     D->LutMatch = (rows == D->Rows);
     for (i = 0; i < rows && D->LutMatch; i++) {
         if (D->RL[i] != D->L[i] || ((D->RSrc[i] == 0) != (D->Src[i] == 0))) {
             D->LutMatch = FALSE;
-            D->LutErr = 0x700 | i;                            /* LUT коректна, але інша, ніж очікувана */
+            D->LutErr = 0x700 | i;                            /* LUT is valid, but differs from the expected one */
         }
     }
 }
 
-/* DriverEntry (без MMIO): очікувана таблиця, стеля MaxIdx (PepMaxIdx, Rows-1, незавершена спроба TryIdx > OkIdx). */
+/* DriverEntry (no MMIO): expected table, MaxIdx ceiling (PepMaxIdx, Rows-1, unfinished attempt TryIdx > OkIdx). */
 static VOID PepExpInit(VOID)
 {
     ULONG d, i;
@@ -2629,7 +2619,7 @@ static VOID PepExpInit(VOID)
             D->Src[i] = (UCHAR)((d == 0 && i == 0) ? 0 : 1);
             D->Mhz[i] = (D->Src[i] == 0) ? EPSS_SRC0_KHZ / 1000 : (D->L[i] * EPSS_XO_KHZ) / 1000;
         }
-        gFbMaxL[d] = D->L[D->Rows - 1];                       /* 3.0.0.17: верхня межа L для 0x0A (94/126/166) */
+        gFbMaxL[d] = D->L[D->Rows - 1];                       /* 3.0.0.17: upper bound of L for 0x0A (94/126/166) */
         D->MaxIdx = gMaxIdxPar[d];
         if (D->MaxIdx > D->Rows - 1) D->MaxIdx = D->Rows - 1;
         if (gTryPresent && gOkPresent && gTryIdx[d] > gOkIdx[d] && D->MaxIdx > gOkIdx[d]) D->MaxIdx = gOkIdx[d];
@@ -2639,7 +2629,7 @@ static VOID PepExpInit(VOID)
         gCapMin[d] = (ULONG)PEP_NO_CAP;                        /* 3.0.0.18 */
     }
     for (i = 0; i < PEP_CPUS; i++) gCpuWant[i] = -1;
-    PepThrInit(&gThr);                                         /* 3.0.0.18: усі стелі PEPTHR_NOCAP */
+    PepThrInit(&gThr);                                         /* 3.0.0.18: all ceilings PEPTHR_NOCAP */
 }
 
 _Use_decl_annotations_
@@ -2653,14 +2643,14 @@ static VOID PepHwInit(VOID)
         gDom[d].LastIdx = -1;
         gDom[d].Cap = PEP_NO_CAP;
     }
-    PepThrInit(&gThr);                                         /* 3.0.0.18: стан обмежувача відповідає Cap = NO_CAP */
-    /* Запобіжник: Attempt — ДО першого MMIO-читання EPSS. Перший прохід (+0x0 і, якщо R1, решта R1) належить R1;
-     * без R1 він (+0x0) — уже крок R2. */
+    PepThrInit(&gThr);                                         /* 3.0.0.18: limiter state matches Cap = NO_CAP */
+    /* Safeguard: Attempt - BEFORE the first EPSS MMIO read. The first pass (+0x0 and, if R1, the rest of R1) belongs to R1;
+     * without R1 it (+0x0) is already an R2 step. */
     if ((gModeEff & PM_R1) != 0) (VOID)PepStageBegin(PM_R1);
     if ((gModeEff & PM_R1) == 0 && (gModeEff & PM_R2) != 0) r2begun = PepStageBegin(PM_R2);
     if ((gModeEff & (PM_R1 | PM_R2)) == 0) return;
 
-    /* Прохід 1: enable (+0x0) і R1 (+0x20/+0x320/+0xb0). */
+    /* Pass 1: enable (+0x0) and R1 (+0x20/+0x320/+0xb0). */
     for (d = 0; d < EPSS_DOMAINS; d++) {
         PEP_DOM *D = &gDom[d];
         D->Ro = PepMap(gEpssPhys[d], FALSE, &fb);
@@ -2670,7 +2660,7 @@ static VOID PepHwInit(VOID)
 
         D->En = PepRd(D->Ro, EPSS_ENABLE);
         D->Enabled = ((D->En & 1UL) != 0);
-        if (!D->Enabled) {                                    /* домен вимкнено — більше нічого не читаємо */
+        if (!D->Enabled) {                                    /* domain disabled - nothing more is read */
             PepUnmap(&D->Ro);
             gMapMask &= ~(1UL << d);
             gMapRoFallback &= ~(1UL << d);
@@ -2682,7 +2672,7 @@ static VOID PepHwInit(VOID)
             D->PerCore = ((D->Dcvs & 1UL) != 0);
             D->State = PepRd(D->Ro, EPSS_STATE);
             D->Perf = PepRd(D->Ro, EPSS_PERF);
-            D->Safe[0] = D->Perf;                             /* БЕЗПЕЧНИЙ індекс: до будь-якого нашого запису */
+            D->Safe[0] = D->Perf;                             /* SAFE index: before any write of ours */
             for (i = 1; i < 4; i++) D->Safe[i] = D->Perf;
             if (D->PerCore) {
                 for (i = 1; i < gDomCpus[d]; i++) D->Safe[i] = PepRd(D->Ro, EPSS_PERF + 4 * i);
@@ -2690,16 +2680,16 @@ static VOID PepHwInit(VOID)
         }
     }
     if ((gModeEff & PM_R1) != 0) {
-        PepStageEnd(PM_R1);                                   /* повне читання 3 доменів пройшло */
-        /* 3.0.0.17 (§10.17): для 0x0A — безпечна частота (З1), потім саме відображення (повний бар'єр); лише домени з
-         * enable=1 (вимкнені вже зняті вище, до публікації). Після цього Ro домену не знімається. */
+        PepStageEnd(PM_R1);                                   /* full read of the 3 domains done */
+        /* 3.0.0.17: for 0x0A - the safe frequency (Z1), then the mapping itself (full barrier); only domains with
+         * enable=1 (disabled ones were already unmapped above, before publication). After this Ro of the domain is not unmapped. */
         for (d = 0; d < EPSS_DOMAINS; d++) {
             PEP_DOM *D = &gDom[d];
             if (D->Ro == NULL || !D->Enabled) continue;
             if (D->Safe[0] < D->Rows) InterlockedExchange(&gFbSafeMhz[d], (LONG)D->Mhz[D->Safe[0]]);
             (VOID)InterlockedExchangePointer((PVOID volatile *)&gFbRo[d], D->Ro);
         }
-        if (!gOkPresent) {                                    /* E2_OkIdx початково = безпечні (UEFI) індекси */
+        if (!gOkPresent) {                                    /* E2_OkIdx initially = safe (UEFI) indexes */
             for (d = 0; d < EPSS_DOMAINS; d++) ok[d] = (UCHAR)((gDom[d].Safe[0] > 0xFF) ? 0xFF : gDom[d].Safe[0]);
             if (NT_SUCCESS(PepParamPut(L"E2_OkIdx", REG_BINARY, ok, sizeof(ok)))) {
                 for (d = 0; d < EPSS_DOMAINS; d++) gOkIdx[d] = ok[d];
@@ -2708,9 +2698,9 @@ static VOID PepHwInit(VOID)
         }
     }
 
-    /* Прохід 2: R2 (LUT/VLUT, TSENS). */
+    /* Pass 2: R2 (LUT/VLUT, TSENS). */
     if ((gModeEff & PM_R2) == 0) return;
-    if (!r2begun && !PepStageBegin(PM_R2)) return;           /* Attempt R2 — ДО першого читання LUT */
+    if (!r2begun && !PepStageBegin(PM_R2)) return;           /* Attempt R2 - BEFORE the first LUT read */
     for (d = 0; d < EPSS_DOMAINS; d++) {
         PEP_DOM *D = &gDom[d];
         if (D->Ro == NULL || !D->Enabled) {
@@ -2732,7 +2722,7 @@ static VOID PepHwInit(VOID)
     }
 }
 
-/* E2: усі перевірки ДО оголошення P-станів. Будь-яка невдача => fail-safe (ще нічого не записано) і без E2. */
+/* E2: all checks BEFORE advertising P-states. Any failure => fail-safe (nothing written yet) and no E2. */
 _Use_decl_annotations_
 static VOID PepE2Init(VOID)
 {
@@ -2740,19 +2730,19 @@ static VOID PepE2Init(VOID)
     LONG t = 0, t2 = 0;
     BOOLEAN fb;
 
-    /* 3.0.0.7: викликається з PASSIVE-таймера після PepDelayS (не з DriverEntry). */
+    /* 3.0.0.7: called from the PASSIVE timer after PepDelayS (not from DriverEntry). */
     if (gFailSafe != 0 || !gPpmWanted || gE2Adv != PEP_ADV_ON) return;
-    if (gArmCand && !gArmDurable) return;                     /* 3.0.0.13: жорсткий бар'єр — Arm=2 ще не на диску */
+    if (gArmCand && !gArmDurable) return;                     /* 3.0.0.13: hard barrier - Arm=2 not yet on disk */
     for (d = 0; d < EPSS_DOMAINS; d++) {
         PEP_DOM *D = &gDom[d];
-        if (!D->LutOk || !D->LutMatch) { PepFailSafe(FS_LUT); return; }   /* і вимкнений домен (LutErr 0x100) */
+        if (!D->LutOk || !D->LutMatch) { PepFailSafe(FS_LUT); return; }   /* and a disabled domain (LutErr 0x100) */
         if (D->Ro == NULL) { PepFailSafe(FS_MAP); return; }
         for (i = 0; i < gDomCpus[d]; i++) {
             if (D->Safe[D->PerCore ? i : 0] >= D->Rows) { PepFailSafe(FS_LUT); return; }
         }
     }
 
-    for (i = 0; i < TSENS_BAD_RUN; i++) {                     /* до 3 спроб з паузою 1 мс */
+    for (i = 0; i < TSENS_BAD_RUN; i++) {                     /* up to 3 attempts with a 1 ms pause */
         if (PepTsSample(&t, &t2, FALSE)) break;
         InterlockedIncrement(&gTsBad);
         KeStallExecutionProcessor(1000);
@@ -2762,8 +2752,8 @@ static VOID PepE2Init(VOID)
         return;
     }
 
-    /* Запобіжник по індексах (до PoFx): спроба без підтвердження (TryIdx > OkIdx) => стеля = OkIdx; нова спроба
-     * (PepMaxIdx > OkIdx) => спершу записати TryIdx + flush. TryIdx драйвер сам не знімає. */
+    /* Safeguard per index (before PoFx): an attempt without confirmation (TryIdx > OkIdx) => ceiling = OkIdx; a new attempt
+     * (PepMaxIdx > OkIdx) => first write TryIdx + flush. The driver never clears TryIdx itself. */
     {
         UCHAR tr[EPSS_DOMAINS];
         BOOLEAN wr = FALSE;
@@ -2789,7 +2779,7 @@ static VOID PepE2Init(VOID)
                 for (d = 0; d < EPSS_DOMAINS; d++) gTryIdx[d] = tr[d];
                 gTryPresent = TRUE;
                 gTryPend = newTry;
-            } else {                                          /* спробу не записано => не пробуємо */
+            } else {                                          /* the attempt was not written => we do not try */
                 for (d = 0; d < EPSS_DOMAINS; d++) {
                     if ((newTry & (1UL << d)) == 0) continue;
                     gDom[d].MaxIdx = gOkIdx[d];
@@ -2804,10 +2794,10 @@ static VOID PepE2Init(VOID)
     }
     for (d = 0; d < EPSS_DOMAINS; d++) {
         PEP_DOM *D = &gDom[d];
-        D->SoftIdx = (D->MaxIdx >= 2) ? D->MaxIdx - 2 : 0;    /* П.5 */
+        D->SoftIdx = (D->MaxIdx >= 2) ? D->MaxIdx - 2 : 0;    /* P.5 */
         if (D->Safe[0] < D->SoftIdx) D->SoftIdx = D->Safe[0];
     }
-    if (!PepStageBegin(PM_E2)) {                              /* Attempt E2 — ДО першого можливого запису +0x320 */
+    if (!PepStageBegin(PM_E2)) {                              /* Attempt E2 - BEFORE the first possible +0x320 write */
         gTryPend = 0;
         return;
     }
@@ -2825,14 +2815,14 @@ static VOID PepE2Init(VOID)
     InterlockedExchange(&gTsBadRun, 0);
     gE2Time = (LONG64)KeQueryInterruptTime();
     InterlockedExchange(&gE2On, 1);
-    PepStampOnce(&gTsE2On);                                   /* 3.0.0.14: лише діагностика */
-    /* 3.0.0.13 (З1): знімок ПІСЛЯ gE2On=1 (повні бар'єри) => будь-який PERF_SET, що збільшить лічильник, увійшов у колбек,
-     * коли gE2On уже видно. */
+    PepStampOnce(&gTsE2On);                                   /* 3.0.0.14: diagnostics only */
+    /* 3.0.0.13 (Z1): snapshot AFTER gE2On=1 (full barriers) => any PERF_SET that increments the counter entered the callback
+     * when gE2On was already visible. */
     InterlockedExchange(&gPerfSetOn0, InterlockedCompareExchange(&gPerfSetCnt, 0, 0));
-    PepThermal();                                              /* перша теплова стеля */
+    PepThermal();                                              /* first thermal ceiling */
 }
 
-/* ------------------------------------------------------------------ діагностика в реєстр (PASSIVE) */
+/* ------------------------------------------------------------------ registry diagnostics (PASSIVE) */
 
 static VOID PutU(_In_ WDFKEY Key, _In_ PCWSTR Name, _In_ ULONG Val)
 {
@@ -2848,7 +2838,7 @@ static VOID PutB(_In_ WDFKEY Key, _In_ PCWSTR Name, _In_reads_bytes_(Len) const 
     (VOID)WdfRegistryAssignValue(Key, &n, REG_BINARY, Len, (PVOID)Buf);
 }
 
-/* 3.0.0.14: REG_QWORD (мітки UTC). */
+/* 3.0.0.14: REG_QWORD (UTC stamps). */
 static VOID PutQ(_In_ WDFKEY Key, _In_ PCWSTR Name, _In_ LONG64 Val)
 {
     UNICODE_STRING n;
@@ -2857,7 +2847,7 @@ static VOID PutQ(_In_ WDFKEY Key, _In_ PCWSTR Name, _In_ LONG64 Val)
     (VOID)WdfRegistryAssignValue(Key, &n, REG_QWORD, sizeof(v), &v);
 }
 
-/* "Pep_D" + цифра + Suffix */
+/* "Pep_D" + digit + Suffix */
 static VOID PutUD(_In_ WDFKEY Key, _In_ ULONG Dom, _In_ PCWSTR Suffix, _In_ ULONG Val)
 {
     WCHAR b[40];
@@ -2884,7 +2874,7 @@ static VOID PutBD(_In_ WDFKEY Key, _In_ ULONG Dom, _In_ PCWSTR Suffix, _In_reads
     (VOID)WdfRegistryAssignValue(Key, &n, REG_BINARY, Len, (PVOID)Buf);
 }
 
-/* 3.0.0.15: "Pep_Unk" + цифра + Suffix */
+/* 3.0.0.15: "Pep_Unk" + digit + Suffix */
 static VOID PepUnkName(_Out_writes_(Cch) WCHAR *b, _In_ ULONG Cch, _In_ ULONG Slot, _In_ PCWSTR Suffix)
 {
     ULONG i = 0, j;
@@ -2972,7 +2962,7 @@ static const PCWSTR gSeenRegNames[PEP_SEEN] = {
     L"Pep_SeenReg0", L"Pep_SeenReg1", L"Pep_SeenReg2", L"Pep_SeenReg3", L"Pep_SeenReg4", L"Pep_SeenReg5" };
 static const PCWSTR gWatchNames[PEP_WATCH] = { L"Pep_Watch0", L"Pep_Watch1", L"Pep_Watch2", L"Pep_Watch3" };
 
-/* 3.0.0.17: сума поля (за зміщенням у PEP_FBPC) по всіх слотах 0x0A (PASSIVE; прості volatile-читання). */
+/* 3.0.0.17: sum of a field (by offset in PEP_FBPC) over all 0x0A slots (PASSIVE; plain volatile reads). */
 static ULONG PepFbSum(_In_ SIZE_T Off)
 {
     ULONG i, sum = 0;
@@ -2989,7 +2979,7 @@ static ULONG PepFbMaxIrql(VOID)
     return m;
 }
 
-/* 3.0.0.17 (§10.17.4): 0x0A у реєстр. Імена 3.0.0.16 (Pep_FbReadOk/Rej/MaxIrql) — ті самі, тепер суми per-CPU. */
+/* 3.0.0.17: 0x0A to the registry. The 3.0.0.16 names (Pep_FbReadOk/Rej/MaxIrql) are the same, now per-CPU sums. */
 static VOID PepFbFlush(_In_ WDFKEY Key)
 {
     ULONG i, k, src[PEP_FB_NSRC], last[PEP_FB_SLOTS], ok[PEP_FB_SLOTS], ro = 0, sm[EPSS_DOMAINS];
@@ -3007,17 +2997,17 @@ static VOID PepFbFlush(_In_ WDFKEY Key)
     PutU(Key, L"Pep_FbReadOk", PepFbSum(FIELD_OFFSET(PEP_FBPC, Ok)));
     PutU(Key, L"Pep_FbReadRej", PepFbSum(FIELD_OFFSET(PEP_FBPC, Rej)));
     PutU(Key, L"Pep_FbReadMaxIrql", PepFbMaxIrql());
-    PutB(Key, L"Pep_FbSrc", src, sizeof(src));                  /* 4 DWORD: TRUE за джерелом: Nominal, LastIdx, MMIO, Safe */
+    PutB(Key, L"Pep_FbSrc", src, sizeof(src));                  /* 4 DWORDs: TRUE by source: Nominal, LastIdx, MMIO, Safe */
     PutU(Key, L"Pep_FbMmioBad", PepFbSum(FIELD_OFFSET(PEP_FBPC, Bad)));
     PutU(Key, L"Pep_FbClamp", PepFbSum(FIELD_OFFSET(PEP_FBPC, Clamp)));
     PutU(Key, L"Pep_FbThr", PepFbSum(FIELD_OFFSET(PEP_FBPC, Thr)));
-    PutB(Key, L"Pep_FbCpuLast", last, sizeof(last));            /* 9 DWORD (cpu0..7, [8] — не наш CPU): (src << 20) | МГц */
-    PutB(Key, L"Pep_FbCpuOk", ok, sizeof(ok));                  /* 9 DWORD: TRUE по CPU */
-    PutU(Key, L"Pep_FbRoMask", ro);                             /* біт домену: відображення для 0x0A опубліковано */
-    PutB(Key, L"Pep_FbSafeMhz", sm, sizeof(sm));                /* 3 DWORD: Mhz[Safe[0]] (0 — невідомо) */
+    PutB(Key, L"Pep_FbCpuLast", last, sizeof(last));            /* 9 DWORDs (cpu0..7, [8] - not our CPU): (src << 20) | MHz */
+    PutB(Key, L"Pep_FbCpuOk", ok, sizeof(ok));                  /* 9 DWORDs: TRUE per CPU */
+    PutU(Key, L"Pep_FbRoMask", ro);                             /* domain bit: mapping for 0x0A published */
+    PutB(Key, L"Pep_FbSafeMhz", sm, sizeof(sm));                /* 3 DWORDs: Mhz[Safe[0]] (0 - unknown) */
 }
 
-/* 3.0.0.18 (§10.18.5): підсумок поточного буту. */
+/* 3.0.0.18: summary of the current boot. */
 static VOID PepSumFill(_Out_ PEP_SUM *S)
 {
     ULONG d;
@@ -3075,9 +3065,9 @@ static VOID PepSumFlush(_In_ WDFKEY Key)
 
 static VOID PepFlushLocked(_In_ WDFDEVICE Device, _In_ BOOLEAN ZwFlush);
 
-/* ------------------------------------------------------------------ 3.0.0.32 (§10.32): модуль сну M0 (лише gSlp0.On) */
+/* ------------------------------------------------------------------ 3.0.0.32: sleep module M0 (only gSlp0.On) */
 
-/* REGISTER_DEVICE: лише читання вхідних полів ядра (як уже читає 3.0.0.31 для прийнятих), запис — у gSlp0. */
+/* REGISTER_DEVICE: only reads the input fields of the kernel (as 3.0.0.31 already does for accepted ones), writes to gSlp0. */
 static VOID Slp0NoteReg(_In_ PPEP_REGISTER_DEVICE R, _In_ ULONG Why, _In_ ULONG Slot)
 {
     const slp_wc *id = NULL;
@@ -3114,7 +3104,7 @@ static ULONG Slp0Dec(_Out_writes_(11) WCHAR *B, _In_ ULONG V)
     return n;
 }
 
-/* Під gFlushLock (PepFlush). Рядки Reg пишемо один раз кожен (gSlp0RegDone), лічильники — щофлаш поза epoch/системним станом. */
+/* Under gFlushLock (PepFlush). Every Reg line is written once (gSlp0RegDone), the counters at every flush outside an epoch/system state. */
 static ULONG gSlp0RegDone = 0;
 
 static VOID Slp0Flush(_In_ WDFKEY Key)
@@ -3141,7 +3131,7 @@ static VOID Slp0Flush(_In_ WDFKEY Key)
     for (i = 0; i < SLP0_LPI_N; i++) a[i] = (ULONG)gSlp0.LpiCpl[i];
     PutB(Key, L"Pep_Slp_LpiCpl", a, sizeof(ULONG) * SLP0_LPI_N);
     for (i = 0; i < SLP0_LPI_N; i++) q[i] = gSlp0.LpiAcc[i];
-    PutB(Key, L"Pep_Slp_LpiAcc", q, sizeof(q));                /* 100 нс на індекс */
+    PutB(Key, L"Pep_Slp_LpiAcc", q, sizeof(q));                /* 100 ns per index */
     PutU(Key, L"Pep_Slp_EpochOn", (ULONG)gSlp0.EpochOn);
     PutU(Key, L"Pep_Slp_EpochOff", (ULONG)gSlp0.EpochOff);
     PutU(Key, L"Pep_Slp_EpochRaw", (ULONG)gSlp0.EpochRaw);
@@ -3158,11 +3148,11 @@ static VOID Slp0Flush(_In_ WDFKEY Key)
     for (i = 0; i < SLP0_DEV_N; i++) a[i] = (ULONG)gSlp0.DevD[i];
     PutB(Key, L"Pep_Slp_DevD", a, sizeof(a));
 
-    /* Pep_Slp_RegNN = "<код>:<ID>|c<компоненти>f<F-стани0>s<слот>" (код A/1..4 — pepslp0.h; слот 65535 — немає) */
+    /* Pep_Slp_RegNN = "<code>:<ID>|c<components>f<F-states of 0>s<slot>" (codes A/1..4 - pepslp0.h; slot 65535 - none) */
     lim = ((ULONG)gSlp0.RegN < SLP0_MAX_REG) ? (ULONG)gSlp0.RegN : SLP0_MAX_REG;
     while (gSlp0RegDone < lim) {
         e = &gSlp0.Reg[gSlp0RegDone];
-        if (InterlockedCompareExchange(&e->Ready, 1, 1) != 1) break;   /* ще пишеться */
+        if (InterlockedCompareExchange(&e->Ready, 1, 1) != 1) break;   /* still being written */
         for (k = 0; pre[k] != 0; k++) nm[k] = pre[k];
         nm[k++] = (WCHAR)(L'0' + (gSlp0RegDone / 10) % 10);
         nm[k++] = (WCHAR)(L'0' + gSlp0RegDone % 10);
@@ -3179,7 +3169,7 @@ static VOID Slp0Flush(_In_ WDFKEY Key)
     }
 }
 
-/* PepReadParameters (DriverEntry). Лише читання; відсутній / не DWORD => Raw 0xFFFFFFFF => On = 0. */
+/* PepReadParameters (DriverEntry). Reads only; absent / not a DWORD => Raw 0xFFFFFFFF => On = 0. */
 static VOID Slp0ReadParameters(_In_ WDFKEY Key)
 {
     DECLARE_CONST_UNICODE_STRING(nS, L"SleepM0");
@@ -3187,7 +3177,7 @@ static VOID Slp0ReadParameters(_In_ WDFKEY Key)
     Slp0Init(&gSlp0, NT_SUCCESS(WdfRegistryQueryULong(Key, &nS, &v)) ? v : 0xFFFFFFFFUL);
 }
 
-/* 3.0.0.19 (рев'ю п.6): таймер, D0Exit і IRP_MJ_SHUTDOWN пишуть Device Parameters по черзі (PASSIVE, WDFWAITLOCK). */
+/* 3.0.0.19 (review item 6): the timer, D0Exit and IRP_MJ_SHUTDOWN write Device Parameters in turn (PASSIVE, WDFWAITLOCK). */
 static VOID PepFlush(_In_ WDFDEVICE Device, _In_ BOOLEAN ZwFlush)
 {
     WDFWAITLOCK lk = gFlushLock;
@@ -3208,7 +3198,7 @@ static VOID PepFlushLocked(_In_ WDFDEVICE Device, _In_ BOOLEAN ZwFlush)
     PutU(key, L"Pep_Ver", PEP_VER);
     PutU(key, L"Pep_Build", PEP_BUILD);
     PutU(key, L"Pep_Ms", PepNowMs());
-    PutU(key, L"Pep_Mode", gModeEff);                           /* ФАКТИЧНИЙ режим */
+    PutU(key, L"Pep_Mode", gModeEff);                           /* EFFECTIVE mode */
     PutU(key, L"Pep_ModeRaw", gMode);
     PutU(key, L"Pep_ModeSrc", gModeSrc);
     PutU(key, L"Pep_ModeNextRaw", gModeNextRaw);
@@ -3221,7 +3211,7 @@ static VOID PepFlushLocked(_In_ WDFDEVICE Device, _In_ BOOLEAN ZwFlush)
     PutU(key, L"Pep_MaxIdxRaw", gMaxIdxRaw);
     PutU(key, L"Pep_TempSoft", gTempSoft);
     PutU(key, L"Pep_TempHard", gTempHard);
-    /* 3.0.0.18 (§10.18.4): фактичні параметри обмежувача, підсумок буту, ротація */
+    /* 3.0.0.18: effective limiter parameters, boot summary, rotation */
     PutU(key, L"Pep_ThrMode", gThrMode);
     PutU(key, L"Pep_ThrModeRaw", gThrModeRaw);
     PutU(key, L"Pep_TempHyst", gTempHyst);
@@ -3285,7 +3275,7 @@ static VOID PepFlushLocked(_In_ WDFDEVICE Device, _In_ BOOLEAN ZwFlush)
     PutU(key, L"Pep_E2ArmEntryPend", gArmEntryPend ? 1UL : 0UL);
     PutU(key, L"Pep_E2PerfSetOn0", (ULONG)gPerfSetOn0);
     PutU(key, L"Pep_E2ArmWhy12", gArmWhy12 ? 1UL : 0UL);
-    PutU(key, L"Pep_E2ArmWhy14", gArmWhy14 ? 1UL : 0UL);   /* 3.0.0.17 (З3) */
+    PutU(key, L"Pep_E2ArmWhy14", gArmWhy14 ? 1UL : 0UL);   /* 3.0.0.17 (Z3) */
     PutU(key, L"Pep_E2PreBarReq", (ULONG)gPreBarReq);
     PutU(key, L"Pep_E2PreBarLast", (ULONG)gPreBarLast);
     PutU(key, L"Pep_E2PreBarApplied", (ULONG)gPreBarApplied);
@@ -3315,7 +3305,7 @@ static VOID PepFlushLocked(_In_ WDFDEVICE Device, _In_ BOOLEAN ZwFlush)
     PutU(key, L"Pep_MapMask", gMapMask);
     PutU(key, L"Pep_MapRoFallback", gMapRoFallback);
 
-    /* 3.0.0.14 (§10.14): kill-switch, оголошена шкала, dcvs_ctrl з DriverEntry, мітки UTC, відповіді 0x01 по CPU */
+    /* 3.0.0.14: kill-switch, advertised scale, dcvs_ctrl from DriverEntry, UTC stamps, 0x01 replies per CPU */
     PutU(key, L"Pep_Enable", gEnableRaw);
     PutU(key, L"Pep_EnableSt", (ULONG)gEnableSt);
     PutU(key, L"Pep_AdvTop", ((ULONG)gAdvTop[2] << 16) | ((ULONG)gAdvTop[1] << 8) | gAdvTop[0]);
@@ -3345,7 +3335,7 @@ static VOID PepFlushLocked(_In_ WDFDEVICE Device, _In_ BOOLEAN ZwFlush)
             cn[i] = (ULONG)gCapsCpuN[i];
         }
         PutB(key, L"Pep_CapsCpu", cc, sizeof(cc));              /* 8 DWORD: 0x80000000 | perf<<8 | DiscreteCount */
-        PutB(key, L"Pep_CapsCpuN", cn, sizeof(cn));             /* 8 DWORD: кількість 0x01 */
+        PutB(key, L"Pep_CapsCpuN", cn, sizeof(cn));             /* 8 DWORDs: number of 0x01 */
     }
     PutU(key, L"Pep_PerfCapsMask", (ULONG)gPerfCapsMask);
     PutU(key, L"Pep_DiscMask", (ULONG)gDiscMask);
@@ -3353,21 +3343,21 @@ static VOID PepFlushLocked(_In_ WDFDEVICE Device, _In_ BOOLEAN ZwFlush)
     PutU(key, L"Pep_ConstrMask", (ULONG)gConstrMask);
     PutU(key, L"Pep_DiscCntIn", (ULONG)gDiscCntIn);
     PutU(key, L"Pep_DiscCntBad", (ULONG)gDiscCntBad);
-    /* 3.0.0.16 (§10.16.5): feedback-лічильник (0x09/0x0A) і перевірка шкали */
+    /* 3.0.0.16: feedback counter (0x09/0x0A) and scale check */
     PutQ(key, L"Pep_TsFbQry", gTsFbQry);
     PutQ(key, L"Pep_TsFbRead", gTsFbRead);
     PutU(key, L"Pep_FbQryMask", (ULONG)gFbQryMask);
     PutU(key, L"Pep_FbQryRej", (ULONG)gFbQryRej);
     PutU(key, L"Pep_FbQryCntIn", (ULONG)gFbQryCntIn);
     PutU(key, L"Pep_FbQryRate", (ULONG)gFbQryRate);
-    PepFbFlush(key);                                            /* 3.0.0.17 (§10.17.4): per-CPU 0x0A */
+    PepFbFlush(key);                                            /* 3.0.0.17: per-CPU 0x0A */
     PutU(key, L"Pep_FbReadLast", (ULONG)gFbReadLast);
     PutU(key, L"Pep_FbReadMask", (ULONG)gFbReadMask);
     PutU(key, L"Pep_MhzBad", gMhzBad);
     PutU(key, L"Pep_MhzBadAt", gMhzBadAt);
-    PepUnkFlush(key);                                           /* 3.0.0.15 (§10.15) */
+    PepUnkFlush(key);                                           /* 3.0.0.15 */
 
-    /* R1 / R2 / LMh по доменах */
+    /* R1 / R2 / LMh per domain */
     for (i = 0; i < EPSS_DOMAINS; i++) {
         const PEP_DOM *D = &gDom[i];
         PutUD(key, i, L"_En", D->En);
@@ -3399,7 +3389,7 @@ static VOID PepFlushLocked(_In_ WDFDEVICE Device, _In_ BOOLEAN ZwFlush)
             PutUD(key, i, L"_TryLmhS", gTryLmhS[i]);
             PutUD(key, i, L"_Cap", (ULONG)D->Cap);
             PutUD(key, i, L"_LastIdx", (ULONG)D->LastIdx);
-            PutUD(key, i, L"_CapMin", gCapMin[i]);                /* 3.0.0.18; 255 — стелі не було */
+            PutUD(key, i, L"_CapMin", gCapMin[i]);                /* 3.0.0.18; 255 - there was no ceiling */
             PutUD(key, i, L"_CapDn", gCapDn[i]);
             PutUD(key, i, L"_CapUp", gCapUp[i]);
             PutUD(key, i, L"_FloorEff", (gThrFloorPar[i] < D->MaxIdx) ? gThrFloorPar[i] : D->MaxIdx);
@@ -3446,9 +3436,9 @@ static VOID PepFlushLocked(_In_ WDFDEVICE Device, _In_ BOOLEAN ZwFlush)
         PutU(key, L"Pep_CpuRegComp", (ULONG)gCpuRegComp);
         for (i = 0; i < PEP_NCNT; i++) cnt[i] = (ULONG)gPpmCnt[i];
         cnt[PEP_NOTIFY_PPM_FEEDBACK_READ] += PepFbSum(FIELD_OFFSET(PEP_FBPC, Ok)) +
-                                             PepFbSum(FIELD_OFFSET(PEP_FBPC, Rej));   /* 3.0.0.17: 0x0A — з per-CPU */
+                                             PepFbSum(FIELD_OFFSET(PEP_FBPC, Rej));   /* 3.0.0.17: 0x0A - from per-CPU */
         for (i = 0; i < PEP_NCNT; i++) ppmTotal += cnt[i];
-        PutB(key, L"Pep_PpmCnt", cnt, sizeof(cnt));             /* REG_BINARY: 64 DWORD, індекс = ID сповіщення */
+        PutB(key, L"Pep_PpmCnt", cnt, sizeof(cnt));             /* REG_BINARY: 64 DWORDs, index = notification ID */
         PutU(key, L"Pep_PpmTotal", ppmTotal + (ULONG)gPpmHigh);
         PutU(key, L"Pep_PpmHigh", (ULONG)gPpmHigh);
         PutU(key, L"Pep_PpmLastId", (ULONG)gPpmLastId);
@@ -3522,12 +3512,13 @@ static VOID PepFlushLocked(_In_ WDFDEVICE Device, _In_ BOOLEAN ZwFlush)
     if (gSlp0.On) Slp0Flush(key);                               /* 3.0.0.32 */
     if (gBcm.On) BcmFlush(key);                                 /* 3.0.0.33 */
     if (gSlg.On) SlgFlush(key);                                 /* 3.0.0.34 */
+    if (gL3On != 0) L3Flush(key);                               /* 3.0.0.46 */
 
     if (ZwFlush) InterlockedExchange(&gSe6LastZwSt, (LONG)ZwFlushKey(WdfRegistryWdmGetHandle(key)));   /* 3.0.0.21 */
     WdfRegistryClose(key);
 }
 
-/* ------------------------------------------------------------------ діагностика E1 у Parameters (PASSIVE) */
+/* ------------------------------------------------------------------ E1 diagnostics in Parameters (PASSIVE) */
 
 static VOID PepRegU(_In_ WDFKEY Key, _In_ PCWSTR Name, _In_ ULONG V, _Inout_ NTSTATUS *St)
 {
@@ -3539,8 +3530,8 @@ static VOID PepRegU(_In_ WDFKEY Key, _In_ PCWSTR Name, _In_ ULONG V, _Inout_ NTS
     if (!NT_SUCCESS(st) && NT_SUCCESS(*St)) *St = st;
 }
 
-/* Усі E1_Last* одним відкриттям ключа + один ZwFlushKey. Why: 1 = 60 с, 2 = 30 с, 3 = зміна FailSafe/ENTER_SYSTEM_STATE,
- * 4 = D0Exit. Перший запис у бут збільшує E1_LastBoot. */
+/* All E1_Last* with one key open + one ZwFlushKey. Why: 1 = 60 s, 2 = 30 s, 3 = FailSafe/ENTER_SYSTEM_STATE change,
+ * 4 = D0Exit. The first write in a boot increments E1_LastBoot. */
 static VOID PepE1DiagWrite(_In_ ULONG Why)
 {
     WDFKEY key;
@@ -3570,24 +3561,24 @@ static VOID PepE1DiagWrite(_In_ ULONG Why)
         PepRegU(key, L"E1_LastMode", gModeEff, &w);
         PepRegU(key, L"E1_LastPinSt", (ULONG)gPinStatus, &w);
         PepRegU(key, L"E1_LastPpmSt", (ULONG)gPpmStatus, &w);
-        PepRegU(key, L"E1_LastFbSt", (ULONG)gFbStatus, &w);   /* 0xFFFFFFFF — fallback DPM-only не було */
+        PepRegU(key, L"E1_LastFbSt", (ULONG)gFbStatus, &w);   /* 0xFFFFFFFF - there was no DPM-only fallback */
         PepRegU(key, L"E1_LastFs", fs, &w);
-        PepRegU(key, L"E1_LastFsMs", fsMs, &w);               /* мс від DriverEntry до першого FailSafe */
-        PepRegU(key, L"E1_LastFsId", (ULONG)gFailSrc, &w);    /* 0x1xx PPM, 0x2xx DPM, 0 — не колбек */
+        PepRegU(key, L"E1_LastFsMs", fsMs, &w);               /* ms from DriverEntry to the first FailSafe */
+        PepRegU(key, L"E1_LastFsId", (ULONG)gFailSrc, &w);    /* 0x1xx PPM, 0x2xx DPM, 0 - not a callback */
         PepRegU(key, L"E1_LastUpS", (ULONG)(now / 10000000), &w);
         PepRegU(key, L"E1_LastDrvS", (ULONG)((now - gDrvStart) / 10000000), &w);
         PepRegU(key, L"E1_LastWhy", Why, &w);
         PepRegU(key, L"E1_LastSysSt", (ULONG)gSysStateCnt, &w);
         PepRegU(key, L"E1_LastSysIrql", (ULONG)gSysStateIrql, &w);
         PepRegU(key, L"E1_LastPpmHigh", (ULONG)gPpmHigh, &w);
-        PepRegU(key, L"E1_LastStWrErr", (ULONG)gStageWrErr, &w);     /* невдалі записи Stage_x і E2_x (у т.ч. Done E1) */
+        PepRegU(key, L"E1_LastStWrErr", (ULONG)gStageWrErr, &w);     /* failed Stage_x and E2_x writes (including Done E1) */
         PepRegU(key, L"E1_LastStWrSt", (ULONG)gStageWrLast, &w);
-        PepRegU(key, L"E1_LastWrPend", (ULONG)gStageWrPend, &w);    /* записи DriverEntry, відкладені до раннього flush */
-        PepRegU(key, L"E1_LastEfMs", gEfOkMs, &w);                  /* перший успішний ранній flush, мс від DriverEntry */
+        PepRegU(key, L"E1_LastWrPend", (ULONG)gStageWrPend, &w);    /* DriverEntry writes deferred to the early flush */
+        PepRegU(key, L"E1_LastEfMs", gEfOkMs, &w);                  /* first successful early flush, ms since DriverEntry */
         PepRegU(key, L"E1_LastEfFail", gEfFailN, &w);
         PepRegU(key, L"E1_LastDone", gStageDone, &w);
         PepRegU(key, L"E1_LastPpmIdle", (ULONG)(gPpmCnt[PEP_NOTIFY_PPM_IDLE_EXECUTE] + gPpmCnt[PEP_NOTIFY_PPM_IDLE_PRE_EXECUTE]), &w);
-        RtlInitUnicodeString(&n, L"E1_LastPpmIds");             /* біт i = приходило PPM-сповіщення з ID i (0x00..0x3F) */
+        RtlInitUnicodeString(&n, L"E1_LastPpmIds");             /* bit i = a PPM notification with ID i arrived (0x00..0x3F) */
         st = WdfRegistryAssignValue(key, &n, REG_QWORD, sizeof(ids), &ids);
         if (!NT_SUCCESS(st) && NT_SUCCESS(w)) w = st;
         st = ZwFlushKey(WdfRegistryWdmGetHandle(key));
@@ -3603,7 +3594,7 @@ static VOID PepE1DiagWrite(_In_ ULONG Why)
     gE1DiagSys = (ULONG)gSysStateCnt;
 }
 
-/* Таймер: перший тік після 60 с від DriverEntry, далі раз на 30 с і при зміні FailSafe / ENTER_SYSTEM_STATE. */
+/* Timer: first tick 60 s after DriverEntry, then every 30 s and on FailSafe / ENTER_SYSTEM_STATE change. */
 static VOID PepE1DiagTick(VOID)
 {
     LONG64 now = (LONG64)KeQueryInterruptTime();
@@ -3615,11 +3606,11 @@ static VOID PepE1DiagTick(VOID)
                (ULONG)gSysStateCnt != gE1DiagSys) {
         PepE1DiagWrite(3);
     } else if (now - gE1DiagLast >= (LONG64)((gProd != 0) ? gProdFlushMin * 60UL : 30UL) * 10 * 1000 * 1000) {
-        PepE1DiagWrite(2);                                    /* 3.0.0.22: ProdProfile => раз на ProdFlushMin хв */
+        PepE1DiagWrite(2);                                    /* 3.0.0.22: ProdProfile => once per ProdFlushMin min */
     }
 }
 
-/* ------------------------------------------------------------------ дослід E1 файлом (PASSIVE) */
+/* ------------------------------------------------------------------ E1 file experiment (PASSIVE) */
 
 static ULONG PepCrc32(_In_reads_bytes_(Len) const UCHAR *P, _In_ ULONG Len)
 {
@@ -3652,7 +3643,7 @@ static VOID PepStgFill(_In_ ULONG Magic, _In_ ULONG Seq, _In_ ULONG S0, _In_ ULO
     r->Crc = PepCrc32(gFileBuf, FIELD_OFFSET(PEP_STG_REC, Crc));
 }
 
-/* Один вирівняний сектор з gFileBuf + ZwFlushBuffersFile. Статуси — у gFileWrSt/gFileFlSt. */
+/* One aligned sector from gFileBuf + ZwFlushBuffersFile. Statuses go to gFileWrSt/gFileFlSt. */
 static BOOLEAN PepStgWrite(_In_ ULONG Off)
 {
     IO_STATUS_BLOCK io;
@@ -3676,7 +3667,7 @@ static BOOLEAN PepStgWrite(_In_ ULONG Off)
     return TRUE;
 }
 
-/* Викликати під gFileMx. */
+/* Call under gFileMx. */
 static VOID PepStgCloseLocked(VOID)
 {
     gFileLoop = FALSE;
@@ -3699,9 +3690,9 @@ static VOID PepStgClose(VOID)
     (VOID)KeReleaseMutex(&gFileMx, FALSE);
 }
 
-/* 3.0.0.14: PepStgStart (відкриття файлу в DriverEntry) видалено — boot-start; дослід вимкнено (Pep_StageTestIgn=3). */
+/* 3.0.0.14: PepStgStart (opening the file in DriverEntry) removed - boot-start; the experiment is disabled (Pep_StageTestIgn=3). */
 
-/* Таймер: сектор 1 раз на 1 с протягом 600 с від DriverEntry (seq 1..600), потім закрити. */
+/* Timer: sector 1 once per second for 600 s from DriverEntry (seq 1..600), then close. */
 static VOID PepStgTick(VOID)
 {
     LONG prevWr, prevFl;
@@ -3717,7 +3708,7 @@ static VOID PepStgTick(VOID)
             if (PepStgWrite(PEP_STG_SECTOR)) {
                 gFileSeq++;
             } else if (gFileErr >= 10) {
-                PepStgCloseLocked();                          /* не мучимо диск */
+                PepStgCloseLocked();                          /* do not torment the disk */
             }
             InterlockedExchange(&gDirty, 1);
         } else {
@@ -3727,14 +3718,14 @@ static VOID PepStgTick(VOID)
     (VOID)KeReleaseMutex(&gFileMx, FALSE);
 }
 
-/* 3.0.0.7: відкладена ініціалізація (PASSIVE, таймер, >= PepDelayS після DriverEntry — після ініціалізації реєстру,
- * тож Attempt + ZwFlushKey справді на диску). Порядок кожного етапу: Attempt+flush -> (лише при успіху) дія -> Done+flush. */
+/* 3.0.0.7: deferred initialization (PASSIVE, timer, >= PepDelayS after DriverEntry - after registry initialization,
+ * so Attempt + ZwFlushKey really reach the disk). Order of each stage: Attempt+flush -> (only on success) action -> Done+flush. */
 static VOID PepDeferredInit(VOID)
 {
     ULONG stop = (ULONG)gFailSafe & (FS_D0EXIT | FS_SYSSTATE | FS_UNLOAD);
 
     gHwTime = (LONG64)KeQueryInterruptTime();
-    /* С-2: система вже вимикається / засинає / драйвер вивантажується => ні MMIO, ні Attempt R1/R2. */
+    /* S-2: the system is already shutting down / sleeping / the driver is unloading => no MMIO, no Attempt R1/R2. */
     if (stop != 0) {
         ULONG hw = gModeEff & (PM_R1 | PM_R2);
         gDeferStop = stop;
@@ -3749,13 +3740,13 @@ static VOID PepDeferredInit(VOID)
     }
     if ((gModeEff & (PM_R1 | PM_R2)) != 0) PepHwInit();       /* R1: Attempt -> EPSS -> Done; R2: Attempt -> LUT */
     if ((gModeEff & PM_R2) != 0) {
-        PepThermal();                                          /* перше читання TSENS */
-        PepStageEnd(PM_R2);                                    /* LUT + TSENS прочитано й перевірено */
+        PepThermal();                                          /* first TSENS read */
+        PepStageEnd(PM_R2);                                    /* LUT + TSENS read and validated */
     }
-    PepStageDeps();                                            /* R1/R2 випали => E2 теж */
-    /* 3.0.0.13: бут з Arm=1 — бар'єр частоти. Не ON (без PPM / запис Arm=2 у DriverEntry не вдався) => без E2;
-     * ON, але Arm=2 до цього моменту не став durable (PepArmGate) => E2 цього буту вимкнено (ArmSkip=13). PERF_SET далі
-     * лише відповідає: без gE2On і RW-відображення запису немає. */
+    PepStageDeps();                                            /* R1/R2 dropped out => E2 too */
+    /* 3.0.0.13: boot with Arm=1 - frequency barrier. Not ON (no PPM / Arm=2 write in DriverEntry failed) => no E2;
+     * ON, but Arm=2 did not become durable by now (PepArmGate) => E2 of this boot is disabled (ArmSkip=13). PERF_SET afterwards
+     * only replies: without gE2On and the RW mapping there is no write. */
     if (gArmCand) {
         if (gE2Adv != PEP_ADV_ON && gArmSkip == 0) gArmSkip = 7;
         if (gE2Adv == PEP_ADV_ON && !gArmDurable && gArmSkip == 0) gArmSkip = 13;
@@ -3765,9 +3756,9 @@ static VOID PepDeferredInit(VOID)
             gSkipReason |= ((gE2Adv != PEP_ADV_ON) ? 0x01UL : 0x08UL) << 24;
         }
     }
-    /* С-1: перше оголошення (ArmOk != 1) — durable Arm=2 (реєстр уже ініціалізовано) ДО E2Init. Не вдалось => без E2.
-     * 3.0.0.11: сюди доходить лише бут, де ворота вже записали durable Arm=2; тут — повтор і свіжий gArmT2.
-     * 3.0.0.13: виконується і при ArmSkip=13 (E2 вже вимкнено) — лише ще раз Arm=2 на диск (безпечний бік). */
+    /* S-1: first advertisement (ArmOk != 1) - durable Arm=2 (registry already initialized) BEFORE E2Init. Failure => no E2.
+     * 3.0.0.11: only a boot where the gate already wrote durable Arm=2 gets here; here - a retry and a fresh gArmT2.
+     * 3.0.0.13: also runs with ArmSkip=13 (E2 already disabled) - just writes Arm=2 to disk once more (the safe side). */
     if (gE2Adv == PEP_ADV_ON && gArmOk != 1) {
         if (NT_SUCCESS(PepParamPutU(L"E2_Arm", 2))) {
             gArmT2 = (LONG64)KeQueryInterruptTime();
@@ -3786,22 +3777,22 @@ static VOID PepDeferredInit(VOID)
 _Use_decl_annotations_
 VOID PepEvtTimer(WDFTIMER Timer)
 {
-    /* PASSIVE_LEVEL (ExecutionLevel таймера); одноразовий, переозброюємо самі. */
+    /* PASSIVE_LEVEL (timer ExecutionLevel); one-shot, we re-arm ourselves. */
     BOOLEAN hw = ((gModeEff & (PM_R1 | PM_R2)) != 0);
     BOOLEAN zw, ring, now;
     ULONG d;
     KIRQL old;
 
     gTick++;
-    Se6Tick();                                                 /* 3.0.0.19: інкремент Se6_Tries => durable */
-    QcTick((WDFDEVICE)WdfTimerGetParentObject(Timer));         /* 3.0.0.22: параметри на льоту, WLAN_EN, 4a0, UAR7 */
-    RpTick();                                                  /* 3.0.0.25: RpmhMode=0 => одразу вихід */
-    AdTick();                                                  /* 3.0.0.28: AdspMode=0 => одразу вихід */
+    Se6Tick();                                                 /* 3.0.0.19: Se6_Tries increment => durable */
+    QcTick((WDFDEVICE)WdfTimerGetParentObject(Timer));         /* 3.0.0.22: on-the-fly parameters, WLAN_EN, 4a0, UAR7 */
+    RpTick();                                                  /* 3.0.0.25: RpmhMode=0 => immediate exit */
+    AdTick();                                                  /* 3.0.0.28: AdspMode=0 => returns at once */
     PepStgTick();
     PepE1DiagTick();
-    PepArmGate();                                              /* 3.0.0.11 (К-2): лише бут з Arm=1, до PepDelayS */
-    /* К-1: записи в Parameters з DriverEntry (Attempt E1, Arm=2) могли не дійти до диска — флашимо щотіку до PepDelayS. */
-    /* до PepDelayS, а якщо жоден ранній flush ще не вдався — і далі, доки не вдасться */
+    PepArmGate();                                              /* 3.0.0.11 (K-2): only a boot with Arm=1, until PepDelayS */
+    /* K-1: Parameters writes from DriverEntry (Attempt E1, Arm=2) may not have reached disk - flush every tick until PepDelayS. */
+    /* until PepDelayS, and if no early flush has succeeded yet - also afterwards, until one does */
     if (gEarlyFlush && (!gHwDone || gEfOkMs == 0xFFFFFFFFUL)) {
         gEarlyFlushSt = PepParamFlush();
         gEarlyFlushN++;
@@ -3809,7 +3800,7 @@ VOID PepEvtTimer(WDFTIMER Timer)
             gEfFailN++;
         } else if (gEfOkMs == 0xFFFFFFFFUL) {
             gEfOkMs = (ULONG)(((LONG64)KeQueryInterruptTime() - gDrvStart) / 10000);
-            InterlockedExchange(&gE1DiagNow, 1);              /* E1_LastEfMs — одразу */
+            InterlockedExchange(&gE1DiagNow, 1);              /* E1_LastEfMs - at once */
         }
     }
     if (!gHwDone && (LONG64)KeQueryInterruptTime() - gDrvStart >= (LONG64)gDelayS * 10 * 1000 * 1000) {
@@ -3817,23 +3808,24 @@ VOID PepEvtTimer(WDFTIMER Timer)
         PepDeferredInit();
     }
     PepArmWhyTick();
-    if (gHwDone) {                                             /* до цього — жодного MMIO EPSS/TSENS */
+    if (gHwDone) {                                             /* before this - no EPSS/TSENS MMIO at all */
         PepThermal();
         PepLmh();
-        TscTick();                                             /* 3.0.0.26: стеля TSENS-капу ДО запису цього тіку */
-        EpsTick();                                             /* 3.0.0.27: EpssMode=0 => одразу вихід; пише лише без E2 */
-        if (gBcm.On) BcmTick();                                /* 3.0.0.33: DDR/BCM (TCS1), BcmMode=0 => не кличеться */
-        if (gSlg.On) SstTick();                                /* 3.0.0.34: M1, лише читання; SlpStats=0 => одразу вихід */
+        TscTick();                                             /* 3.0.0.26: TSENS cap ceiling BEFORE this tick's write */
+        EpsTick();                                             /* 3.0.0.27: EpssMode=0 => immediate exit; writes only without E2 */
+        if (gBcm.On) BcmTick();                                /* 3.0.0.33: DDR/BCM (TCS1), BcmMode=0 => not called */
+        if (gSlg.On) SstTick();                                /* 3.0.0.34: M1, reads only; SlpStats=0 => returns at once */
+        if (gL3On != 0) L3Tick();                              /* 3.0.0.46: L3 frequency, reads only */
     }
 
-    /* E2: щосекунди переписуємо цільовий індекс з поточною стелею (теплова стеля діє одразу, гонки виправляються).
-     * К1(2): секція запису на DISPATCH_LEVEL — fail-safe з <= DISPATCH на цьому CPU її не перерве. */
+    /* E2: every second we rewrite the target index with the current ceiling (the thermal ceiling takes effect at once, races are corrected).
+     * K1(2): the write section is at DISPATCH_LEVEL - a fail-safe from <= DISPATCH on this CPU cannot interrupt it. */
     if (gE2On != 0) {
         KeRaiseIrql(DISPATCH_LEVEL, &old);
         InterlockedIncrement(&gInFlight);
         if (gFailSafe == 0) {
-            for (d = 0; d < EPSS_DOMAINS; d++) PepApplyDomain(d, TRUE);   /* з пост-перевіркою gFailSafe */
-            /* 3.0.0.13: перший тік після gE2On застосував останні запити до бар'єра (уже обрізані PepDomCap) */
+            for (d = 0; d < EPSS_DOMAINS; d++) PepApplyDomain(d, TRUE);   /* with a gFailSafe post-check */
+            /* 3.0.0.13: the first tick after gE2On applied the last pre-barrier requests (already clamped by PepDomCap) */
             if (gPreBarAppIdx == -1 && gFailSafe == 0) {
                 ULONG pk = 0;
                 for (d = 0; d < EPSS_DOMAINS; d++) pk |= ((ULONG)gDom[d].LastIdx & 0xFFUL) << (8 * d);
@@ -3844,13 +3836,13 @@ VOID PepEvtTimer(WDFTIMER Timer)
         InterlockedDecrement(&gInFlight);
         KeLowerIrql(old);
     }
-    TscVerify();                                               /* 3.0.0.26: readback +0x320 (лише читання) і відкат */
+    TscVerify();                                               /* 3.0.0.26: +0x320 readback (read only) and rollback */
 
-    PepStageTick();                                            /* Done E1/E2, підтвердження E2_OkIdx (PASSIVE) */
-    PepArmWhy12(FALSE);                                        /* 3.0.0.13 (З2): лише діагностика */
+    PepStageTick();                                            /* Done E1/E2, E2_OkIdx confirmation (PASSIVE) */
+    PepArmWhy12(FALSE);                                        /* 3.0.0.13 (Z2): diagnostics only */
 
-    /* К1(3): після fail-safe ще PEP_RESTORE_RETRY тіків ідемпотентно переписуємо безпечні індекси (поза секцією),
-     * щоб закрити будь-яку гонку із записом, що встиг після відновлення. */
+    /* K1(3): after fail-safe PEP_RESTORE_RETRY more ticks idempotently rewrite the safe indexes (outside the section),
+     * to close any race with a write that got in after the restore. */
     if (gFailSafe != 0 && gWroteMask != 0 && gRestoreRetry < PEP_RESTORE_RETRY) {
         for (d = 0; d < EPSS_DOMAINS; d++) {
             if ((gWroteMask & (1L << d)) != 0) PepHwRestore(d);
@@ -3858,8 +3850,8 @@ VOID PepEvtTimer(WDFTIMER Timer)
         InterlockedIncrement(&gRestoreRetry);
     }
 
-    /* 3.0.0.34 M2: стандбай без активних модулів керування => без флашу (gFlushNow/gDirty лишаються до першого звичайного
-     * тіку), наступний тік через 30 с. SlpQuiet=0 => SlqQuiet не кличеться. */
+    /* 3.0.0.34 M2: standby without active control modules => no flush (gFlushNow/gDirty stay until the first ordinary
+     * tick), next tick in 30 s. SlpQuiet=0 => SlqQuiet is not called. */
     if (gSlg.On && SlqQuiet()) {
         (VOID)WdfTimerStart(Timer, WDF_REL_TIMEOUT_IN_MS(SLQ_TICK_MS));
         return;
@@ -3867,8 +3859,8 @@ VOID PepEvtTimer(WDFTIMER Timer)
     now = (InterlockedExchange(&gFlushNow, 0) != 0);
     ring = (gSe6On != 0 && Se6RingDirty()) || QcRingsDirty();   /* 3.0.0.22: + Pcie_Ring / Uar7_Ring */
     if (gProd != 0) {
-        /* 3.0.0.22 ProdProfile=1: Device Parameters лише на подію (gFlushNow) або раз на ProdFlushMin хв (тоді ж
-         * ZwFlushKey); нові події кілець -- не частіше QC_PROD_RING_S; Se6RingZw не діє; перший флаш буту -- одразу. */
+        /* 3.0.0.22 ProdProfile=1: Device Parameters only on event (gFlushNow) or once per ProdFlushMin min (with
+         * ZwFlushKey then); new ring events - no more often than QC_PROD_RING_S; Se6RingZw has no effect; the first flush of a boot - at once. */
         ULONG since = gTick - gProdLastTick;
         BOOLEAN per = (gProdFlushN == 0) || (since >= gProdFlushMin * 60UL);
         zw = now || per;
@@ -3880,8 +3872,8 @@ VOID PepEvtTimer(WDFTIMER Timer)
         }
     } else {
         zw = now || (hw && (gTick % PEP_ZWFLUSH_TICKS) == 0);
-        /* 3.0.0.21: нові події в кільці UAR7 => флаш цього ж тіку (1 с); Se6RingZw=1 => і ZwFlushKey (поки NoGate або
-         * перші 600 с буту). */
+        /* 3.0.0.21: new events in the UAR7 ring => flush on this same tick (1 s); Se6RingZw=1 => also ZwFlushKey (while NoGate or the
+         * first 600 s of the boot). */
         if ((gSe6On != 0 && Se6RingDirty()) && gSe6RingZw == 1 && !zw && (gSe6NoGate == 1 || PepNowMs() < 600000UL)) {
             zw = TRUE;
             InterlockedIncrement(&gSe6RingZwN);
@@ -3895,8 +3887,8 @@ VOID PepEvtTimer(WDFTIMER Timer)
 
 /* ------------------------------------------------------------------ PnP */
 
-/* 3.0.0.18 (зауваження reviewer до 3.0.0.17): повернення в D0 => 0x0A знову читає MMIO (+0x20). Лише gNoMmio:
- * засувка gFailSafe (FS_D0EXIT) лишається до ребуту — запису +0x320 після D0Exit, як і раніше, немає. */
+/* 3.0.0.18 (reviewer note on 3.0.0.17): return to D0 => 0x0A reads MMIO (+0x20) again. gNoMmio only:
+ * the gFailSafe latch (FS_D0EXIT) stays until reboot - there is no +0x320 write after D0Exit, as before. */
 _Use_decl_annotations_
 NTSTATUS PepEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState)
 {
@@ -3913,14 +3905,14 @@ _Use_decl_annotations_
 NTSTATUS PepEvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE TargetState)
 {
     InterlockedIncrement(&gD0ExitN);
-    if (TargetState == WdfPowerDeviceD3Final) QcDiOff();   /* 3.0.0.22: {55beca03} вимкнути перед видаленням */
-    AdD0Exit();                                     /* 3.0.0.28: автозняття голосів/load_state лише без Pin/Hold; ДО FailSafe */
-    if (gBcm.On) BcmD0Exit();                       /* 3.0.0.33: лише засувка «нових записів BCM немає» */
-    InterlockedExchange(&gClean, 1);                /* 3.0.0.18: Pep_Sum.Clean=1 у PepFlush нижче (з ZwFlushKey) */
-    PepFailSafe(FS_D0EXIT);                         /* вимкнення / D3: повертаємо безпечні індекси */
-    PepStgClose();                                  /* дослід E1: закрити хендл (PASSIVE) */
-    PepE1DiagWrite(4);                              /* E1_Last*: стан на момент D0Exit (і до 60 с теж) */
-    PepArmWhy12(TRUE);                              /* 3.0.0.13 (З2): perf=TRUE було, Done E2 немає => E2_ArmWhy=12 */
+    if (TargetState == WdfPowerDeviceD3Final) QcDiOff();   /* 3.0.0.22: turn {55beca03} off before removal */
+    AdD0Exit();                                     /* 3.0.0.28: automatic release of votes/load_state only without Pin/Hold; BEFORE FailSafe */
+    if (gBcm.On) BcmD0Exit();                       /* 3.0.0.33: only the latch "no new BCM writes" */
+    InterlockedExchange(&gClean, 1);                /* 3.0.0.18: Pep_Sum.Clean=1 in PepFlush below (with ZwFlushKey) */
+    PepFailSafe(FS_D0EXIT);                         /* shutdown / D3: return the safe indexes */
+    PepStgClose();                                  /* E1 experiment: close the handle (PASSIVE) */
+    PepE1DiagWrite(4);                              /* E1_Last*: state at the moment of D0Exit (and before 60 s too) */
+    PepArmWhy12(TRUE);                              /* 3.0.0.13 (Z2): perf=TRUE was seen, E2 not Done => E2_ArmWhy=12 */
     PepFlush(Device, TRUE);
     return STATUS_SUCCESS;
 }
@@ -3930,12 +3922,12 @@ VOID PepEvtDriverUnload(WDFDRIVER Driver)
 {
     UNREFERENCED_PARAMETER(Driver);
     Se6BugUnreg();                                  /* 3.0.0.21 */
-    PepFailSafe(FS_UNLOAD);                         /* не має статися (драйвер прибито), але про всяк випадок */
+    PepFailSafe(FS_UNLOAD);                         /* must not happen (the driver is pinned), but just in case */
     PepStgClose();
-    PepUnmapAll();                                  /* П.2 */
+    PepUnmapAll();                                  /* P.2 */
 }
 
-/* 3.0.0.18 (§10.18.5): прочитати Pep_Sum; валідний => true, *S заповнено. */
+/* 3.0.0.18: read Pep_Sum; valid => true, *S filled. */
 static BOOLEAN PepSumGet(_In_ WDFKEY Key, _In_ PCUNICODE_STRING Name, _Out_ PEP_SUM *S)
 {
     ULONG len = 0, type = 0;
@@ -3948,10 +3940,10 @@ static BOOLEAN PepSumGet(_In_ WDFKEY Key, _In_ PCUNICODE_STRING Name, _Out_ PEP_
     return (BOOLEAN)(S->Ver == PEP_SUM_VER && S->Size == sizeof(*S) && S->BootSeq != 0);
 }
 
-/* 3.0.0.18 (§10.18.5): ротація підсумку на старті — у DeviceAdd після WdfDeviceCreate, ДО WdfTimerStart (першого
- * PepFlush). Pep_Sum попереднього буту => Pep_SumPrev1 (Prev1 => Prev2 => Prev3) і плоскі Pep_*Prev, якщо його BootSeq
- * ще не ротовано. Без ZwFlushKey: якщо ротація не дійшла до диска до краху, наступний бут повторить її (BootSeq не дасть
- * подвоєння). Лише Device Parameters (Services\pipapep\Parameters не чіпаємо). */
+/* 3.0.0.18: summary rotation at start - in DeviceAdd after WdfDeviceCreate, BEFORE WdfTimerStart (the first
+ * PepFlush). Pep_Sum of the previous boot => Pep_SumPrev1 (Prev1 => Prev2 => Prev3) and flat Pep_*Prev, if its BootSeq
+ * has not been rotated yet. No ZwFlushKey: if the rotation did not reach disk before a crash, the next boot repeats it (BootSeq prevents
+ * duplication). Device Parameters only (Services\pipapep\Parameters is not touched). */
 static VOID PepRotate(_In_ WDFDEVICE Device)
 {
     DECLARE_CONST_UNICODE_STRING(nSum, L"Pep_Sum");
@@ -3992,7 +3984,7 @@ static VOID PepRotate(_In_ WDFDEVICE Device)
         if (cur->BootSeq > seq) seq = cur->BootSeq;
         if (cur->TmaxDC > tmax) tmax = cur->TmaxDC;
         if (h1 && p1->BootSeq == cur->BootSeq) {
-            gRotSt = 2;                                         /* уже ротовано (повторний старт без нового Pep_Sum) */
+            gRotSt = 2;                                         /* already rotated (restart without a new Pep_Sum) */
         } else {
             if (h2) PutB(key, L"Pep_SumPrev3", p2, sizeof(*p2));
             if (h1) PutB(key, L"Pep_SumPrev2", p1, sizeof(*p1));
@@ -4019,7 +4011,7 @@ static VOID PepRotate(_In_ WDFDEVICE Device)
 
         }
     } else {
-        /* Pep_Sum немає: перший бут 3.0.0.18 після старішої збірки => плоскі Prev з її лічильників (Clean невідомий). */
+        /* Pep_Sum is absent: the first 3.0.0.18 boot after an older build => flat Prev from its counters (Clean unknown). */
         gRotSt = 3;
         if (NT_SUCCESS(WdfRegistryQueryULong(key, &nBuild, &v)) && v != 0 && v < PEP_BUILD) {
             PutU(key, L"Pep_PrevBootSeq", 0);
@@ -4037,7 +4029,7 @@ static VOID PepRotate(_In_ WDFDEVICE Device)
             gRotSt = 5;
         }
     }
-    Se6RotateNote(key);                                        /* 3.0.0.19: лише лог (Se6_EnablePrev) */
+    Se6RotateNote(key);                                        /* 3.0.0.19: log only (Se6_EnablePrev) */
     if (seq == 0xFFFFFFFFUL) seq = 0;
     gBootSeq = seq + 1;
     InterlockedExchange(&gTmaxEver, tmax);
@@ -4059,21 +4051,21 @@ NTSTATUS PepEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
 
     PAGED_CODE();
     UNREFERENCED_PARAMETER(Driver);
-    PepStampOnce(&gTsDevAdd);                       /* 3.0.0.14: boot-start => пристрій може з'явитися пізніше за PoFx */
+    PepStampOnce(&gTsDevAdd);                       /* 3.0.0.14: boot-start => the device may appear later than PoFx */
 
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnp);
-    pnp.EvtDeviceD0Entry = PepEvtD0Entry;           /* 3.0.0.18: знімає FS_D0EXIT з gNoMmio */
+    pnp.EvtDeviceD0Entry = PepEvtD0Entry;           /* 3.0.0.18: clears FS_D0EXIT from gNoMmio */
     pnp.EvtDeviceD0Exit = PepEvtD0Exit;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
-    QcDeviceInit(DeviceInit);                       /* 3.0.0.22: IRP_MN_QUERY_INTERFACE (рішення -- за Pep_QcIfaces) */
+    QcDeviceInit(DeviceInit);                       /* 3.0.0.22: IRP_MN_QUERY_INTERFACE (decision - by Pep_QcIfaces) */
 
     status = WdfDeviceCreate(&DeviceInit, WDF_NO_OBJECT_ATTRIBUTES, &device);
     if (!NT_SUCCESS(status)) return status;
 
     if (NT_SUCCESS(gRegStatus)) WdfDeviceSetStaticStopRemove(device, FALSE);
-    if (NT_SUCCESS(gRegStatus)) gPnpDev = device;   /* 3.0.0.19: для PepFlush з IRP_MJ_SHUTDOWN (лише прибитий пристрій) */
-    AdDeviceAdd(device);                            /* 3.0.0.30: device interface pepif -- лише збірка E і AdspMode 3 */
-    PepRotate(device);                              /* 3.0.0.18: ДО першого PepFlush (таймер нижче) */
+    if (NT_SUCCESS(gRegStatus)) gPnpDev = device;   /* 3.0.0.19: for PepFlush from IRP_MJ_SHUTDOWN (only the pinned device) */
+    AdDeviceAdd(device);                            /* 3.0.0.30: device interface pepif -- only build E and AdspMode 3 */
+    PepRotate(device);                              /* 3.0.0.18: BEFORE the first PepFlush (timer below) */
 
     WDF_TIMER_CONFIG_INIT(&tcfg, PepEvtTimer);
     tcfg.AutomaticSerialization = FALSE;
@@ -4087,7 +4079,7 @@ NTSTATUS PepEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     return STATUS_SUCCESS;
 }
 
-/* ------------------------------------------------------------------ ініціалізація (INIT, PASSIVE) */
+/* ------------------------------------------------------------------ initialization (INIT, PASSIVE) */
 
 _Use_decl_annotations_
 static VOID PepReadParameters(WDFDRIVER Driver)
@@ -4109,7 +4101,7 @@ static VOID PepReadParameters(WDFDRIVER Driver)
     DECLARE_CONST_UNICODE_STRING(nArmOk, L"E2_ArmOk");
     DECLARE_CONST_UNICODE_STRING(nStgT, L"PepStageTest");
     DECLARE_CONST_UNICODE_STRING(nE1Boot, L"E1_LastBoot");
-    DECLARE_CONST_UNICODE_STRING(nThrMode, L"PepThrMode");     /* 3.0.0.18 (§10.18.3) */
+    DECLARE_CONST_UNICODE_STRING(nThrMode, L"PepThrMode");     /* 3.0.0.18 */
     DECLARE_CONST_UNICODE_STRING(nHyst, L"PepTempHyst");
     DECLARE_CONST_UNICODE_STRING(nMid, L"PepTempMid");
     DECLARE_CONST_UNICODE_STRING(nHigh, L"PepTempHigh");
@@ -4130,24 +4122,24 @@ static VOID PepReadParameters(WDFDRIVER Driver)
         gMode = v;
         gModePepRaw = v;
     }
-    /* 3.0.0.10: PepModeNext (DWORD) має пріоритет над PepMode. Драйвер його НЕ пише і НЕ видаляє (це робить Linux
-     * при відкаті). Старі збірки (<= 3.0.0.9) його не знають і беруть PepMode. Невалідні біти — тими самими
-     * правилами, що й PepMode (PM_KNOWN, E2 без R1+R2+E1 => Pep_E2Ignored). */
+    /* 3.0.0.10: PepModeNext (DWORD) takes priority over PepMode. The driver does NOT write or delete it (Linux does that
+     * on rollback). Old builds (<= 3.0.0.9) do not know it and take PepMode. Invalid bits are handled by the same
+     * rules as PepMode (PM_KNOWN, E2 without R1+R2+E1 => Pep_E2Ignored). */
     if (NT_SUCCESS(WdfRegistryQueryULong(key, &nModeNext, &v))) {
         gModeNextRaw = v;
         gMode = v;
         gModeSrc = 1;
     }
-    /* 3.0.0.12: PepModeE2 (DWORD) має пріоритет над PepModeNext і PepMode. Збірки <= 3.0.0.11 його не знають, тож біт
-     * E2 кладуть лише сюди: стара збірка, що стартувала замість нової, бачить PepModeNext без E2 (gE2Req=FALSE) і
-     * E2_Arm не пише. Валідація та сама; драйвер PepModeE2 НЕ пише і НЕ видаляє (це робить Linux при відкаті). */
+    /* 3.0.0.12: PepModeE2 (DWORD) takes priority over PepModeNext and PepMode. Builds <= 3.0.0.11 do not know it, so the E2
+     * bit is put only here: an old build that started instead of the new one sees PepModeNext without E2 (gE2Req=FALSE) and
+     * does not write E2_Arm. Same validation; the driver does NOT write or delete PepModeE2 (Linux does that on rollback). */
     if (NT_SUCCESS(WdfRegistryQueryULong(key, &nModeE2, &v))) {
         gModeE2Raw = v;
         gMode = v;
         gModeSrc = 2;
     }
 
-    /* PepMaxIdx: REG_BINARY рівно 3 байти = silver, gold, prime (напр. hex:10,0b,0a). Інше — типові 16/11/10. */
+    /* PepMaxIdx: REG_BINARY of exactly 3 bytes = silver, gold, prime (e.g. hex:10,0b,0a). Anything else - defaults 16/11/10. */
     len = 0;
     type = 0;
     status = WdfRegistryQueryValue(key, &nMaxIdx, sizeof(mi), mi, &len, &type);
@@ -4158,11 +4150,11 @@ static VOID PepReadParameters(WDFDRIVER Driver)
 
     if (NT_SUCCESS(WdfRegistryQueryULong(key, &nSoft, &v))) gTempSoft = v;
     if (NT_SUCCESS(WdfRegistryQueryULong(key, &nHard, &v))) gTempHard = v;
-    if (gTempSoft < 500 || gTempSoft > 950) gTempSoft = 850;          /* межі здорового глузду, °C*10 */
+    if (gTempSoft < 500 || gTempSoft > 950) gTempSoft = 850;          /* sanity limits, C*10 */
     if (gTempHard < gTempSoft || gTempHard > 1000) gTempHard = (gTempSoft < 950) ? 950 : gTempSoft;
     if (NT_SUCCESS(WdfRegistryQueryULong(key, &nDisc, &v))) gDiscrete = (v != 0) ? 1UL : 0UL;
 
-    /* 3.0.0.18: ступінчастий обмежувач. Значення поза межами => типові (як PepTempSoft/Hard). */
+    /* 3.0.0.18: stepped limiter. Values out of range => defaults (as PepTempSoft/Hard). */
     if (NT_SUCCESS(WdfRegistryQueryULong(key, &nThrMode, &v))) {
         gThrModeRaw = v;
         gThrMode = (v <= 1) ? v : 1UL;
@@ -4176,7 +4168,7 @@ static VOID PepReadParameters(WDFDRIVER Driver)
     if (NT_SUCCESS(WdfRegistryQueryULong(key, &nHold, &v)) && v >= 1 && v <= 60) gThrHoldS = v;
     if (NT_SUCCESS(WdfRegistryQueryULong(key, &nUp, &v)) && v >= 1 && v <= 30) gThrUpS = v;
     if (NT_SUCCESS(WdfRegistryQueryULong(key, &nTsSet, &v))) gTsSet = (v == 0) ? 0UL : 1UL;
-    /* PepThrFloor: REG_BINARY рівно 3 байти (silver, gold, prime), кожен < EPSS_ROWS_MAX; далі min(Floor, MaxIdx). */
+    /* PepThrFloor: REG_BINARY of exactly 3 bytes (silver, gold, prime), each < EPSS_ROWS_MAX; then min(Floor, MaxIdx). */
     len = 0;
     type = 0;
     status = WdfRegistryQueryValue(key, &nFloor, sizeof(mi), mi, &len, &type);
@@ -4186,7 +4178,7 @@ static VOID PepReadParameters(WDFDRIVER Driver)
         gThrFloorRaw = ((ULONG)mi[2] << 16) | ((ULONG)mi[1] << 8) | mi[0];
     }
 
-    /* PepDelayS: мінімум 60 (менші значення ігноруються), максимум 3600. */
+    /* PepDelayS: minimum 60 (smaller values are ignored), maximum 3600. */
     if (NT_SUCCESS(WdfRegistryQueryULong(key, &nDelay, &v)) && v >= 60 && v <= 3600) gDelayS = v;
 
     if (NT_SUCCESS(WdfRegistryQueryULong(key, &nStgT, &v))) {
@@ -4197,7 +4189,7 @@ static VOID PepReadParameters(WDFDRIVER Driver)
     if (NT_SUCCESS(WdfRegistryQueryULong(key, &nArmOk, &v))) gArmOk = v;
     if (NT_SUCCESS(WdfRegistryQueryULong(key, &nE1Boot, &v))) gE1BootPrev = v;
 
-    /* Запобіжник */
+    /* Safeguard */
     if (NT_SUCCESS(WdfRegistryQueryULong(key, &nAtt, &v))) gStageAttempt = v;
     if (NT_SUCCESS(WdfRegistryQueryULong(key, &nDone, &v))) gStageDone = v;
     len = 0;
@@ -4238,14 +4230,15 @@ static VOID PepReadParameters(WDFDRIVER Driver)
         RtlZeroMemory(gExtraRaw, sizeof(gExtraRaw));
     }
     Se6ReadParameters(key);                                    /* 3.0.0.19 */
-    QcReadParameters(key);                                     /* 3.0.0.22 (далі -- на льоту, QcTick) */
-    RpReadParameters(key);                                     /* 3.0.0.25 (RpmhMode далі -- QcTick) */
+    QcReadParameters(key);                                     /* 3.0.0.22 (further - on the fly, QcTick) */
+    RpReadParameters(key);                                     /* 3.0.0.25 (RpmhMode further - QcTick) */
     TscReadParameters(key);                                    /* 3.0.0.26 */
-    EpsReadParameters(key);                                    /* 3.0.0.27 (після TscReadParameters: бере gTscCfg) */
-    AdReadParameters(key);                                     /* 3.0.0.28 (AdspMode лише тут: наживо не міняється) */
-    Slp0ReadParameters(key);                                   /* 3.0.0.32 (SleepM0 лише тут: наживо не міняється) */
-    BcmReadParameters(key);                                    /* 3.0.0.33 (BcmMode лише тут; 0 => більше нічого не читає) */
-    SlgReadParameters(key);                                    /* 3.0.0.34 (SlpStats/SlpQuiet лише тут; 0 => більше нічого) */
+    EpsReadParameters(key);                                    /* 3.0.0.27 (after TscReadParameters: takes gTscCfg) */
+    AdReadParameters(key);                                     /* 3.0.0.28 (AdspMode only here: does not change at run time) */
+    Slp0ReadParameters(key);                                   /* 3.0.0.32 (SleepM0 only here: does not change at run time) */
+    BcmReadParameters(key);                                    /* 3.0.0.33 (BcmMode only here; 0 => reads nothing more) */
+    SlgReadParameters(key);                                    /* 3.0.0.34 (SlpStats/SlpQuiet only here; 0 => nothing more) */
+    L3ReadParameters(key);                                     /* 3.0.0.46 (L3Read only here; not 1 => nothing more) */
     WdfRegistryClose(key);
 }
 
@@ -4259,7 +4252,7 @@ static NTSTATUS PepPinDriver(WDFDRIVER Driver, PDRIVER_OBJECT DriverObject)
 
     init = WdfControlDeviceInitAllocate(Driver, &sddl);
     if (init == NULL) return STATUS_INSUFFICIENT_RESOURCES;
-    /* 3.0.0.19: IRP_MJ_SHUTDOWN приходить ДО закриття реєстру => Pep_ShutN, Pep_Sum.Clean=1 (лише діагностика). */
+    /* 3.0.0.19: IRP_MJ_SHUTDOWN arrives BEFORE the registry is closed => Pep_ShutN, Pep_Sum.Clean=1 (diagnostics only). */
     WdfControlDeviceInitSetShutdownNotification(init, PepEvtShutdown, WdfDeviceShutdown);
 
     status = WdfDeviceCreate(&init, WDF_NO_OBJECT_ATTRIBUTES, &ctl);
@@ -4284,20 +4277,20 @@ static NTSTATUS PepRegister(BOOLEAN WithPpm)
     info.Size = sizeof(info);
     info.AcceptDeviceNotification = PepDpmNotify;
     info.AcceptProcessorNotification = WithPpm ? PepPpmNotify : NULL;
-    info.AcceptAcpiNotification = NULL;                     /* ACPI-нотифікацій не беремо ніколи (не ACPI PEP) */
+    info.AcceptAcpiNotification = NULL;                     /* we never take ACPI notifications (not an ACPI PEP) */
 
     RtlZeroMemory(&gKernelInfo, sizeof(gKernelInfo));
     gKernelInfo.Version = PEP_KERNEL_INFORMATION_V3;
     gKernelInfo.Size = sizeof(gKernelInfo);
 
-    PepStampOnce(&gTsPofxPre);                      /* 3.0.0.14: лише перша спроба */
+    PepStampOnce(&gTsPofxPre);                      /* 3.0.0.14: first attempt only */
     st = PoFxRegisterPluginEx(&info, 0, &gKernelInfo);
     PepStampOnce(&gTsPofxPost);
     return st;
 }
 
-/* 3.0.0.14: kill-switch. ЛИШЕ читання <RegistryPath>\Parameters\Enable чистим Zw* (без KMDF-об'єктів, без запису).
- * FALSE (вимкнено) — лише якщо Enable = REG_DWORD 0. Немає ключа/значення, інший тип/довжина, помилка => TRUE (Enable=1). */
+/* 3.0.0.14: kill-switch. ONLY reads <RegistryPath>\Parameters\Enable with plain Zw* (no KMDF objects, no writes).
+ * FALSE (disabled) - only if Enable = REG_DWORD 0. No key/value, another type/length, error => TRUE (Enable=1). */
 _Use_decl_annotations_
 static BOOLEAN PepReadEnable(PUNICODE_STRING RegistryPath)
 {
@@ -4312,7 +4305,7 @@ static BOOLEAN PepReadEnable(PUNICODE_STRING RegistryPath)
         UCHAR b[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 2 * sizeof(ULONG)];
     } u;
 
-    RtlZeroMemory(&u, sizeof(u));                            /* C4701: u читається лише після успішного запиту */
+    RtlZeroMemory(&u, sizeof(u));                            /* C4701: u is read only after a successful query */
     if (RegistryPath == NULL || RegistryPath->Buffer == NULL) {
         gEnableSt = STATUS_INVALID_PARAMETER;
         return TRUE;
@@ -4334,9 +4327,9 @@ static BOOLEAN PepReadEnable(PUNICODE_STRING RegistryPath)
     return (gEnableRaw != 0);
 }
 
-/* 3.0.0.14: dcvs_ctrl (+0xB0) і enable (+0x0) трьох доменів для 0x2A — ЛИШЕ читання (READONLY-відображення, яке одразу
- * знімається), без жодного запису. Лише коли P-стани будуть оголошені (gE2Adv=ON) і R1 уже Done з попередніх бутів
- * (ці самі регістри читалися на залізі) та не в незавершеній спробі. Інакше CoordinationType невідомий => 0x2A = FALSE. */
+/* 3.0.0.14: dcvs_ctrl (+0xB0) and enable (+0x0) of the three domains for 0x2A - READ ONLY (a READONLY mapping that is immediately
+ * unmapped), no writes. Only when P-states will be advertised (gE2Adv=ON) and R1 is already Done from previous boots
+ * (these same registers were read on hardware) and not in an unfinished attempt. Otherwise CoordinationType is unknown => 0x2A = FALSE. */
 _Use_decl_annotations_
 static VOID PepEntryDcvs(VOID)
 {
@@ -4373,8 +4366,8 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     NTSTATUS status;
     ULONG d;
 
-    /* 3.0.0.14: KILL-SWITCH — ПЕРШИЙ крок (до WdfDriverCreate, PoFx, MMIO і будь-якого запису). Enable=0 => драйвер
-     * інертний: немає WDFDRIVER/AddDevice, PIPA0002 не стартує (UCP0 без PEP), boot триває (NOTES §10.14). */
+    /* 3.0.0.14: KILL-SWITCH - the FIRST step (before WdfDriverCreate, PoFx, MMIO and any write). Enable=0 => the driver
+     * is inert: no WDFDRIVER/AddDevice, PIPA0002 does not start (UCP0 without PEP), boot continues. */
     if (!PepReadEnable(RegistryPath)) return STATUS_SUCCESS;
     PepStampOnce(&gTsDrvEntry);
 
@@ -4391,15 +4384,15 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     gDrvStart = (LONG64)KeQueryInterruptTime();
     PepReadParameters(driver);
 
-    /* Дослід E1 файлом: лише PepMode == 1 РІВНО і PepStageTest 0/1; інакше файл не відкриваємо взагалі.
-     * 3.0.0.14: boot-start => у DriverEntry файлову систему не чіпаємо НІКОЛИ (PepStageTest ігнорується, Ign=3). */
+    /* E1 file experiment: only PepMode == 1 EXACTLY and PepStageTest 0/1; otherwise the file is not opened at all.
+     * 3.0.0.14: boot-start => the file system is NEVER touched in DriverEntry (PepStageTest is ignored, Ign=3). */
     if (gStageTestSet) {
         if (gMode != PM_V2) gStageTestIgn = 1;
         else if (gStageTest > 1) gStageTestIgn = 2;
         else gStageTestIgn = 3;
     }
 
-    /* Фактичний режим: невідомі біти відкидаємо; E2 без R1+R2+E1 ігноруємо. */
+    /* Effective mode: unknown bits are dropped; E2 without R1+R2+E1 is ignored. */
     gModeEff = gMode & PM_KNOWN;
     if ((gModeEff & PM_E2) != 0 && (gModeEff & PM_E2_NEED) != PM_E2_NEED) {
         gModeEff &= ~PM_E2;
@@ -4407,10 +4400,10 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     }
     gE2Req = ((gModeEff & PM_E2) != 0);
 
-    /* Запобіжник від BSOD-циклу — ДО будь-якого MMIO/PoFx: етапи з Attempt без Done пропускаємо. */
+    /* Safeguard against a BSOD loop - BEFORE any MMIO/PoFx: stages with Attempt without Done are skipped. */
     PepStageCheck();
 
-    /* E1 і E2 — окремими бутами: E2 лише коли E1 уже Done з попереднього буту. */
+    /* E1 and E2 in separate boots: E2 only when E1 is already Done from a previous boot. */
     if ((gModeEff & PM_E2) != 0 && (gStageDone & PM_E1) == 0) {
         gModeEff &= ~PM_E2;
         gSkipMask |= PM_E2;
@@ -4418,19 +4411,19 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
         InterlockedExchange(&gFlushNow, 1);
     }
 
-    /* С-1: оголошувати P-стани лише «озброєним» бутом (Arm ставить таймер попереднього буту). */
+    /* S-1: advertise P-states only in an "armed" boot (Arm is set by the timer of the previous boot). */
     if ((gModeEff & PM_E2) != 0) {
         ULONG why = 0;
         if (gArm == 2 && gArmOk == 1) {
-            why = 0;                                   /* оголошення вже доживало >= 60 с */
+            why = 0;                                   /* the advertisement already lived >= 60 s */
         } else if (gArm == 1) {
-            /* 3.0.0.13: Arm=2 пише PepArmEntry нижче (AllowPend), оголошення — одразу; частота — лише після
-             * durable Arm=2 (PepArmGate, до PepDeferredInit). Краш до durable => знову Arm=1 => повтор (NOTES §10.13). */
+            /* 3.0.0.13: Arm=2 is written by PepArmEntry below (AllowPend), advertising - at once; frequency - only after
+             * durable Arm=2 (PepArmGate, before PepDeferredInit). A crash before durable => Arm=1 again => retry. */
             gArmCand = TRUE;
         } else if (gArm == 2) {
-            why = 2;                                   /* попереднє оголошення не дожило до ArmOk */
+            why = 2;                                   /* the previous advertisement did not live to ArmOk */
         } else if (gArm == 0) {
-            why = 1;                                   /* ще не озброєно: цей бут лише ставить Arm (таймер) */
+            why = 1;                                   /* not armed yet: this boot only sets Arm (timer) */
         } else {
             why = 4;
         }
@@ -4443,15 +4436,15 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
         }
     }
 
-    /* 3.0.0.7: у DriverEntry НІЯКОГО MMIO (EPSS/LUT/TSENS) і RW-відображень — R1/R2/E2 відкладено в таймер
-     * (PepDeferredInit, >= PepDelayS). Тут лише очікувана таблиця для оголошення можливостей. */
+    /* 3.0.0.7: NO MMIO (EPSS/LUT/TSENS) and no RW mappings in DriverEntry - R1/R2/E2 are deferred to the timer
+     * (PepDeferredInit, >= PepDelayS). Here only the expected table for advertising capabilities. */
     PepExpInit();
-    /* 3.0.0.14: шкала оголошення заморожується тут, ДО PoFx (0x01/0x0B/0x29/0x2B беруть gAdvTop, не поточний MaxIdx). */
+    /* 3.0.0.14: the advertised scale is frozen here, BEFORE PoFx (0x01/0x0B/0x29/0x2B take gAdvTop, not the current MaxIdx). */
     for (d = 0; d < EPSS_DOMAINS; d++) gAdvTop[d] = (UCHAR)gDom[d].MaxIdx;
-    /* 3.0.0.16 (§10.16.4): шкала має строго зростати, інакше fxppm відкине 0x29 (E0x18) — тоді P-стани НЕ оголошуємо
-     * (fail-closed, ДО Arm=2 і PoFx): E2 вимкнено, E2_ArmWhy=14, причина — Pep_MhzBad/Pep_MhzBadAt. */
+    /* 3.0.0.16: the scale must be strictly increasing, otherwise fxppm rejects 0x29 (E0x18) - then P-states are NOT advertised
+     * (fail-closed, BEFORE Arm=2 and PoFx): E2 disabled, E2_ArmWhy=14, reason - Pep_MhzBad/Pep_MhzBadAt. */
     if (!PepMhzMonoOk()) {
-        if (gE2Req) gArmWhy14 = TRUE;                         /* 3.0.0.17 (З3): E2_ArmWhy=14 навіть за іншого gArmSkip */
+        if (gE2Req) gArmWhy14 = TRUE;                         /* 3.0.0.17 (Z3): E2_ArmWhy=14 even with another gArmSkip */
         if ((gModeEff & PM_E2) != 0) {
             gModeEff &= ~PM_E2;
             gSkipMask |= PM_E2;
@@ -4459,26 +4452,26 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
         }
         InterlockedExchange(&gFlushNow, 1);
     }
-    /* Attempt E1 — ДО PoFxRegisterPluginEx з PPM. До ініціалізації реєстру (smss) ZwFlushKey може не дійти до диска:
-     * від крашу на цьому кроці запобіжник НЕ захищає (див. NOTES §10.6). */
-    if ((gModeEff & PM_E1) != 0) (VOID)PepStageBeginEx(PM_E1, TRUE);   /* єдиний запис з AllowPend (§10.9) */
+    /* Attempt E1 - BEFORE PoFxRegisterPluginEx with PPM. Before registry initialization (smss) ZwFlushKey may not reach disk:
+     * the safeguard does NOT protect against a crash at this step. */
+    if ((gModeEff & PM_E1) != 0) (VOID)PepStageBeginEx(PM_E1, TRUE);   /* the only write with AllowPend */
     PepStageDeps();
-    if ((gModeEff & PM_E2) != 0 && gArmCand) PepArmEntry();   /* 3.0.0.13: Arm=2 (AllowPend) ДО PoFx; невдача => без E2 */
+    if ((gModeEff & PM_E2) != 0 && gArmCand) PepArmEntry();   /* 3.0.0.13: Arm=2 (AllowPend) BEFORE PoFx; failure => no E2 */
     if ((gModeEff & PM_E2) != 0) InterlockedExchange(&gE2Adv, PEP_ADV_ON);
-    PepEntryDcvs();                                           /* 3.0.0.14: лише читання +0x0/+0xB0, лише при ON і R1 Done */
-    Se6Entry();                                               /* 3.0.0.19: авто-kill, проба SE6 (читання), маркер — ДО PoFx */
-    QcEntry();                                                /* 3.0.0.22: авто-kill WLAN_EN (WlanEn_Pend), без MMIO */
-    RpEntry();                                                /* 3.0.0.25: авто-kill модуля cmd-db (Rpmh_Pend), без MMIO */
-    TscEntry();                                               /* 3.0.0.26: авто-kill TSENS-капу (TsCap_Pend), без MMIO */
-    EpsEntry();                                               /* 3.0.0.27: авто-kill EPSS (Epss_Pend), без MMIO */
-    AdEntry();                                                /* 3.0.0.28: м'ютекс, авто-kill ADSP rails (Adsp_Pend), без MMIO */
-    if (gBcm.On) BcmEntry();                                  /* 3.0.0.33: авто-kill DDR/BCM (Bcm_Pend), без MMIO */
-    if (gSlg.On) SlgEntry();                                  /* 3.0.0.34: авто-kill M1 (Sst_Pend), без MMIO */
+    PepEntryDcvs();                                           /* 3.0.0.14: read-only +0x0/+0xB0, only with ON and R1 Done */
+    Se6Entry();                                               /* 3.0.0.19: auto-kill, SE6 probe (read), marker - BEFORE PoFx */
+    QcEntry();                                                /* 3.0.0.22: WLAN_EN auto-kill (WlanEn_Pend), no MMIO */
+    RpEntry();                                                /* 3.0.0.25: cmd-db module auto-kill (Rpmh_Pend), no MMIO */
+    TscEntry();                                               /* 3.0.0.26: TSENS cap auto-kill (TsCap_Pend), no MMIO */
+    EpsEntry();                                               /* 3.0.0.27: EPSS auto-kill (Epss_Pend), no MMIO */
+    AdEntry();                                                /* 3.0.0.28: mutex, auto kill of ADSP rails (Adsp_Pend), no MMIO */
+    if (gBcm.On) BcmEntry();                                  /* 3.0.0.33: auto kill of DDR/BCM (Bcm_Pend), no MMIO */
+    if (gSlg.On) SlgEntry();                                  /* 3.0.0.34: auto kill of M1 (Sst_Pend), no MMIO */
 
     /*
-     * Порядок важить: спершу «прибити» драйвер, потім реєструвати PEP. Після вдалої реєстрації DriverEntry вже НЕ
-     * може повернути помилку. Реєстрація з PPM не вдалась => fail-safe (E2 вимкнено) і, якщо є біт V2, повтор
-     * лише з DPM (UCP0 не має втратитись). DriverEntry завжди повертає успіх.
+     * Order matters: first "pin" the driver, then register the PEP. After a successful registration DriverEntry can no longer
+     * return an error. Registration with PPM failed => fail-safe (E2 disabled) and, if the V2 bit is set, a retry
+     * with DPM only (UCP0 must not be lost). DriverEntry always returns success.
      */
     if ((gModeEff & (PM_V2 | PM_E1)) != 0) {
         gPinStatus = PepPinDriver(driver, DriverObject);
@@ -4502,13 +4495,13 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
                 if (!NT_SUCCESS(gRegStatus)) PepFailSafe(FS_POFX);
             }
         } else {
-            if ((gModeEff & PM_E1) != 0) gE1Diag = TRUE;   /* E1 хотів, але прибити драйвер не вдалось (E1_LastPinSt) */
-            if ((gModeEff & PM_E2) != 0) PepFailSafe(FS_POFX);   /* без PoFx P-станів не буде */
+            if ((gModeEff & PM_E1) != 0) gE1Diag = TRUE;   /* E1 wanted, but pinning the driver failed (E1_LastPinSt) */
+            if ((gModeEff & PM_E2) != 0) PepFailSafe(FS_POFX);   /* without PoFx there will be no P-states */
         }
     }
     Se6AfterRegister(NT_SUCCESS(gPinStatus), NT_SUCCESS(gRegStatus));   /* 3.0.0.19 */
     if (!gPpmWanted) InterlockedExchange(&gE2Adv, PEP_ADV_NO);
-    /* З1: Rw знімаємо лише якщо PPM-колбек НЕ реєструвався (інакше гонка з колбеком/fail-safe — лишаємо). */
+    /* Z1: Rw is unmapped only if the PPM callback was NOT registered (otherwise a race with the callback/fail-safe - keep it). */
     if (!gPpmWanted && gE2On == 0 && gWroteMask == 0) PepUnmapRw();
     gInEntry = FALSE;
     return STATUS_SUCCESS;
