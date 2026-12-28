@@ -47,6 +47,7 @@
 [Components.AARCH64]
   PipaRtcPkg/PipaRtcInfoDxe/PipaRtcInfoDxe.inf
   PipaRtcPkg/PipaRtcTimeDxe/PipaRtcTimeDxe.inf
+  PipaRtcPkg/PipaProfileSelectDxe/PipaProfileSelectDxe.inf
   PipaRtcPkg/PipaVregDxe/PipaVregDxe.inf {
     <BuildOptions>
       GCC:*_*_AARCH64_CC_FLAGS = -DPIPA_VREG_DRY=$(PIPA_VREG_DRY)

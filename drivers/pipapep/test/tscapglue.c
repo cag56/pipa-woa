@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 /*
- * tscapglue.c — host test of the driver part of the "TSENS cap" (../pipapep_tscap.h) together with the REAL PepDomCap /
- * PepApplyDomain / PepHwSetIdx / PepHwRestore / PepFailSafe* from ../pipapep.c: tscapmut.py extracts their text into
- * pep_extract.h before the build. Kernel, registry and MMIO are stubs below. Not part of the driver build.
- * Run: python3 -I pipapep/test/tscapmut.py [build dir]
+ * tscapglue.c — хост-тест драйверної частини «TSENS-капу» (../pipapep_tscap.h) разом зі СПРАВЖНІМИ PepDomCap /
+ * PepApplyDomain / PepHwSetIdx / PepHwRestore / PepFailSafe* з ../pipapep.c: tscapmut.py витягує їх текст у
+ * pep_extract.h перед збіркою. Ядро, реєстр і MMIO — заглушки нижче. Не входить у збірку драйвера.
+ * Запуск: python3 -I pipapep/test/tscapmut.py [каталог збірки]
  */
 #include <stdio.h>
 #include <string.h>
@@ -36,7 +36,7 @@ static int gFail = 0, gChecks = 0;
 #define CHECK(cond, ...) do { gChecks++; if (!(cond)) { gFail++; printf("FAIL %s:%d: ", __FILE__, __LINE__); \
                               printf(__VA_ARGS__); printf("\n"); } } while (0)
 
-/* hook: run gHookFn once BEFORE the write to *gHookX (simulates a foreign thread) */
+/* гачок: виконати gHookFn один раз ПЕРЕД записом у *gHookX (імітація чужого потоку) */
 static volatile LONG *gHookX;
 static void (*gHookFn)(void), (*gPutHook)(void);
 static void Hook(volatile LONG *p) { void (*f)(void) = gHookFn; if (f && p == gHookX) { gHookFn = NULL; f(); } }
@@ -49,8 +49,8 @@ static void YieldProcessor(void) { }
 static void KeStallExecutionProcessor(ULONG us) { (void)us; }
 static KIRQL KeGetCurrentIrql(void) { return 0; }
 
-/* ---- pipapep.c: state needed by the module ---- */
-#include "pepdefs.h"                     /* from pipapep.c: PM_*, FS_*, EPSS_*, TSENS_*, PEP_NO_CAP, PEP_DOM, gDom */
+/* ---- pipapep.c: стан, потрібний модулю ---- */
+#include "pepdefs.h"                     /* з pipapep.c: PM_*, FS_*, EPSS_*, TSENS_*, PEP_NO_CAP, PEP_DOM, gDom */
 static PUCHAR gTs[TSENS_COUNT];
 static ULONG gTsRaw[TSENS_COUNT][TSENS_SENSORS];
 static const ULONG gDomFirst[3] = { 0, 4, 7 }, gDomCpus[3] = { 4, 3, 1 }, gDomRowsExp[3] = { 17, 18, 21 };
@@ -66,7 +66,7 @@ static void PepTouch(void) { }
 
 /* ---- MMIO ---- */
 static ULONG gReg[3][0x400];
-static ULONG gWrN, gWrBadOff, gStuckHw;    /* gStuckHw: hardware ignores writes to +0x320 */
+static ULONG gWrN, gWrBadOff, gStuckHw;    /* gStuckHw: залізо ігнорує записи в +0x320 */
 static ULONG RdReg(volatile ULONG *p) { return *p; }
 static void WrReg(volatile ULONG *p, ULONG v)
 {
@@ -80,7 +80,7 @@ static void WrReg(volatile ULONG *p, ULONG v)
 #define READ_REGISTER_ULONG RdReg
 #define WRITE_REGISTER_ULONG WrReg
 
-/* ---- registry ---- */
+/* ---- реєстр ---- */
 typedef struct { char n[32]; ULONG type, len; UCHAR b[8]; } KV;
 static KV gKv[32];
 static int gKvN, gPutFail, gPutN, gOpenN, gCapBeforePend, gPend1N;
@@ -113,20 +113,20 @@ static NTSTATUS PepParamPutEx(PCWSTR n, ULONG type, const void *b, ULONG len, BO
     ULONG v = 0;
     (void)ap; gPutN++;
     memcpy(&v, b, 4);
-    if (strcmp(n, "TsCap_Pend") == 0 && v == 1 &&                  /* M1: at the moment of the Pend=1 write no ceiling is in effect yet */
+    if (strcmp(n, "TsCap_Pend") == 0 && v == 1 &&                  /* M1: у мить запису Pend=1 жодна стеля ще не діє */
         (gTsCapIdx[0] != PEP_NO_CAP || gTsCapIdx[1] != PEP_NO_CAP || gTsCapIdx[2] != PEP_NO_CAP)) gCapBeforePend++;
     if (strcmp(n, "TsCap_Pend") == 0 && v == 1) {
         void (*f)(void) = gPutHook;
         gPend1N++;
         gPutHook = NULL;
-        if (f) f();                                                /* "another thread" exactly during the Pend=1 write Pend=1 */
+        if (f) f();                                                /* «інший потік» саме під час запису Pend=1 */
     }
-    if (gPutFail == 3) { Set(n, type, b, len); return -1; }        /* AssignValue succeeded, ZwFlushKey did not */
-    if (gPutFail == 4) {                                           /* same for Pend=1; Pend=0 is not written at all */
+    if (gPutFail == 3) { Set(n, type, b, len); return -1; }        /* AssignValue вдався, ZwFlushKey — ні */
+    if (gPutFail == 4) {                                           /* те саме для Pend=1; Pend=0 не пишеться зовсім */
         if (v == 1) Set(n, type, b, len);
         return -1;
     }
-    if (gPutFail == 1 || (gPutFail == 2 && strcmp(n, "TsCapMode") == 0)) return -1;   /* 2 — only TsCapMode fails */
+    if (gPutFail == 1 || (gPutFail == 2 && strcmp(n, "TsCapMode") == 0)) return -1;   /* 2 — падає лише TsCapMode */
     Set(n, type, b, len); return 0;
 }
 static NTSTATUS PepParamPut(PCWSTR n, ULONG type, const void *b, ULONG len) { return PepParamPutEx(n, type, b, len, FALSE); }
@@ -134,12 +134,12 @@ static int gFlushVals;
 static void PutU(WDFKEY k, PCWSTR n, ULONG v) { (void)k; (void)n; (void)v; gFlushVals++; }
 static void PutB(WDFKEY k, PCWSTR n, const void *b, ULONG len) { (void)k; (void)n; (void)b; (void)len; gFlushVals++; }
 
-#include "pep_extract.h"                 /* real pipapep.c functions */
+#include "pep_extract.h"                 /* справжні функції pipapep.c */
 #include "../peptscap.h"
-#include "tscap_narrow.h"                /* pipapep_tscap.h without the L prefix in strings */
+#include "tscap_narrow.h"                /* pipapep_tscap.h без префікса L у рядках */
 
-/* ---- scenarios ---- */
-static void Boot(int e2)                 /* new boot: the registry is kept */
+/* ---- сценарії ---- */
+static void Boot(int e2)                 /* новий бут: реєстр зберігається */
 {
     ULONG d, i;
     memset((void *)gDom, 0, sizeof(gDom));
@@ -157,7 +157,7 @@ static void Boot(int e2)                 /* new boot: the registry is kept */
         gTscCap[d] = PEP_NO_CAP;
         gTscRbRun[d] = 0;
     }
-    for (i = 0; i < 8; i++) gCpuWant[i] = 100;           /* the kernel asks for the maximum (MaxIdx will clip it) */
+    for (i = 0; i < 8; i++) gCpuWant[i] = 100;           /* ядро просить максимум (обріже MaxIdx) */
     for (d = 0; d < 3; d++) for (i = 0; i < gDomCpus[d]; i++) gCpuWant[gDomFirst[d] + i] = (LONG)gDom[d].MaxIdx;
     gFailSafe = gNoMmio = gFlushNow = gInFlight = gWroteMask = 0;
     gE2On = e2; gTick = 0; gTryPend = 0; gStuckHw = 0; gWrN = gWrBadOff = 0; gPutFail = 0; gPutN = 0; gOpenN = 0;
@@ -169,7 +169,7 @@ static void Boot(int e2)                 /* new boot: the registry is kept */
     TscEntry();
 }
 
-static void Tick(int s, int g, int p)    /* order — as in PepEvtTimer */
+static void Tick(int s, int g, int p)    /* порядок — як PepEvtTimer */
 {
     ULONG n, d;
     gTick++;
@@ -196,32 +196,32 @@ int main(void)
 {
     ULONG w, d, bad1[2] = { 1, 2 };
 
-    /* 1. default (registry empty): no action, no registry write/open, index = kernel request */
+    /* 1. типово (реєстр порожній): жодної дії, жодного запису/відкриття реєстру, індекс = запит ядра */
     Boot(1); Ticks(50, 900, 900, 900);
     CHECK(gPutN == 0 && gOpenN == 0 && gTsCapIdx[0] == PEP_NO_CAP && gTscTickN == 0, "default must be inert");
     CHECK(Hw(0) == 16 && Hw(1) == 17 && Hw(2) == 20, "default request");
     gFlushVals = 0; TscFlush(0); CHECK(gFlushVals == 2, "default flush writes 2 values (%d)", gFlushVals);
 
-    /* 2. mode 1: counts but does not publish */
+    /* 2. режим 1: рахує, але не публікує */
     SetU("TsCapMode", 1); Boot(1); Ticks(20, 600, 850, 600);
     CHECK(gTscCap[1] == 7 && gTsCapIdx[1] == PEP_NO_CAP && Hw(1) == 17 && GetU("TsCap_Pend") == -1, "log only");
     CHECK(gTscRbOk == 60 && gTscRbBad == 0, "readback measured in mode 1 (%u)", gTscRbOk);
 
-    /* 3. mode 2 without key => as 1; with a key of the wrong type => also */
+    /* 3. режим 2 без ключа => як 1; з ключем неправильного типу => теж */
     SetU("TsCapMode", 2); Boot(1); Ticks(5, 850, 850, 850); CHECK(Hw(1) == 17 && gTscMode == 1, "no key");
     Set("TsCapKey", REG_BINARY, bad1, 8); Boot(1); Ticks(5, 850, 850, 850); CHECK(Hw(1) == 17, "key wrong type");
 
-    /* 4. E2 disabled => log only, zero writes to hardware */
+    /* 4. E2 вимкнено => лише лог, нуль записів у залізо */
     SetU("TsCapKey", TSC_KEY); Boot(0); Ticks(20, 850, 850, 850);
     CHECK(gWrN == 0 && gTscWhy == TSC_W_E2 && gTscCap[0] == 10 && GetU("TsCap_Pend") == -1, "E2 off: log only");
 
-    /* 5. cap, two domains, Pend, rollback to the kernel request */
+    /* 5. кап, два домени, Pend, відкат до запиту ядра */
     Boot(1); Ticks(3, 600, 600, 600); CHECK(GetU("TsCap_Pend") == -1, "no pend before the first cap");
     Tick(600, 820, 760);
     CHECK(GetU("TsCap_Pend") == 1, "pend before cap");
     CHECK(Hw(0) == 16 && Hw(1) == 7 && Hw(2) == 8, "capped same tick %u %u %u", Hw(0), Hw(1), Hw(2));
     CHECK(gTscPre[1] == ((17u << 16) | 17u), "pre-cap state %x", gTscPre[1]);
-    gCpuWant[4] = gCpuWant[5] = gCpuWant[6] = 12;          /* under the cap the kernel changed the request */
+    gCpuWant[4] = gCpuWant[5] = gCpuWant[6] = 12;          /* під капом ядро змінило запит */
     Ticks(60, 600, 600, 600);
     CHECK(Hw(1) == 12 && Hw(2) == 20 && gTsCapIdx[1] == PEP_NO_CAP, "restored %u %u", Hw(1), Hw(2));
     CHECK(gTscRbkOk == 2 && gTscRbkBad == 0 && gTscRbkPend == 0 && gTscRbBad == 0, "rollback confirmed %u", gTscRbkOk);
@@ -229,62 +229,62 @@ int main(void)
     Tick(600, 600, 600); CHECK(GetU("TsCap_Pend") == 0, "pend cleared at 120 s");
     CHECK(gWrBadOff == 0, "only +0x320 written");
 
-    /* 6. live disable: rollback, does not rise back */
+    /* 6. вимкнення на льоту: відкат, назад не піднімається */
     Boot(1); Ticks(5, 850, 850, 850); CHECK(Hw(0) == 10 && Hw(1) == 7 && Hw(2) == 6, "cap 2");
     SetU("TsCapMode", 0); Ticks(6, 850, 850, 850);
     CHECK(Hw(0) == 16 && Hw(1) == 17 && Hw(2) == 20 && gTscRbkOk == 3, "live off restores %u", gTscRbkOk);
     SetU("TsCapMode", 2); Ticks(20, 850, 850, 850); CHECK(Hw(1) == 17 && gTscMode == 0, "latched down until reboot");
     CHECK(GetU("TsCap_Pend") == 1, "pend still waits"); Ticks(120, 850, 850, 850); CHECK(GetU("TsCap_Pend") == 0, "pend cleared when off");
 
-    /* 7. crash before 120 s => the next boot disables the module for good */
+    /* 7. крах до 120 с => наступний бут вимикає модуль назавжди */
     Boot(1); Ticks(5, 850, 850, 850); CHECK(GetU("TsCap_Pend") == 1, "pend");
     Boot(1); CHECK(GetU("TsCapMode") == 0 && GetU("TsCap_AutoKill") == 1 && GetU("TsCap_Pend") == 0, "auto-kill");
     Ticks(10, 850, 850, 850); CHECK(Hw(1) == 17 && gTscWhy != TSC_W_ON, "killed: no cap");
     SetU("TsCapMode", 2); Boot(1); Ticks(10, 850, 850, 850); CHECK(Hw(1) == 17 && gTscWhy == TSC_W_KILL, "AutoKill sticks");
     SetU("TsCap_AutoKill", 0);
-    /* auto-kill not written => Pend stays, the module still does not act */
+    /* auto-kill не записався => Pend лишається, модуль усе одно не діє */
     SetU("TsCap_Pend", 1); gPutFail = 2;
     gTscPendPrev = 1; gTscKill = 0; TscKillWrite(); CHECK(GetU("TsCap_Pend") == 1 && gTscKill == 1, "pend kept when kill write fails");
     gPutFail = 0; SetU("TsCap_Pend", 0); SetU("TsCap_AutoKill", 0); SetU("TsCapMode", 2);
 
-    /* 8. clean shutdown clears Pend; after a real FailSafe — not */
+    /* 8. чисте вимкнення знімає Pend; після справжнього FailSafe — ні */
     Boot(1); Ticks(5, 850, 850, 850); PepFailSafe(FS_SYSSTATE); TscShutdown(); CHECK(GetU("TsCap_Pend") == 0, "clean shutdown");
     Boot(1); Ticks(5, 850, 850, 850); PepFailSafe(FS_TSENS); TscShutdown(); CHECK(GetU("TsCap_Pend") == 1, "fail-safe keeps pend");
     CHECK(Hw(0) == 13 && Hw(1) == 0 && Hw(2) == 0, "PepFailSafe safe indices");
     w = gWrN; Ticks(20, 600, 600, 600); CHECK(gWrN == w, "nothing written after fail-safe");
     SetU("TsCap_Pend", 0);
 
-    /* 9. Pend is not written => no cap, attempts limited */
+    /* 9. Pend не пишеться => капу немає, спроби обмежено */
     Boot(1); gPutFail = 1; Ticks(60, 850, 850, 850);
     CHECK(Hw(1) == 17 && gTscWhy == TSC_W_PEND && gTscPendFail == TSC_PEND_TRIES, "pend fail => no cap");
-    /* 9a. Assign works, flush does not: Pend does not remain in the hive, next boot without a false auto-kill */
+    /* 9а. Assign є, flush немає: Pend не лишається у вулику, наступний бут без хибного авто-kill */
     Boot(1); gPutFail = 3; Ticks(60, 850, 850, 850);
     CHECK(Hw(1) == 17 && GetU("TsCap_Pend") == 0 && gTscPendFail == TSC_PEND_TRIES, "hive pend undone (%d)", GetU("TsCap_Pend"));
     gPutFail = 0; Ticks(60, 600, 600, 600); CHECK(!gTscPendDirty, "undo reaches the disk");
     Boot(1); CHECK(GetU("TsCapMode") == 2 && gTscKill == 0, "no false auto-kill");
-    /* 9b. and 0 is not written: retry when the registry came back (even if the domain is already cold) */
+    /* 9б. і 0 не пишеться: повтор, коли реєстр ожив (хоч домен уже холодний) */
     gPutFail = 4; Ticks(3, 850, 850, 850); CHECK(GetU("TsCap_Pend") == 1 && gTscPendDirty, "dirty pend kept");
     gPutFail = 0; gTscPendFail = TSC_PEND_TRIES; Tick(600, 600, 600); CHECK(GetU("TsCap_Pend") == 0 && !gTscPendDirty, "undo retried");
-    /* 9c. same via shutdown, even after a foreign FailSafe (there was no ceiling); and after a live disable */
+    /* 9в. те саме через shutdown, навіть після чужого FailSafe (стелі не було); і після вимкнення на льоту */
     Boot(1); gPutFail = 4; Ticks(1, 850, 850, 850); PepFailSafe(FS_TSENS); gPutFail = 0; TscShutdown();
     CHECK(GetU("TsCap_Pend") == 0, "shutdown undoes dirty pend");
     Boot(1); gPutFail = 4; Ticks(3, 850, 850, 850); SetU("TsCapMode", 0); Ticks(6, 600, 600, 600); CHECK(gTscPendDirty, "still dirty");
     gPutFail = 0; Tick(600, 600, 600); CHECK(GetU("TsCap_Pend") == 0 && !gTscPendDirty, "undo after live off"); SetU("TsCapMode", 2);
-    /* 9d. flush came back, domain hot => cap acts, Pend=1 (real) */
+    /* 9г. flush ожив, домен гарячий => кап діє, Pend=1 (справжній) */
     Boot(1); gPutFail = 3; Ticks(5, 850, 850, 850); gPutFail = 0; Ticks(2, 850, 850, 850);
     CHECK(Hw(1) == 7 && GetU("TsCap_Pend") == 1 && gTscPend && !gTscPendDirty, "late pend works"); TscShutdown();
     CHECK(GetU("TsCap_Pend") == 0, "late pend cleared");
 
-    /* 10. E2_TryIdx in progress => no capping */
+    /* 10. триває E2_TryIdx => не капимо */
     Boot(1); gTryPend = 4; Ticks(10, 850, 850, 850); CHECK(Hw(2) == 20 && gTscWhy == TSC_W_TRY, "try pending");
 
-    /* 11. hole => safe index; ceiling does not grow meanwhile; exit via level 2 */
+    /* 11. дірка => безпечний індекс; стеля при цьому не зростає; вихід через рівень 2 */
     Boot(1); Ticks(5, 600, 600, 600); Ticks(2, 600, TSC_NONE, 600);
     CHECK(Hw(0) == 16 && Hw(1) == 0 && Hw(2) == 20, "gold on safe index");
     Ticks(9, 600, 500, 600); CHECK(Hw(1) == 0, "held"); Tick(600, 500, 600); CHECK(Hw(1) == 7, "through level 2");
     TscShutdown();
 
-    /* 12. hardware does not hold the request => FailSafe(FS_TSCAP) and auto-kill; a single mismatch — no */
+    /* 12. залізо не тримає запит => FailSafe(FS_TSCAP) і авто-kill; одна розбіжність — ні */
     Boot(1); Ticks(5, 850, 850, 850); gReg[1][EPSS_PERF / 4] = 3; TscVerify(); CHECK(gFailSafe == 0 && gTscRbBad == 1, "one mismatch");
     Tick(850, 850, 850); CHECK(gTscRbRun[1] == 0, "run reset");
     gStuckHw = 1; gReg[1][EPSS_PERF / 4] = 17; Ticks(2, 850, 850, 850); CHECK(gFailSafe == 0, "two mismatches");
@@ -293,39 +293,39 @@ int main(void)
     Boot(1); gStuckHw = 1; Ticks(20, 850, 850, 850); CHECK(gFailSafe == 0 && gTscRbBad > 0, "mode 1 never fail-safes");
     SetU("TsCapMode", 2);
 
-    /* 13. foreign write at this moment (gInFlight) => we do not judge */
+    /* 13. чужий запис у цю мить (gInFlight) => не судимо */
     Boot(1); Ticks(5, 850, 850, 850); gInFlight = 1; gReg[1][EPSS_PERF / 4] = 3; for (d = 0; d < 10; d++) TscVerify();
     CHECK(gFailSafe == 0 && gTscRbSkip == 30, "in flight => skip %u", gTscRbSkip); gInFlight = 0; TscShutdown();
 
-    /* 14. per-core: write and verify all cores of the domain */
+    /* 14. per-core: пишемо і звіряємо всі ядра домену */
     Boot(1); gDom[1].PerCore = TRUE; Ticks(3, 600, 850, 600);
     CHECK(gReg[1][EPSS_PERF / 4 + 2] == 7 && gTscRbBad == 0, "per-core");
     gReg[1][EPSS_PERF / 4 + 2] = 5; TscVerify(); CHECK(gTscRbBad == 1, "per-core mismatch seen");
 
-    /* 15. garbage in the registry */
+    /* 15. сміття в реєстрі */
     SetU("TsCap_Pend", 0); SetU("TsCapMode", 0xDEADBEEF); Boot(1); Ticks(10, 900, 900, 900); CHECK(Hw(1) == 17 && gPutN == 0, "garbage mode");
     SetU("TsCapMode", 2); SetU("TsCapT1", 0xFFFFFFFF); SetU("TsCapT2", 75); Set("TsCapIdx1", REG_BINARY, bad1, 8);
     Boot(1); Tick(749, 749, 749); CHECK(Hw(1) == 17, "defaults: 74.9"); Tick(752, 752, 752); CHECK(Hw(1) == 9, "defaults: 75.2");
 
-    /* 16. our ceilings do not weaken the old limiter and PepMaxIdx */
+    /* 16. наші стелі не послаблюють старий обмежувач і PepMaxIdx */
     TscShutdown(); SetU("TsCapT1", 750); SetU("TsCapT2", 800);
     Boot(1); gDom[1].Cap = 2; gDom[2].MaxIdx = 4; Ticks(3, 850, 850, 850);
     CHECK(Hw(0) == 10 && Hw(1) == 2 && Hw(2) == 4, "other caps win %u %u", Hw(1), Hw(2));
 
-    /* 17. leftover A: first ceiling AFTER shutdown => no Pend=1, no ceiling, next boot without auto-kill */
+    /* 17. залишок A: перша стеля ПІСЛЯ shutdown => ні Pend=1, ні стелі, наступний бут без авто-kill */
     TscShutdown(); SetU("TsCap_Pend", 0);
     Boot(1); Ticks(5, 600, 600, 600); TscShutdown(); Ticks(5, 850, 850, 850);
     CHECK(gPend1N == 0 && GetU("TsCap_Pend") == 0 && Hw(1) == 17 && gTscWhy == TSC_W_SHUT, "first cap after shutdown %d why %u",
           gPend1N, gTscWhy);
     Boot(1); CHECK(GetU("TsCapMode") == 2 && gTscKill == 0, "no false auto-kill after shutdown");
-    /* 17a. a ceiling in effect before shutdown stays (Pend cleared) */
+    /* 17а. стеля, що діяла до shutdown, лишається (Pend знято) */
     Ticks(3, 850, 850, 850); TscShutdown(); Ticks(3, 850, 850, 850);
     CHECK(Hw(1) == 7 && GetU("TsCap_Pend") == 0 && gPend1N == 1, "live cap survives shutdown");
-    /* 18. leftover B: shutdown in the middle of the Pend=1 write in the tick => the tick itself returns 0 and sets no ceiling */
+    /* 18. залишок B: shutdown посеред запису Pend=1 у тіку => тік сам повертає 0 і стелі не ставить */
     Boot(1); gPutHook = TscShutdown; Tick(850, 850, 850);
     CHECK(gPend1N == 1 && GetU("TsCap_Pend") == 0 && Hw(1) == 17 && !gTscPend, "shutdown during the pend write (%d)", GetU("TsCap_Pend"));
     Ticks(3, 850, 850, 850); CHECK(gPend1N == 1 && Hw(1) == 17, "stays off");
-    /* 18a. the tick set the first ceiling just before the flag => shutdown sees Pend and clears it */
+    /* 18а. тік поставив першу стелю саме перед прапором => shutdown бачить Pend і знімає */
     Boot(1); gHookX = &gTscShut; gHookFn = HotTick; TscShutdown();
     CHECK(gHookFn == NULL && gPend1N == 1 && GetU("TsCap_Pend") == 0, "flag first, then pend check (%d)", GetU("TsCap_Pend"));
 

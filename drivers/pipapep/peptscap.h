@@ -1,42 +1,42 @@
 // SPDX-License-Identifier: MIT
 /*
- * peptscap.h — pure logic of the "TSENS cap" module, pipapep 3.0.0.26.
+ * peptscap.h — чиста логіка модуля «TSENS-кап» pipapep 3.0.0.26 (NOTES.md §10.26).
  *
- * No kernel/WDK dependencies (only int / unsigned int / unsigned char), like pepthr.h. The same file is included by
- * pipapep_tscap.h (driver, PASSIVE timer, once per tick = 1 s) and test/tscapsim.c (host). No MMIO here: the input is the raw
- * TSENS0 STATUS values already read by PepTsSample this tick.
+ * Без залежностей від ядра і WDK (лише int / unsigned int / unsigned char), як pepthr.h. Той самий файл включають
+ * pipapep_tscap.h (драйвер, PASSIVE-таймер, раз на тік = 1 с) і test/tscapsim.c (хост). MMIO тут немає: вхід — сирі
+ * STATUS TSENS0, які цього тіку вже прочитав PepTsSample.
  *
- * Domain levels (each domain uses ITS OWN core sensors, GPU is not counted):
- *   0 = no cap; 1 = T >= T1 => ceiling Idx1; 2 = T >= T2 => ceiling Idx2 (<= Idx1). The level goes up at once, down one step at a
- *   time, only after MinS CONSECUTIVE good ticks with T <= threshold - Hyst.
- *   Fault = BadRun bad ticks in a row (at least one domain sensor invalid / out of range / stuck, or all of TSENS0
- *   frozen): ceiling = min(safe index PepFailSafe, level ceiling), i.e. the ceiling in Fault is NEVER higher than before it.
- *   A bad tick, even before BadRun, does not allow lifting the cap, but good sensors can still TIGHTEN it.
- *   Exit from Fault = MinS good ticks in a row, always to level 2, then the normal release.
- * The values here only limit from above: PepDomCap takes the minimum of PepMaxIdx and the old 85/95 degC limiter.
+ * Рівні домену (кожен домен — за СВОЇМИ датчиками ядер, GPU не враховується):
+ *   0 — без капу; 1 — T >= T1 => стеля Idx1; 2 — T >= T2 => стеля Idx2 (<= Idx1). Угору рівень іде одразу, вниз — по
+ *   одному, лише після MinS ПОСПІЛЬ справних тіків з T <= поріг - Hyst.
+ *   Fault — BadRun поганих тіків поспіль (хоч один датчик домену невалідний / поза межами / застряг, або весь TSENS0
+ *   завмер): стеля = min(безпечний індекс PepFailSafe, стеля рівня), тобто стеля в Fault НІКОЛИ не вища, ніж до нього.
+ *   Поганий тік і до BadRun не дає зняти кап, але справні датчики далі можуть його ПІДСИЛИТИ.
+ *   Вихід з Fault — MinS справних тіків поспіль, завжди на рівень 2, далі звичайне зняття.
+ * Значення тут лише обмежують згори: PepDomCap бере мінімум з PepMaxIdx і старим обмежувачем 85/95 °C.
  */
 #ifndef PEPTSCAP_H
 #define PEPTSCAP_H
 
 #define TSC_DOMS      3
 #define TSC_SENS      16
-#define TSC_S_FIRST   1u                 /* CPU sensors: 1..14 (0 aoss, 15 gpu-top are not ours) */
+#define TSC_S_FIRST   1u                 /* датчики CPU: 1..14 (0 aoss, 15 gpu-top — не наші) */
 #define TSC_S_LAST    14u
 #define TSC_NOCAP     0xFFu
 #define TSC_ROWS_MAX  40u
 
-#define TSC_KEY       0x32504143u        /* TsCapKey: double key of mode 2 (ASCII "CAP2", little-endian) */
+#define TSC_KEY       0x32504143u        /* TsCapKey: подвійний ключ режиму 2 (ASCII "CAP2", little-endian) */
 #ifndef TSC_CAP_ALLOWED
-#define TSC_CAP_ALLOWED 0                /* 0: no mode 2 (cap) in this build, TsCapMode=2 acts as 1 (log only); 1 = host tests or a separate build only */
+#define TSC_CAP_ALLOWED 0                /* 0: режиму 2 (кап) у збірці немає, TsCapMode=2 діє як 1 (лише лог); 1 — лише хост-тести або окрема збірка */
 #endif
-#define TSC_ST_VALID  (1u << 21)         /* TSENS v2 Sn_STATUS: 11:0 = signed degC*10, 21 = valid */
-#define TSC_T_MIN     (-200)             /* degC*10: plausible die limits (narrower than the old code's -40..150) */
+#define TSC_ST_VALID  (1u << 21)         /* TSENS v2 Sn_STATUS: 11:0 = °C*10 зі знаком, 21 = valid */
+#define TSC_T_MIN     (-200)             /* °C*10: правдоподібні межі кристала (вужче за -40..150 старого коду) */
 #define TSC_T_MAX     1250
 #define TSC_NONE      (-100000)
 
-/* ---------------- parameters ---------------- */
+/* ---------------- параметри ---------------- */
 
-/* bits of TSC_RAW.Have (value present and of the right type/length) and TSC_CFG.Rej (rejected => default) */
+/* біти TSC_RAW.Have (значення є і правильного типу/довжини) і TSC_CFG.Rej (відкинуто => типове) */
 #define TSC_P_MODE    0x0001u
 #define TSC_P_KEY     0x0002u
 #define TSC_P_T1      0x0004u
@@ -46,7 +46,7 @@
 #define TSC_P_STUCK   0x0040u
 #define TSC_P_IDX1    0x0080u
 #define TSC_P_IDX2    0x0100u
-#define TSC_P_ORDER   0x0200u            /* Rej only: T2 < T1 + 2 degC => both defaults, or Idx2 > Idx1 => clamped */
+#define TSC_P_ORDER   0x0200u            /* лише Rej: T2 < T1 + 2 °C => обидва типові, або Idx2 > Idx1 => обрізано */
 
 typedef struct _TSC_RAW {
     unsigned int  Have;
@@ -55,10 +55,10 @@ typedef struct _TSC_RAW {
 } TSC_RAW;
 
 typedef struct _TSC_CFG {
-    unsigned int  Mode;                  /* 0 off, 1 log only, 2 cap */
+    unsigned int  Mode;                  /* 0 вимкнено, 1 лише лог, 2 кап */
     int           T1, T2, Hyst;          /* °C*10 */
     unsigned int  MinS, BadRun, StuckS;
-    int           StuckD;                /* degC*10: how much the other sensors had to change while this one was "stuck" */
+    int           StuckD;                /* °C*10: наскільки мали змінитись інші датчики, поки цей «застряг» */
     unsigned char Idx1[TSC_DOMS], Idx2[TSC_DOMS];
     unsigned int  Rej;
 } TSC_CFG;
@@ -74,7 +74,7 @@ static unsigned int TscOneOf(const TSC_RAW *r, unsigned int bit, unsigned int v,
     return v;
 }
 
-/* Mode: 1 => 1; 2 => 1 (TSC_CAP_ALLOWED 0), otherwise 2 only with TsCapKey == TSC_KEY, 1 without it; everything else => 0. */
+/* Режим: 1 => 1; 2 => 1 (TSC_CAP_ALLOWED 0), інакше 2 лише з TsCapKey == TSC_KEY, без нього 1; усе інше => 0. */
 static unsigned int TscMode(const TSC_RAW *r)
 {
     if ((r->Have & TSC_P_MODE) == 0) return 0;
@@ -87,11 +87,11 @@ static unsigned int TscMode(const TSC_RAW *r)
     return 0;
 }
 
-/* rows[d] = rows of the domain's expected LUT (17/18/21). */
+/* rows[d] — рядків очікуваної LUT домену (17/18/21). */
 static void TscParse(const TSC_RAW *r, const unsigned int *rows, TSC_CFG *c)
 {
-    static const unsigned char def1[TSC_DOMS] = { 13, 9, 8 };      /* 1516 / 1670 / 1747 MHz */
-    static const unsigned char def2[TSC_DOMS] = { 10, 7, 6 };      /* 1248 / 1478 / 1516 MHz (= PepThrFloor) */
+    static const unsigned char def1[TSC_DOMS] = { 13, 9, 8 };      /* 1516 / 1670 / 1747 МГц */
+    static const unsigned char def2[TSC_DOMS] = { 10, 7, 6 };      /* 1248 / 1478 / 1516 МГц (= PepThrFloor) */
     unsigned int d, ok1, ok2;
 
     c->Rej = 0;
@@ -120,30 +120,30 @@ static void TscParse(const TSC_RAW *r, const unsigned int *rows, TSC_CFG *c)
     for (d = 0; d < TSC_DOMS; d++) {
         c->Idx1[d] = (ok1 != 0) ? r->Idx1[d] : def1[d];
         c->Idx2[d] = (ok2 != 0) ? r->Idx2[d] : def2[d];
-        if (c->Idx2[d] > c->Idx1[d]) {                             /* level 2 is never higher than level 1 */
+        if (c->Idx2[d] > c->Idx1[d]) {                             /* рівень 2 ніколи не вищий за рівень 1 */
             c->Idx2[d] = c->Idx1[d];
             c->Rej |= TSC_P_ORDER;
         }
     }
 }
 
-/* ---------------- sensors ---------------- */
+/* ---------------- датчики ---------------- */
 
-/* TSENS0 sensor => domain (as gTsDomOf in pipapep.c): 1-5 silver (cpu0-3, cluster0); 6-9, 11-13 gold; 10, 14 prime. */
+/* TSENS0 датчик => домен (як gTsDomOf у pipapep.c): 1-5 silver (cpu0-3, cluster0); 6-9, 11-13 gold; 10, 14 prime. */
 static const unsigned char gTscDomOf[TSC_SENS] = { 0xFF, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 1, 1, 1, 2, 0xFF };
 
 typedef struct _TSC_SENSOR {
-    int          Last;                   /* last good value, TSC_NONE = none yet */
-    unsigned int Same;                   /* consecutive ticks with exactly this value */
-    int          Lo, Hi;                 /* span of the maximum of the OTHER CPU sensors while this value does not change */
+    int          Last;                   /* останнє справне значення, TSC_NONE — не було */
+    unsigned int Same;                   /* тіків поспіль рівно це значення */
+    int          Lo, Hi;                 /* розмах максимуму ІНШИХ датчиків CPU, поки це значення не змінюється */
 } TSC_SENSOR;
 
 typedef struct _TSC_SAMPLE {
-    int          T[TSC_DOMS];            /* maximum of the domain's good sensors or TSC_NONE */
-    unsigned int Bad[TSC_DOMS];          /* 1 = the domain has no complete good readings this tick */
-    unsigned int BadMask;                /* sensors: invalid / out of range / stuck */
-    unsigned int StuckMask;              /* stuck only */
-    unsigned int Frozen;                 /* all of TSENS0 frozen */
+    int          T[TSC_DOMS];            /* максимум справних датчиків домену або TSC_NONE */
+    unsigned int Bad[TSC_DOMS];          /* 1 — домен цього тіку не має повних справних показів */
+    unsigned int BadMask;                /* датчики: невалідні / поза межами / застряглі */
+    unsigned int StuckMask;              /* лише застряглі */
+    unsigned int Frozen;                 /* увесь TSENS0 завмер */
 } TSC_SAMPLE;
 
 static int TscDecode(unsigned int raw)
@@ -166,9 +166,9 @@ static void TscSensInit(TSC_SENSOR *s)
     }
 }
 
-/* One sensor tick. raw[0..15] = TSENS0 STATUS. Stuck = exactly the same value for >= StuckS ticks while the maximum
- * of the remaining sensors moved by >= StuckD in that time (on pipa under Linux the longest repeat is 4 samples of 1 s). The whole
- * controller frozen = NO CPU sensor changed for >= StuckS ticks. */
+/* Один тік датчиків. raw[0..15] — STATUS TSENS0. Застряг = рівно те саме значення >= StuckS тіків, тоді як максимум
+ * решти датчиків за цей час пройшов >= StuckD (на pipa під Linux найдовший збіг — 4 відліки по 1 с). Завмер увесь
+ * контролер = ЖОДЕН датчик CPU не змінився >= StuckS тіків. */
 static void TscSensStep(const TSC_CFG *c, TSC_SENSOR *s, const unsigned int *raw, TSC_SAMPLE *o)
 {
     int t[TSC_SENS];
@@ -191,7 +191,7 @@ static void TscSensStep(const TSC_CFG *c, TSC_SENSOR *s, const unsigned int *raw
         if (t[n] == TSC_NONE) {
             o->BadMask |= 1u << n;
             o->Bad[d] = 1;
-            continue;                                              /* the Same history is not touched: a gap does not "heal" it */
+            continue;                                              /* історію Same не чіпаємо: дірка її не «лікує» */
         }
         for (k = TSC_S_FIRST; k <= TSC_S_LAST; k++) {
             if (k != n && t[k] > ref) ref = t[k];
@@ -215,7 +215,7 @@ static void TscSensStep(const TSC_CFG *c, TSC_SENSOR *s, const unsigned int *raw
         }
         seen++;
         if (s[n].Same < minSame) minSame = s[n].Same;
-        /* A stuck sensor also takes part in the maximum: its value can only tighten the cap, not loosen it. */
+        /* Застряглий датчик теж бере участь у максимумі: його значення може лише підсилити кап, не послабити. */
         if (t[n] > o->T[d]) o->T[d] = t[n];
     }
     if (seen != 0 && minSame >= c->StuckS) {
@@ -224,11 +224,11 @@ static void TscSensStep(const TSC_CFG *c, TSC_SENSOR *s, const unsigned int *raw
     }
 }
 
-/* ---------------- domain state machine ---------------- */
+/* ---------------- машина станів домену ---------------- */
 
 typedef struct _TSC_DOM {
     unsigned int Lvl;                    /* 0..2 */
-    unsigned int Fault;                  /* 1 = hold the safe index */
+    unsigned int Fault;                  /* 1 — тримаємо безпечний індекс */
     unsigned int BadRun, GoodRun, CoolRun;
 } TSC_DOM;
 
@@ -241,12 +241,12 @@ static void TscDomInit(TSC_DOM *s)
     s->CoolRun = 0;
 }
 
-/* Returns 1 if the level or Fault changed. */
+/* Повертає 1, якщо змінився рівень або Fault. */
 static unsigned int TscDomStep(const TSC_CFG *c, TSC_DOM *s, int t, unsigned int bad)
 {
     unsigned int l0 = s->Lvl, f0 = s->Fault;
 
-    if (t != TSC_NONE) {                                           /* up -- at once, even on a bad tick */
+    if (t != TSC_NONE) {                                           /* угору — одразу, навіть на поганому тіку */
         unsigned int want = (t >= c->T2) ? 2u : (t >= c->T1) ? 1u : 0u;
         if (want > s->Lvl) {
             s->Lvl = want;
@@ -263,7 +263,7 @@ static unsigned int TscDomStep(const TSC_CFG *c, TSC_DOM *s, int t, unsigned int
         if (s->Fault != 0) {
             if (++s->GoodRun >= c->MinS) {
                 s->Fault = 0;
-                s->Lvl = 2;                                        /* exit from Fault -- always via the lowest ceiling */
+                s->Lvl = 2;                                        /* вихід з Fault — завжди через найнижчу стелю */
                 s->GoodRun = 0;
                 s->CoolRun = 0;
             }
@@ -282,7 +282,7 @@ static unsigned int TscDomStep(const TSC_CFG *c, TSC_DOM *s, int t, unsigned int
     return (s->Lvl != l0 || s->Fault != f0) ? 1u : 0u;
 }
 
-/* Domain ceiling (LUT index or TSC_NOCAP). safe = safe index PepFailSafe; safe >= rows (unknown) => 0. */
+/* Стеля домену (індекс LUT або TSC_NOCAP). safe — безпечний індекс PepFailSafe; safe >= rows (невідомий) => 0. */
 static unsigned int TscDomCap(const TSC_CFG *c, const TSC_DOM *s, unsigned int d, unsigned int safe, unsigned int rows)
 {
     unsigned int cap = (s->Lvl == 2) ? c->Idx2[d] : (s->Lvl == 1) ? c->Idx1[d] : TSC_NOCAP;
@@ -293,17 +293,17 @@ static unsigned int TscDomCap(const TSC_CFG *c, const TSC_DOM *s, unsigned int d
     return cap;
 }
 
-/* ---------------- permission to act and readback ---------------- */
+/* ---------------- дозвіл на дію і readback ---------------- */
 
-#define TSC_W_ON      0u                 /* cap allowed */
+#define TSC_W_ON      0u                 /* кап дозволено */
 #define TSC_W_OFF     1u                 /* TsCapMode 0 */
-#define TSC_W_LOG     2u                 /* mode 1 (or 2 without the key) */
+#define TSC_W_LOG     2u                 /* режим 1 (або 2 без ключа) */
 #define TSC_W_KILL    3u                 /* TsCap_AutoKill != 0 */
-#define TSC_W_E2      4u                 /* E2 disabled => log only */
-#define TSC_W_FS      5u                 /* PepFailSafe already fired: no more writes, hardware on safe indices */
-#define TSC_W_TRY     6u                 /* E2_TryIdx confirmation in progress: the cap would break it */
-#define TSC_W_PEND    7u                 /* TsCap_Pend not yet on disk (or attempts exhausted) */
-#define TSC_W_SHUT    8u                 /* shutdown has started: the boot's first ceiling is no longer set */
+#define TSC_W_E2      4u                 /* E2 вимкнено => лише лог */
+#define TSC_W_FS      5u                 /* PepFailSafe уже спрацював: більше не пишемо, залізо на безпечних індексах */
+#define TSC_W_TRY     6u                 /* триває підтвердження E2_TryIdx: кап зірвав би його */
+#define TSC_W_PEND    7u                 /* TsCap_Pend ще не на диску (або спроби вичерпано) */
+#define TSC_W_SHUT    8u                 /* вимкнення почалось: перша стеля буту вже не ставиться */
 
 static unsigned int TscGate(unsigned int mode, unsigned int kill, unsigned int e2on, unsigned int fs, unsigned int tryPend)
 {
@@ -316,25 +316,25 @@ static unsigned int TscGate(unsigned int mode, unsigned int kill, unsigned int e
     return TSC_W_ON;
 }
 
-/* Mode at runtime -- only downwards until reboot. */
+/* Режим на льоту — лише вниз до ребуту. */
 static unsigned int TscModeDown(unsigned int cur, unsigned int live)
 {
     return (live < cur) ? live : cur;
 }
 
-#define TSC_RB_SKIP   0u                 /* a foreign write in progress -- no verdict */
+#define TSC_RB_SKIP   0u                 /* триває чужий запис — не судимо */
 #define TSC_RB_OK     1u
 #define TSC_RB_BAD    2u
-#define TSC_RB_RUN    3u                 /* in a row => PepFailSafe(FS_TSCAP) */
+#define TSC_RB_RUN    3u                 /* поспіль => PepFailSafe(FS_TSCAP) */
 
-/* before/after = LastIdx before and after reading +0x320; busy = gInFlight != 0 before or after. */
+/* before/after — LastIdx до і після читання +0x320; busy — gInFlight != 0 до або після. */
 static unsigned int TscRbVerdict(int before, unsigned int rb, int after, unsigned int busy)
 {
     if (busy != 0 || before < 0 || before != after) return TSC_RB_SKIP;
     return (rb == (unsigned int)before) ? TSC_RB_OK : TSC_RB_BAD;
 }
 
-/* Returns 1 when TSC_RB_RUN mismatches in a row. SKIP does not change the counter. */
+/* Повертає 1, коли розбіжностей TSC_RB_RUN поспіль. SKIP лічильник не змінює. */
 static unsigned int TscRbStep(unsigned int *run, unsigned int v)
 {
     if (v == TSC_RB_OK) *run = 0;

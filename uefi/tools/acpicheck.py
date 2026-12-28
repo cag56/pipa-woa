@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """acpicheck.py - read-only comparison of pipa UEFI boot images.
 
-usage: python3 -I acpicheck.py --outdir DIR [--expect-changed SIG[,SIG]] BASE.img NEW1.img [NEW2.img ...]
+usage: python3 -I acpicheck.py --outdir DIR [--expect-changed SIG[,SIG]] [--expect-added SIG[,SIG]] BASE.img NEW1.img [NEW2.img ...]
 
 For every image: unpack boot image -> gzip FD -> outer FV -> LZMA -> DXE FV,
 dump every RAW ACPI table of the AcpiTables FFS to DIR/<image>/<SIG>.aml and
@@ -65,6 +65,16 @@ def main():
         i = args.index('--expect-changed')
         expect = {x.encode() for x in args[i + 1].split(',') if x}
         del args[i:i + 2]
+    expect_added = set()
+    if '--expect-added' in args:               # r13a: a table added on purpose (w2patch --acpi-add), by signature
+        i = args.index('--expect-added')
+        expect_added = {x.encode() for x in args[i + 1].split(',') if x}
+        del args[i:i + 2]
+    allow_ffs = set()
+    if '--allow-changed-ffs' in args:          # r14: an FFS replaced in place on purpose (GUID list)
+        i = args.index('--allow-changed-ffs')
+        allow_ffs = {uuid.UUID(x) for x in args[i + 1].split(',') if x}
+        del args[i:i + 2]
     imgs = [(p, load(p)) for p in args]
     base_p, base = imgs[0]
     bad = 0
@@ -98,7 +108,7 @@ def main():
         same = all(v == vals[0] for v in vals)
         if same:
             res = 'identical'
-        elif vals[0] is None and s == b'MCFG' and all(v == vals[1] for v in vals[1:]):
+        elif vals[0] is None and (s == b'MCFG' or s in expect_added) and all(v == vals[1] for v in vals[1:]):
             res = 'NEW (expected)'
         elif s in expect and all(v is not None and sum(v) & 0xff == 0 for v in vals) and all(v == vals[1] for v in vals[1:]):
             res = 'CHANGED (expected)'
@@ -131,7 +141,9 @@ def main():
                 bad += 1
             elif bmap[g]['data'] != nmap[g]['data']:
                 out.append(f'  - CHANGED {g} "{ui_name(nmap[g]["data"])}" {len(bmap[g]["data"])} -> {len(nmap[g]["data"])} B')
-                if g != w2.ACPI_FFS:
+                if g in allow_ffs:
+                    out.append('    (allowed by --allow-changed-ffs)')
+                elif g != w2.ACPI_FFS:
                     bad += 1
         for g in nmap:
             if g not in bmap:

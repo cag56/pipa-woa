@@ -1,11 +1,11 @@
-# pipapep 3.0.0.27 (Power Engine Plugin, ACPI\PIPA0002)
+# pipapep 3.0.0.35 (Power Engine Plugin, ACPI\PIPA0002)
 
 ## Summary
 
 | | |
 |---|---|
-| **What it does** | Boot-start Power Engine Plugin: device PEP whitelist, read-only EPSS/TSENS, CPU performance states with fail-safe and a stepped thermal limiter, Bluetooth UART clock; further modules are off by default. |
-| **Status** | ✅ 3.0.0.27 in daily use; CPU stages opt-in |
+| **What it does** | Boot-start Power Engine Plugin: device PEP whitelist, read-only EPSS/TSENS, CPU performance states with fail-safe and a stepped thermal limiter, Bluetooth UART clock; further modules (cmd-db/RPMh, sleep M0/M1/M2, DDR/BCM, ADSP rails) are off by default. |
+| **Status** | 3.0.0.35 booted on the tablet (17.12.2026: audio plays clean on UEFI r13a; default switches). Sleep and DDR/BCM voting are NOT done: read/log only, off by default |
 | **Hardware ID** | `ACPI\PIPA0002` (`pep0-pipa0002.asl`) |
 | **License** | MIT |
 
@@ -15,7 +15,11 @@ Test-signed builds only (this repository ships no binaries): build it ([../../do
 
 ## Registry parameters
 
-`Parameters\PepMode` (bit table below), `Parameters\Enable`, and per-module switches (`TsCapMode`, `EpssMode`, `RpmhMode`, `Se6Enable`); see `pipapep.inf`.
+`Parameters\PepMode` (bit table below), `Parameters\Enable`, and per-module switches (`TsCapMode`, `EpssMode`, `RpmhMode`, `Se6Enable`, `AdspMode`, `SleepM0`, `SlpStats`, `SlpQuiet`, `BcmMode`); see `pipapep.inf`. The INF sets every risky switch to 0 or leaves it absent (= off).
+
+## Build flavours and the ADSP key
+
+The default build has `ADSP_WR_ALLOWED 0`, `ADSP_TEST_KEY 0`, `ADSP_SVC_KEY 0`: the ADSP "pepif" write service is not compiled in. A special build exists only when someone passes a key from OUTSIDE git (msbuild `/p:AdspWrAllowed=1 /p:AdspSvcKey=0x...`); such a binary must never be published. This repository holds no key and no workflow here refers to a key secret.
 
 ## Rollback
 
@@ -68,8 +72,14 @@ Diagnostics: `Pep_*`, `Se6_*`, `Rpmh_*`, `TsCap_*`, `Epss_*` values under the de
 `tools/rpmh_read.py` decodes the `Rpmh_*` values, `test/pep18read.py` the thermal ring.
 
 Host tests (Linux, gcc/cc + Python 3): `bash test/run.sh` builds the pure-logic headers into host simulators
-(`thrsim`, `tscapsim`, `rpmhtest`, `rpmhdrv`, `epsssim`) and runs the mutant checks (`pepboth.py`, `epssmut.py`,
-`tscapmut.py`): every mutant must be caught. `tools/gen_se6_rcg.py` regenerates `se6_rcg_tbl.h`.
+(`thrsim`, `tscapsim`, `rpmhtest`, `rpmhdrv`, `epsssim`, `sstsim`, `bcmsim`, `slp0sim`) and runs the mutant checks (`pepboth.py`, `epssmut.py`,
+`tscapmut.py`, `adspmut.py`): every mutant must be caught. `tools/gen_se6_rcg.py` regenerates `se6_rcg_tbl.h`.
 
 PPM structures and IDs were checked against `pepfx.h` from WDK 10.0.26100. cmd-db layout facts come from the public
 Linux `drivers/soc/qcom/cmd-db.c`; no code was taken from it.
+
+Comments in the 3.0.0.28+ sources are partly in Ukrainian and refer to `NOTES.md` sections; that internal log is not in this repository.
+This tree is `sleep-m1-sprint` 5f86459 (the build CI run 50012098329) with only these changes: SPDX headers, one comment in `pipapep_adsp.h`
+and two host-test fixture constants in `test/adspsim.c` / `test/adspmut.py` replaced by neutral values (neither affects the binary). The static
+guards of that branch (`slp0guard.py`, `bcmguard.py`, `sstguard.py`) compare against git snapshots of earlier builds and are not part of this repository.
+The host tests were not run again after these edits on the laptop that prepared them (no C compiler there).

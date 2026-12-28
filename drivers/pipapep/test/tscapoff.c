@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /*
- * tscapoff.c — build WITHOUT -DTSC_CAP_ALLOWED (like the driver): TsCapMode=2 with the correct TsCapKey acts as 1 (log only), the ceiling is always
- * PEP_NO_CAP, TsCap_Pend is not written. Stubs are in tscapglue.c. Run: tscapmut.py. Not part of the driver build.
+ * tscapoff.c — збірка БЕЗ -DTSC_CAP_ALLOWED (як драйвер): TsCapMode=2 з правильним TsCapKey діє як 1 (лише лог), стеля завжди
+ * PEP_NO_CAP, TsCap_Pend не пишеться. Заглушки — tscapglue.c. Запуск: tscapmut.py. Не входить у збірку драйвера.
  */
 #define main tsc_main
 #include "tscapglue.c"
@@ -12,7 +12,7 @@ int main(void)
     ULONG d, k, i, two = 2;
 
     CHECK(TSC_CAP_ALLOWED == 0, "default TSC_CAP_ALLOWED must be 0");
-    for (k = 0; k < 2; k++) {                        /* 0: mode 2 from boot; 1: boot with 1, then 2 + key live */
+    for (k = 0; k < 2; k++) {                        /* 0: режим 2 з буту; 1: бут з 1, потім 2 + ключ наживо */
         gKvN = 0;
         SetU("TsCapMode", k ? 1 : 2);
         if (!k) SetU("TsCapKey", TSC_KEY);

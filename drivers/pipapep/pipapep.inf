@@ -4,35 +4,52 @@
 ; HWID ACPI\PIPA0002 = _HID of Device(PEP0) in pep0-pipa0002.asl.
 ; PepMode bits (read once in DriverEntry): 0 = inert stub, 0x1 = v2 (DPM, UCP0 allowlist),
 ; 0x2 = R1 (read EPSS state regs), 0x4 = R2 (read EPSS LUT/VLUT + TSENS), 0x8 = E1 (accept CPUs, no P-states),
-; 0x10 = E2 (P-states; needs 0x2|0x4|0x8, else ignored). See pipapep.c.
+; 0x10 = E2 (P-states; needs 0x2|0x4|0x8, else ignored). See pipapep.c and NOTES.md section 10.
 ; 3.0.0.14: BOOT-START (StartType=0, LoadOrderGroup=Base) -- PoFx registration happens before the processors are
 ; initialized. Kill switch: Parameters\Enable = REG_DWORD 0 => DriverEntry returns at once (no KMDF, no PoFx, no MMIO).
 ; Offline rollback from Linux (SYSTEM hive, ControlSet001\Services\pipapep): Parameters\Enable=0, or Start=3 (+ PepMode=7
-; with PepModeE2/PepModeNext deleted)..
+; with PepModeE2/PepModeNext deleted). NOTES.md section 10.14.
 ; 3.0.0.16: one INSTANTANEOUS/FREQUENCY feedback counter (0x01 FeedbackCounterCount=1, 0x09, 0x0A) -- fxppm requires it
-; before it sends 0x0B. 0x2C/0x2F now FALSE + logged..
+; before it sends 0x0B. 0x2C/0x2F now FALSE + logged. NOTES.md section 10.16.
 ; 3.0.0.17: 0x0A returns the real domain frequency from EPSS +0x20 (L after LMh, read-only mapping), per-CPU
-; counters for 0x0A, E2_ArmWhy=14 takes priority..
+; counters for 0x0A, E2_ArmWhy=14 takes priority. NOTES.md section 10.17.
 ; 3.0.0.18: stepped thermal limiter with hysteresis (Parameters PepThrMode=1 default, 0 = old behaviour;
 ; PepTempHyst/PepTempMid/PepTempHigh/PepThrHoldS/PepThrUpS/PepThrFloor/PepTsSet), decision on TSENS0 sensors 1..15,
-; boot summary Pep_Sum rotated at start (Pep_SumPrev1..3, Pep_*Prev), event ring Pep_ThrRing..
+; boot summary Pep_Sum rotated at start (Pep_SumPrev1..3, Pep_*Prev), event ring Pep_ThrRing. NOTES.md section 10.18.
 ; 3.0.0.19: UART QUP0 SE6 service for \_SB.UAR7 (BT, qcuart8180), OFF by default: Parameters Se6Enable=0 => UAR7 not
 ; accepted, no write to GCC/TLMM/SE6, read-only probe => Se6_* in Device Parameters. Se6Enable=1 => clock votes, SE6 RCG
 ; per PoFxPowerControl index, GPIO16-19 -> qup6. Auto-kill: Se6_Tries+1 per boot with Se6Enable=1, > 1 => Se6Enable=0 and
-; Se6_AutoKill=1 (w3.ps1 resets Se6_Tries=0 after a good stage). IRP_MJ_SHUTDOWN => Pep_ShutN, Pep_Sum.Clean=1..
+; Se6_AutoKill=1 (w3.ps1 resets Se6_Tries=0 after a good stage). IRP_MJ_SHUTDOWN => Pep_ShutN, Pep_Sum.Clean=1. NOTES 10.19.
 ; 3.0.0.21: Se6NoGate=1 => UAR7 F-states > 0 only logged, SE6 clock/GCC vote/GPLL0 kept + 1 s keep-alive; UAR7 event
 ; ring Se6_Ring (16 + 64 x 24 bytes) flushed every second on new events (Se6RingZw=1 => also ZwFlushKey); ring in the
-; minidump via KbCallbackTriageDumpData; BtEnLowMs = BT_EN low time. Defaults 0/0/100 = 3.0.0.20 behaviour..
+; minidump via KbCallbackTriageDumpData; BtEnLowMs = BT_EN low time. Defaults 0/0/100 = 3.0.0.20 behaviour. NOTES 10.21.
 ; 3.0.0.22: wave 4a0 (Wi-Fi). All new switches default 0 and are RE-READ LIVE every 5 s (no reinstall, no reboot):
 ; WlanEnMode (GPIO20 WLAN_EN high once per boot, auto-kill WlanEn_Pend), Pep_QcIfaces (Qualcomm PEP device interface +
 ; QUERY_INTERFACE stubs; 2 = blocked in .22), Pcie4a0S (GCC/TLMM PCIe0 read-only log), Uar7SnapS (GENI SE6 ring while
-; clocked), ProdProfile/ProdFlushMin (Device Parameters only on events or every N minutes)..
+; clocked), ProdProfile/ProdFlushMin (Device Parameters only on events or every N minutes). NOTES 10.22.
 ; 3.0.0.25: module 1 "cmd-db + RPMh" (pipapep_rpmh.h), OFF by default: Parameters RpmhMode=0 => no mapping, no MMIO.
-; 1 = read-only cmd-db list once per boot; 2 = votes are refused (not in this binary)..
+; 1 = read-only cmd-db list once per boot; 2 = votes are refused (not in this binary). NOTES 10.25.
 ; 3.0.0.26: TSENS cap module (75/80 deg C), OFF by default: TsCapMode 0 = behaviour of 3.0.0.22, 1 = log only, 2 = refused
-; in this build (acts as 1; TSC_CAP_ALLOWED 0). No hardware writes of its own.. Contains module 1 of .25 (RpmhMode); no .23, no A+2 of .24.
+; in this build (acts as 1; TSC_CAP_ALLOWED 0). No hardware writes of its own. NOTES 10.26. Contains module 1 of .25 (RpmhMode); no .23, no A+2 of .24.
 ; 3.0.0.27: module 3 "EPSS direct" (pipapep_epss.h), OFF by default: EpssMode 0 = behaviour of 3.0.0.26, 1 = log only (no new MMIO),
-; 2 = refused in this build (acts as 1; EPS_WR_ALLOWED 0).. Contains .25 (RpmhMode) and .26 (TsCapMode).
+; 2 = refused in this build (acts as 1; EPS_WR_ALLOWED 0). NOTES 10.27. Contains .25 (RpmhMode) and .26 (TsCapMode).
+; 3.0.0.28: module 4 "ADSP rails" (pipapep_adsp.h), OFF by default: AdspMode 0 = behaviour of 3.0.0.27, 1 = dry (read-only maps of
+; cmd-db / AOP MSGRAM / RSC page, plan of writes logged), 2/3 = act as dry / no pepif in a default build (ADSP_WR_ALLOWED 0). NOTES 10.28.
+; 3.0.0.29: source of the boot-C build. A default build still writes nothing and no longer contains the module-4 write code at all
+; (register write routine, read-write maps, IPCC map are compiled only with ADSP_WR_ALLOWED 1). The boot-C build gets
+; ADSP_WR_ALLOWED=1 and a random ADSP_TEST_KEY from outside git (see BUILD-INFO of the build); it has no pepif service.
+; 3.0.0.30: source of the boot-E build. Only a build with ADSP_WR_ALLOWED=1 and ADSP_SVC_KEY (from outside git) registers the
+; pepif device interface {5ceceab2-bfcb-4dd7-9005-4cd61c200693} at DeviceAdd, and only with AdspMode 3, the matching AdspSvcKey and
+; no Adsp_AutoKill (diagnostic value Adsp_DiSt). The default build and the boot-C build contain no interface code. NOTES 10.30.
+; 3.0.0.32: sleep module M0 (pepslp0.h), read/log only, OFF unless Parameters SleepM0 = REG_DWORD 1 (this INF does NOT set it;
+; absent/0 => no M0 code runs, behaviour = 3.0.0.31). Pep_Slp_* in Device Parameters. No hardware/RPMh/TCS/PMIC writes. NOTES 10.32.
+; 3.0.0.33: DDR/BCM module (pepbcm.h, pipapep_bcm.h), OFF unless Parameters BcmMode = REG_DWORD 1 (read/log only) or 2 (votes,
+; ONLY together with BcmWriteOk = 1). This INF sets NEITHER (absent/0 => no BCM code runs, behaviour = 3.0.0.32). Writes only APPS RSC
+; DRV2 TCS1 (+ IRQ_CLEAR bit 1); never TCS0/2/3, never PMIC. Writing NEEDS opus review, a Windows benchmark and owner Y. NOTES 10.33.
+; 3.0.0.34: sleep modules M1/M2 (pepsst.h, pipapep_sst.h), OFF unless Parameters SlpStats = REG_DWORD 1 (READ-ONLY rpmh sleep stats
+; at 0x0C3F0000, offsets 0x04/0x1C/0x48..0xA7) or SlpQuiet = REG_DWORD 1 (30 s tick, no flush in low-power epoch). This INF sets
+; NEITHER (absent/0 => no new code runs, behaviour = 3.0.0.33). No hardware/RPMh/TCS/PMIC/SMC writes. NOTES 10.34.
+; 3.0.0.35: Sst_Pend (crash marker of M1) is cleared only after the first successful IN/OUT epoch pair, not after the base.
 ;
 ; A PEP cannot unregister: after install/update a REBOOT is required, and the device cannot be
 ; disabled/removed while Windows runs.
@@ -43,7 +60,7 @@ Class       = System
 ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider    = %Prov%
 CatalogFile = pipapep.cat
-DriverVer   = 12/03/2026,3.0.0.27
+DriverVer   = 12/16/2026,3.0.0.35
 PnpLockdown = 1
 
 [DestinationDirs]
@@ -78,7 +95,7 @@ ServiceType   = 1
 ; (StartType=0, LoadOrderGroup=Base), MS imx6pep and the MS PEP sample. "Core Platform Extensions" is NOT in
 ; ServiceGroupOrder\List of this Windows 26100 image, "Base" is (after WdfLoadGroup), so Base, as qcpep.
 ; AddService flags 0x2 (no NOCLOBBER_STARTTYPE/LOADORDERGROUP): a driver update rewrites Start/Group of an existing service.
-; The .sys must carry an EMBEDDED signature (winload checks boot drivers; the .cat alone is not enough).
+; The .sys must carry an EMBEDDED signature (winload checks boot drivers; the .cat alone is not enough) -- NOTES 10.14.
 StartType     = 0
 LoadOrderGroup = Base
 ErrorControl  = 1
@@ -105,7 +122,7 @@ HKR, Parameters, PepDiscrete, 0x00010003, 0
 ; BtEnMode: 1 = drive BT_EN (GPIO21) high on UAR7 PREPARE (needs Se6Enable=1), 0 = never touch GPIO21.
 ; AllowHighRates: 1 = allow qcuart indices 10..13 (> 3 Mbaud). Se6GateOnF1: 1 = drop the SE6 clock vote in F1.
 ; Se6ClkHalf: 2 = auto by QUPV3_HW_VER (>= 2.5 or unreadable => clock/2), 1 = always /2, 0 = clock as qcuart asks.
-; Se6_Tries / Se6_AutoKill are written by the driver (not here): see.
+; Se6_Tries / Se6_AutoKill are written by the driver (not here): see NOTES 10.19.
 HKR, Parameters, Se6Enable, 0x00010003, 0
 HKR, Parameters, Se6Probe, 0x00010003, 1
 HKR, Parameters, BtEnMode, 0x00010003, 0
@@ -153,6 +170,12 @@ HKR, Parameters, TsCapT2, 0x00010003, 800
 ;   EpssIdx (REG_BINARY 0d,09,08). Thresholds: TsCapT1/T2/Hyst/MinS/StuckS/Idx1/Idx2 (shared with the TSENS cap).
 ; Driver-written: Epss_Pend (crash guard), Epss_AutoKill (1 = module ignored until set back to 0 by hand).
 HKR, Parameters, EpssMode, 0x00010003, 0
+; 3.0.0.28. AdspMode: REG_DWORD + NOCLOBBER, read ONLY at DriverEntry (never changes live). 0 = off, 1 = dry once per boot (not
+;   earlier than 120 s), 2 = boot-C self-test, 3 = pepif v2 service for pipadsp; 2 and 3 write hardware only in a build with
+;   ADSP_WR_ALLOWED 1 and the one-shot AdspTestKey / AdspSvcKey (not created here; must equal the key compiled into that very
+;   build, 0 or a missing value never matches). Optional: AdspUpOk.
+; Driver-written: Adsp_Pend (crash guard), Adsp_AutoKill (1 = module ignored until set back to 0 by hand), Adsp_Fails.
+HKR, Parameters, AdspMode, 0x00010003, 0
 ; Optional extra allowlist (REG_MULTI_SZ), e.g.:  reg add ...\Services\pipapep\Parameters /v Allow /t REG_MULTI_SZ /d "\_SB.XXXX\0QCOMYYYY"
 ; (a string starting with '\' = exact DeviceId match, otherwise = substring; case-insensitive)
 
