@@ -1,7 +1,8 @@
 # Building
 
-Everything here builds from source. Nothing in this repository is a ready-to-flash image, and no binary from
-Qualcomm, Xiaomi or Microsoft is included. Where a build needs a third-party file, this page says where it comes
+This repository is code and documents. It offers **no ready-made driver, no start image and no installer**, and no binary
+from Qualcomm, Xiaomi or Microsoft is included. What you build here is not enough for a working Windows tablet: see
+[section 6](#6-third-party-pieces-you-need-for-a-working-system). Where a build needs a third-party file, this page says where it comes
 from; you obtain it yourself.
 
 ## 1. Windows drivers (`drivers/`)
@@ -16,9 +17,14 @@ msbuild drivers\pipasmmu\pipasmmu.vcxproj /p:Configuration=Release /p:Platform=A
 msbuild drivers\pipadsp\pipadsp.vcxproj   /p:Configuration=Release /p:Platform=ARM64 /p:SignMode=Off
 ```
 
-Then create a catalog for each package with `Inf2Cat /driver:<folder> /os:10_CO_ARM64`, and test-sign the `.sys`
-and `.cat` with your own test certificate (Windows must be in test-signing mode). The same steps run in
-[.github/workflows/drivers.yml](../.github/workflows/drivers.yml), which produces unsigned artifacts only.
+`pipachg`, `pipaprobe` and `pipapep` build the same way from their own folders.
+
+Then create a catalog for each package with `Inf2Cat /driver:<folder> /os:10_CO_ARM64`, and sign the `.sys` and `.cat` with a
+test certificate **that you make yourself**. This repository offers none, and you should not install anybody else's
+([why](SAFETY.md#6-test-signing)). Windows must be in test-signing mode.
+
+[.github/workflows/drivers.yml](../.github/workflows/drivers.yml) only checks that the code compiles. It does not publish the
+built drivers.
 
 `pipadsp` contains exactly one `smc` instruction, in `dspsmc.asm`, in its own `DSPSMC` section;
 `drivers/pipadsp/tools/no_smc.py --expect 1 --section DSPSMC pipadsp.sys` checks that the built binary has no other.
@@ -30,7 +36,22 @@ Host tests (Linux, no hardware): `bash drivers/pipasmmu/tests/run.sh`, `python3 
 
 `pipapep` (PEP) and `pipaprobe` (touch/pen) sources are in `drivers/pipapep` and `drivers/pipaprobe`.
 
-## 2. UEFI modules (`uefi/`)
+## 2. Sound and sensors
+
+The sources are in [drivers/pipa-audio](../drivers/pipa-audio/) and [drivers/pipa-sensors](../drivers/pipa-sensors/), with shared code
+in [drivers/pipa-common](../drivers/pipa-common/). They need firmware, amplifier profiles and calibration data that only your own
+tablet has; none of that is in this repository.
+
+## 3. GPU
+
+[gpu/](../gpu/) does not contain the complete driver. It holds our patches, the build scripts, and a script that fetches the
+public base at a fixed commit ([JopangJovan/windows_oem_xiaomi_umi](https://github.com/JopangJovan/windows_oem_xiaomi_umi),
+`7217db8`, folder `Source/GPU`), applies the patches and checks the result. The base is not copied here because the licence of
+some of its files is not clear to us. The GPU firmware comes from your own tablet.
+
+This is the source of the build that ran for 73 minutes on 2026-12-28 (package 1.0.108.1).
+
+## 4. UEFI modules (`uefi/`)
 
 Requirements: Linux, `gcc-aarch64-linux-gnu`, `uuid-dev`, `acpica-tools` (`iasl`), Python 3, and EDK II
 `edk2-stable202405` with BaseTools built.
@@ -50,8 +71,8 @@ Requirements: Linux, `gcc-aarch64-linux-gnu`, `uuid-dev`, `acpica-tools` (`iasl`
    Invalid flag combinations are refused at compile time on purpose.
 3. Patch the modules into a pipa UEFI image with `uefi/tools/w2patch.py` (new DXE FFS files, MCFG, MADT with the GIC
    MSI frame from `uefi/tools/madt_msi.py`). The base image is a community
-   [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) build for pipa; it is not distributed here. Build it
-   from Mu-Silicium or obtain it from its publisher, and record its SHA-256: `w2patch.py` refuses a base whose hash does
+   [Mu-Silicium](https://github.com/Project-Silicium/Mu-Silicium) build for pipa; it is not distributed here, and we
+   did not build it ourselves. Obtain it from its publisher and record its SHA-256: `w2patch.py` refuses a base whose hash does
    not match `--base-sha256`.
 4. `uefi/tools/acpicheck.py` compares the ACPI tables of the base and the patched images; everything except the
    intended changes must be byte-identical.
@@ -63,13 +84,13 @@ checksum).
 
 Run images only with `fastboot boot`. See [SAFETY.md](SAFETY.md).
 
-## 3. ACPI (`acpi/`)
+## 5. ACPI (`acpi/`)
 
 `acpi/pipa-pci0-ssdt-v30.asl` is the SSDT that `PipaPcieDxe` installs (embedded as `PipaPci0Ssdt.h`); compile with
 `iasl` to inspect it. `v30b` is the variant with `_OSC` control set to 0. The DSDT itself is derived from the vendor
 table and is not published.
 
-## 4. Third-party pieces you need for a working system
+## 6. Third-party pieces you need for a working system
 
 | Piece | Where it comes from | Notes |
 |---|---|---|
@@ -77,4 +98,8 @@ table and is not published.
 | Qualcomm SM8250 platform drivers (PMIC, battery, UART, BT, GPIO, I2C/SPI) | [WOA-Project/windows_silicon_qcom_kona](https://github.com/WOA-Project/windows_silicon_qcom_kona) and related platform packages | not redistributed here |
 | Wi-Fi driver `qcwlan6800` (QCA6390) | [WOA-Project/Qualcomm-Reference-Drivers](https://github.com/WOA-Project/Qualcomm-Reference-Drivers) (8180 package) | enable only with the gates described in [qcwlan-on-pipa](findings/qcwlan-on-pipa.md) |
 | Wi-Fi/BT board data and firmware | your own device / linux-firmware | never committed |
-| GPU microcode (future work: `qcom/a650_sqe.fw`, `a650_gmu.bin`) | [linux-firmware](https://gitlab.com/kernel-firmware/linux-firmware) | fetch at build time with `tools/host/fetch-linux-firmware.sh`; never committed |
+| Sound: DSP firmware (`adsp.*`), amplifier profiles | your own device | never committed |
+| Sensors: DSP firmware and calibration | your own device | never committed |
+| GPU microcode (`qcom/a650_sqe.fw`, `a650_gmu.bin`) | [linux-firmware](https://gitlab.com/kernel-firmware/linux-firmware) | fetch at build time with `tools/host/fetch-linux-firmware.sh`; never committed |
+| GPU zap shader (`a650_zap`) | your own device | signed for the device; never committed |
+| Touch firmware (NT36532) | your own device | never committed |
