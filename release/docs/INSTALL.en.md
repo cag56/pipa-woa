@@ -52,7 +52,7 @@ Requirements, in the order you need them:
 10. **Vendor firmware (audio)**: `adsp.mdt`, `adsp.b00`..`b18` and `aw88230_2113_pipa.bin` are Qualcomm/Xiaomi files and are NOT in this package. Copy them from YOUR OWN tablet into `firmware\pipa-audio\` and append their lines to `MANIFEST.sha256` (`sha256sum firmware/pipa-audio/adsp.* firmware/pipa-audio/aw88230_2113_pipa.bin >> MANIFEST.sha256`; the manifest is plain `sha256sum -c` format) BEFORE you run the installer. Never hand a package that contains them to anyone.
 
 ## 1. Check the package
-The folder you got is `release-v01` (flat: the docs `INSTALL.*.md`, `STATUS.md`, `SOURCES.md` lie next to `install.cmd`; in the git repo they are under `docs\`). `MANIFEST.sha256` lists every file with its sha256 (check on Linux/Git Bash: `sha256sum -c MANIFEST.sha256`; sources in `MANIFEST.sources.txt`); `install.cmd` re-checks all of them and every
+The folder you got is `release-v01` (flat: the docs `INSTALL.en.md`, `STATUS.md`, `SOURCES.md` lie next to `install.cmd`; in the git repo they are under `docs\`). `MANIFEST.sha256` lists every file with its sha256 (check on Linux/Git Bash: `sha256sum -c MANIFEST.sha256`; sources in `MANIFEST.sources.txt`); `install.cmd` re-checks all of them and every
 `.sys`/`.cat` signature (Authenticode, signed with your own test certificate) before it writes anything.
 
 ## 2. Install (on image D2, then reboot to r13a for audio)
