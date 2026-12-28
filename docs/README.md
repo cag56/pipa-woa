@@ -9,6 +9,7 @@ Start with the [project README](../README.md), then read [SAFETY.md](SAFETY.md) 
 | [THANKS.md](THANKS.md) | Everyone whose work this builds on, and for what |
 | [JOURNEY.md](JOURNEY.md) | The whole story by date, from the first touch to the GPU |
 | [SAFETY.md](SAFETY.md) | Rules for experimenting: never flash, one risky change per boot, rollback |
+| [FAQ.md](FAQ.md) | Newcomer questions, answered briefly and each linked to the file that shows the fact |
 | [BUILDING.md](BUILDING.md) | How to build the UEFI modules and drivers, and where each third-party piece comes from |
 | [ROADMAP.md](ROADMAP.md) | What is done, what is next, and what would count as done |
 | [STATUS_LOG.md](STATUS_LOG.md) | Dated chronology of the work |
