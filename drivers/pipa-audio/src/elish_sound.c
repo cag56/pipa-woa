@@ -1127,7 +1127,7 @@ static BOOLEAN mic_ports(MIC_SWR *s)
 /* PMIC stub: BOB / LDO are NOT touched by this driver. */
 static void pmc_bob_stub(void)
 {
-    elish_log("mic: no signal on both channels - MIC BIAS supply (BOB/LDO) would need a PMIC vote: NEEDS OPUS REVIEW + OWNER Y (nothing done)\n");
+    elish_log("mic: no signal on both channels - MIC BIAS supply (BOB/LDO) would need a PMIC vote: needs a separate review (nothing done)\n");
 }
 
 /* Opens the capture stream (M3 at boot, M4 on the capture pin): MIC BIAS3/4 on, TX macro, data ports, ASM map,

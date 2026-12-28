@@ -33,7 +33,7 @@ function Put([string]$src, [string]$dstRel, [string]$srcNote) {
 # our scripts and public certificates
 foreach ($f in 'install.cmd','install.ps1','uninstall.cmd') { Copy-Item (Join-Path $Rel $f) (Join-Path $Out $f) }
 foreach ($f in 'pipa-root.cer','pipa-sign.cer') { Put (Join-Path $Certs $f) "certs\$f" 'public test certificate (no key)' }
-foreach ($f in 'INSTALL.uk.md','INSTALL.en.md','SOURCES.md','STATUS.md') { Copy-Item (Join-Path $Rel "docs\$f") (Join-Path $Out $f) }
+foreach ($f in 'INSTALL.en.md','SOURCES.md','STATUS.md') { Copy-Item (Join-Path $Rel "docs\$f") (Join-Path $Out $f) }
 Copy-Item (Join-Path $Rel 'README.md') (Join-Path $Out 'README.md')
 
 # drivers: signed hardware-proven builds
