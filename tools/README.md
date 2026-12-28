@@ -28,6 +28,8 @@ Note: the `.ps1` files are stored with LF line endings here; Windows PowerShell 
 | `dmp-triage.py MINIDUMP.dmp` | First look at a Windows ARM64 kernel triage dump without a debugger: bugcheck code and parameters, exception record and context (0x7E/0x8E), PC/LR mapped to module + offset, return addresses on the stack. | No |
 | `fetch-linux-firmware.sh PATH [SHA256]` | Downloads one file from linux-firmware (e.g. `qcom/a650_sqe.fw`) into `./firmware/`, optionally checks its SHA-256. Firmware is never committed to this repository. | Only into ./firmware |
 
+Tests: `host/tests/test_cmd_labels.py` runs `cmd-labels.py` against fake `.cmd` files (stdlib `unittest`, no real batch files needed): `python3 -I tools/host/tests/test_cmd_labels.py`.
+
 ## Boot analysers (`analysers/`)
 
 Every test boot of this project ends with a read-only collection of the Windows logs and an automatic verdict, so that "it worked" is always backed by evidence.

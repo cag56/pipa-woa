@@ -44,6 +44,6 @@ distributed here. Build steps: [../docs/BUILDING.md](../docs/BUILDING.md).
 | `tools/genphy.py` | generate `PipaPciePhyTbl.h` from a Linux tree |
 | `tools/pciestatus.py`, `pciestatus.ps1`, `vregstatus.py` | decode the modules' status variables |
 
-Tests: `tests/timeconv-test.sh` (date conversion), `tests/qemu-*.sh` (the RTC modules in QEMU/AAVMF).
+Tests: `tests/timeconv-test.sh` (date conversion), `tests/qemu-*.sh` (the RTC modules in QEMU/AAVMF), `tools/tests/test_fvparse.py`, `test_madt_msi.py`, `test_check_vote.py`, `test_vregstatus.py` (stdlib `unittest`, no image needed).
 
 Images are started with `fastboot boot` only. Never flash them.
