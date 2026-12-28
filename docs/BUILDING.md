@@ -61,9 +61,8 @@ The commands, the tools and their versions are in [gpu/README.md](../gpu/README.
 **Checked on 2026-12-28:** base and patches together are the source that ran for 73 minutes that day (package 1.0.108.1), and
 the kernel driver built from a clean clone is, apart from the signature and the checksum field, byte for byte the driver that ran.
 
-**Not proven yet:** building the Direct3D 11 and Vulkan libraries from a clean copy. Their sources are fetched and match, and the
-build script is there, but no complete build from a clean copy has succeeded so far (one attempt on 2026-12-28 ended with a
-crash of the build tool). Expect to find problems there.
+**The libraries too:** the Direct3D 11 and Vulkan libraries built from the fetched sources are byte for byte the files that ran on
+2026-12-28. The Vulkan build had to be continued by hand once, after a crash of build programs. Details: [gpu/README.md](../gpu/README.md).
 
 ## 4. UEFI modules (`uefi/`)
 
