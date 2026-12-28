@@ -3,6 +3,8 @@
   <img alt="pipa-woa: Windows 11 on the Xiaomi Pad 6" src="docs/assets/hero-light.svg" width="100%">
 </picture>
 
+[Українською](docs/uk/README.md)
+
 An Android tablet that boots Windows 11 for ARM, with drivers written and adapted for it one part at a time: pen, sound,
 Wi-Fi, charging, sensors, and since December a GPU that draws the desktop.
 
