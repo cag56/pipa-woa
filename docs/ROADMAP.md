@@ -9,8 +9,7 @@ What already works is in the [README](../README.md#status); how it got there is 
 
 The driver runs for one session, started by hand (best run 73 minutes, 2026-12-28). In this order:
 
-- run the newer builds, which have only been tested on a PC so far;
-- longer sessions, and more programs than the short list used now;
+- longer sessions with every program allowed on the GPU: tried for a few minutes on 2026-12-28, without a crash;
 - recovery after a GPU hang: written, never run on the tablet;
 - the display switched off and on, and sleep;
 - starting together with Windows, with a safe way back.
@@ -21,7 +20,8 @@ to the ordinary display after a failure.
 ### 2. More of the GPU
 
 Direct3D 12, Direct3D 9, OpenGL and Vulkan for ordinary programs, x64 and x86 programs, smoother scrolling, page flipping
-instead of copying each frame. Parts of this are written and tested on a PC only.
+instead of copying each frame. Direct3D 9, Vulkan, x64 and x86 have passed with small test programs on the tablet; Direct3D 12
+and OpenGL have only been tested on a PC.
 
 **Done when:** each has run a real program on the tablet, with a report.
 
@@ -40,7 +40,7 @@ One short recording worked. Still to test: a long recording, repeated opening an
 
 ## Later
 
-- **Video decoding in hardware.** The first step, a read-only probe, is prepared and has not run.
+- **Video decoding in hardware.** The first step, a read-only probe, passed on 2026-12-28. Nothing has been decoded yet.
 - **Fast memory without a manual step.** It needs a rule that weighs heat and battery.
 - **Automatic brightness.** The light sensor delivers values; nothing uses them yet.
 - **Palm rejection for the pen.** In the driver, switched off.

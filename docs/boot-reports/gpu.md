@@ -1,6 +1,6 @@
 # GPU: Adreno 650 (2026-12-20 to 2026-12-28)
 
-**Status: partly.** The GPU draws the Windows desktop, the Start menu, the touch keyboard, Explorer and Edge. The best
+**Status: partly.** The GPU draws the Windows desktop, the Start menu, the touch keyboard, Explorer and Edge. The longest
 run so far is 73 minutes without a hang. It is **started by hand for one session and not ready for daily use**: after a
 normal start Windows still runs on Microsoft Basic Display.
 
@@ -33,6 +33,25 @@ All values are from the log of this one start. 670 MHz ran for under 6 minutes a
 this test. The first try on the same day stopped after about 3 minutes at 305 MHz: a shared-surface test failed because
 of a fault in our Direct3D 11 library. The screen went back to the old driver cleanly.
 
+## The newer build: evening of 2026-12-28
+
+| | |
+|---|---|
+| Package | 1.0.118.1 |
+| Length | 41 minutes on the GPU, ended by the maintainer **[log]** |
+| Frames, hangs | 17,331 frames, 0 hangs **[log]** |
+| GPU clock | 305, then 525 MHz **[log]** |
+| Highest temperature | 74.8 °C **[log]** |
+| Battery | 71 % to 64 % **[log]** |
+| Programs added one by one | Start menu, the taskbar's flyout host, Explorer, Edge **[log, maintainer]** |
+| Test programs | x64, x86, Vulkan (ARM64, x64, x86), Direct3D 9 (ARM64, x64, x86): all pass **[log]** |
+| Every program allowed, last minutes | Store, Settings, Clock, Edge, Notepad and others on the GPU, 0 crashes **[log]**; "all fine" **[maintainer]** |
+| Video in Edge | looked smooth, decoded by the processor **[maintainer]** |
+
+The shared-surface test that stopped the first try of the day now passes (20 shared pictures). The taskbar's flyout host
+restarted by itself once, without a crash record; the cause is not known. The steps for the brightness slider and for
+switching the display off were skipped.
+
 ## How it works
 
 - The **kernel driver** is a port of the Adreno 740 driver from
@@ -44,7 +63,8 @@ of a fault in our Direct3D 11 library. The screen went back to the old driver cl
   [anonymix007/dxvk](https://github.com/anonymix007/dxvk)), which translates to Vulkan;
   **Vulkan** is handled by Turnip from [Mesa](https://www.mesa3d.org/).
 - The GPU copies each finished frame into the screen memory. The panel runs at 120 Hz.
-- Only programs on a list use the GPU. All others are refused and stay on the software path.
+- Only programs on a list use the GPU. All others are refused and stay on the software path. Allowing every program was
+  tried once, for a few minutes.
 
 Origins and licences of every part: [THIRD_PARTY.md](../../THIRD_PARTY.md).
 
@@ -79,17 +99,17 @@ test squares were not seen on the screen.
 | 2026-12-27 | 525 MHz | 10 minutes, then Windows shut down by itself with our driver still on screen: pass **[log, maintainer]** |
 | 2026-12-27 | 525 MHz | 32 minutes, of which 11 minutes with memory at 2736 MHz, for the first time together: pass **[log]** |
 | 2026-12-28 | up to 670 MHz | First try stopped by our own test; the second is the best run above |
+| 2026-12-28, evening | 305, 525 MHz | 41 minutes with the newer package 1.0.118.1, 0 hangs: pass |
 
 ## What does not work yet
 
 - Starting by itself with Windows, and surviving sleep or the display being switched off.
 - Recovery after a GPU hang: written, never run on the tablet. The way out is a full power-off.
-- Direct3D 12, Direct3D 9, OpenGL and Vulkan for ordinary programs. Files exist and pass tests on a PC, but no ordinary
-  program has used them on the tablet with this driver.
-- Hardware video decoding. Only prepared; no video driver has run.
-- x64 programs in general: one x64 test program ran. No game has been tried.
-- The taskbar's flyout host (ShellHost) was left out of the 28 December run.
+- Direct3D 12 and OpenGL: tested on a PC only.
+- Direct3D 9 and Vulkan: small test programs pass, no ordinary program has been tried with them.
+- x64 and x86 programs in general: only test programs ran. No game has been tried.
+- Hardware video decoding: a read-only probe passed, nothing has been decoded.
 - Charging while the GPU and fast memory are in use: not tried.
 
-Newer builds than 1.0.108.1, the one described here, exist but have **never run on the tablet**. [gpu/](../../gpu/) holds our
-patches for 1.0.108.1 and a script that fetches the public base they apply to.
+[gpu/](../../gpu/) holds our patches for 1.0.108.1, the package of the 73-minute run, and a script that fetches the public
+base they apply to. The newer package is not published yet.

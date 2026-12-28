@@ -30,7 +30,7 @@ In Windows, on one tablet. The date in each line is the day of the test that sho
 | Clock without a network | 2026-12-17 | Correct at start. If the clock chip loses its count, a file must be rewritten by hand (last needed after 2026-12-06) |
 | Power and volume buttons | 2026-12-03 | Checked by the maintainer |
 | USB host | 2026-12-17 | Keyboard (2026-12-17), phone tethering (2026-11-29), hub (November) |
-| GPU: desktop, Explorer, Edge, one x64 test program | 2026-12-28 | **Started by hand for one session, not for daily use.** [Report](docs/boot-reports/gpu.md) |
+| GPU: desktop, Explorer, Edge, Store, Settings, Notepad | 2026-12-28 | **Started by hand for one session, not for daily use.** x64 and x86 only with test programs. [Report](docs/boot-reports/gpu.md) |
 | Processor speed | 2026-12-04 | All cores reach their maximum, with a temperature limiter |
 | Shutdown and restart | 2026-12-28 | Without a blue screen since 2026-12-19. Every start needs a computer and `fastboot boot` |
 
@@ -44,13 +44,13 @@ In Windows, on one tablet. The date in each line is the day of the test that sho
 
 ### Not yet
 
-- Video decoding in hardware: prepared, never run
+- Video decoding in hardware: only a first read-only probe has run (2026-12-28). Video in Edge plays, decoded by the processor
 - Cameras and flashlight: drivers built, not shown to work
 - Automatic brightness
 - Bluetooth headset microphone
 - Fast charging (9 V)
 - The GPU starting by itself
-- Direct3D 12, Direct3D 9, OpenGL and games on the GPU: no ordinary program has used them on the tablet
+- Direct3D 12, OpenGL and games on the GPU: not tried on the tablet. Direct3D 9 and Vulkan: only small test programs
 - Magnetometer and proximity sensor: no data
 - Keyboard cover
 - USB storage (sticks, drives): the driver is there, not tested
@@ -62,10 +62,11 @@ In Windows, on one tablet. The date in each line is the day of the test that sho
 
 On 2026-12-28 the GPU drew the Windows desktop, the Start menu, the touch keyboard, Explorer, Edge and one x64 test program
 for 73 minutes: 20,501 frames, no hang, up to 670 MHz, with memory at 2736 MHz for the last 26 minutes. Only programs on a
-list may use it. After a restart Windows is back on the ordinary, unaccelerated display.
-The source in [gpu/](gpu/) is the one of that run: our patches and a script that fetches the public base. The base is not copied
+list may use it. In the evening a newer build ran for 41 minutes, also without a hang, with x86, Vulkan and Direct3D 9 test
+programs as well; for its last minutes every program was allowed on the GPU. After a restart Windows is back on the ordinary, unaccelerated display.
+The source in [gpu/](gpu/) is the one of the 73-minute run: our patches and a script that fetches the public base. The base is not copied
 here because it carries files marked as ports of Linux code (GPL-2.0-only), and their licence is a question for the authors
-of the base. Newer builds exist but have never run on the tablet.
+of the base. The newer build is not published yet.
 
 ## Before you read on
 
@@ -150,7 +151,7 @@ may use it.
 
 ### Can I play games on it?
 
-Nobody has tried a game. One x64 test program has run on the GPU.
+Nobody has tried a game. Only small x64 and x86 test programs have run on the GPU.
 
 ### Does the screen turn by itself?
 

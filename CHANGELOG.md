@@ -16,7 +16,7 @@ This version: code and documents. No ready-made drivers and no installer.
 - **Sensors**: `pipa-sensors`: accelerometer, gyroscope, light sensor.
 - **GPU (experimental, started by hand)**: Adreno 650 driver with Direct3D 11 (origin in
   [THIRD_PARTY.md](THIRD_PARTY.md)).
-  Best run 73 minutes on 2026-12-28.
+  Longest run 73 minutes on 2026-12-28. The newer build of that evening (41 minutes) is not in this version.
 - **Automatic rotation**, only while the GPU driver runs.
 - **Microphone (one short test)**: off by default.
 - **Fast memory** at 2736 MHz through `pipapep`, switched on by hand.
@@ -45,13 +45,14 @@ This version: code and documents. No ready-made drivers and no installer.
 - The GPU driver does not start with Windows, and recovery after a hang is unproven.
 - No deep sleep; sleep with Wi-Fi is not tested.
 - Music stops a few seconds after the power button is pressed.
-- No video decoding, cameras, flashlight, pen charging or headset microphone.
+- No hardware video decoding, cameras, flashlight, pen charging or headset microphone.
 
 ## History before the first tagged release
 
 Short summary of [docs/STATUS_LOG.md](docs/STATUS_LOG.md); versions are driver or image names, not release tags.
 
-- **2026-12-25 to 2026-12-28**: second GPU driver: 30 minutes at 305 and 525 MHz, then 73 minutes at up to 670 MHz; light
+- **2026-12-25 to 2026-12-28**: second GPU driver: 30 minutes at 305 and 525 MHz, then 73 minutes at up to 670 MHz, then
+  41 minutes with a newer build; first read-only video probe; light
   sensor; brightness slider; `pipaprobe` 1.0.0.54, `pipa-audio` 1.0.8.0, `pipa-sensors` 1.0.3.2.
 - **2026-12-20 to 2026-12-24**: first GPU driver: first programs and first desktop on the GPU; fast memory; one microphone
   recording.

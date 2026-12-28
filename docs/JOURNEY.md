@@ -111,6 +111,10 @@ fast memory.
 memory at 2736 MHz for the last 26 minutes. While the GPU driver ran, the picture also followed the tablet when it was
 turned.
 
+In the evening a newer build with the repaired library ran for 41 minutes. x86, Vulkan and Direct3D 9 test programs passed,
+and for the last minutes every program was allowed to use the GPU: nothing crashed. On the same day a first probe read the
+registers of the video decoder, without decoding anything yet.
+
 ## Where this leaves us
 
 Windows on this tablet has touch, pen, sound, Wi-Fi, charging and sensors. The GPU works for one session at a time, started

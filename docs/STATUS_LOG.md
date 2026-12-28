@@ -222,4 +222,8 @@ Where an older claim was later withdrawn by the independent review of 2026-12-02
 - **[maintainer]** **Automatic rotation works while the GPU driver runs, and only then.** The log of the start shows the first turn; the four sides are the maintainer's observation. What turns the picture is not proven. See [boot-reports/sensors.md](boot-reports/sensors.md).
 - **[maintainer]** Mobile hotspot in Windows works.
 - **[hw]** Palm counter over two days: 4 palms reported by the touch chip in 199 minutes; palm rejection is off.
-- **[build]** Newer GPU packages than the one that ran (1.0.108.1), Direct3D 12 and OpenGL files and the first read-only video probe are ready, but none of them has run on the tablet.
+- **[hw]** First read-only probe of the video decoder block: PASS, 270 steps. It decodes nothing yet.
+- **[hw]** **Newer GPU package 1.0.118.1 for 41 minutes: 17,331 frames, 0 hangs, 305 and 525 MHz, highest 74.8 °C: PASS.** The shared-surface fault of the first try is repaired. Test programs for x64, x86, Vulkan (ARM64, x64, x86) and Direct3D 9 (ARM64, x64, x86) pass. In the last minutes every program was allowed on the GPU: Store, Settings, Clock, Edge, Notepad and others ran, 0 crashes. The taskbar's flyout host restarted by itself once; the cause is not known. The brightness and display-off steps were skipped. See [boot-reports/gpu.md](boot-reports/gpu.md).
+- **[maintainer]** Desktop, Start menu, Explorer, Edge and Notepad fine on the GPU; a video in Edge (decoded by the processor) looked smooth.
+- **[hw]** New UEFI image without the slot-switch function on Volume Down: first start PASS. **[maintainer]** Desktop, touch, sound and Wi-Fi fine. The key itself was not tested.
+- **[build]** Direct3D 12 and OpenGL files are ready; they have not run on the tablet.
