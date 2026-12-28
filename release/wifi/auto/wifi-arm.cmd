@@ -1,8 +1,8 @@
 @echo off
-rem wifi-arm.cmd - TG 2521: arm the Wi-Fi branch of radio-auto for the NEXT start on r13: deletes WIFI_OFF (copy out\wifi_off.bak), writes out\wifiarm.st.
+rem wifi-arm.cmd - arm the Wi-Fi branch of radio-auto for the NEXT start on r13: deletes WIFI_OFF (copy out\wifi_off.bak), writes out\wifiarm.st.
 rem Allowed only when, in THIS boot: k2 SKIPPED_D2ONLY or PASS with no problem and BT OK or CHILD, k3 PASS, no OFF, no DISABLED,
 rem   the Wi-Fi PCIe device there (not D2), and the owner answers Y (only errorlevel 1 of choice is Y).
-rem The next start: radio-auto turns Wi-Fi on only through :wifion with all gates of TG 2370 (BDF_OK and SMMU RESULT=OK of that boot,
+rem The next start: radio-auto turns Wi-Fi on only through :wifion with all gates (BDF_OK and SMMU RESULT=OK of that boot,
 rem   clean end of this boot, Fails), safety timer 30 minutes on the first 3 runs: radio-ok cancels it when the screen is alive.
 rem Undo: wifi-disarm. Exit: 0 armed. 3 place or admin. 10 refused. 11 the owner said no. 12 WIFI_OFF not deleted.
 setlocal EnableExtensions DisableDelayedExpansion

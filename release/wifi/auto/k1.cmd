@@ -1,8 +1,8 @@
 @echo off
-rem k1.cmd - install start (r13 with the Wi-Fi PCIe device, or D2; TG 2521): install the task \pipa\radio-auto from radio-auto-task.xml, WIFI_OFF on, bt-coldfix disabled with a backup.
+rem k1.cmd - install start (r13 with the Wi-Fi PCIe device, or D2): install the task \pipa\radio-auto from radio-auto-task.xml, WIFI_OFF on, bt-coldfix disabled with a backup.
 rem Order: checks, create radio-auto, check it, backup and disable bt-coldfix, check it, baseline of events and dumps. Nothing of qcwlan is touched.
 rem Exit: 0 installed. 3 place or admin. 4 a file is not the reviewed one. 10 refused. 11 create failed. 12 bt-coldfix could not be disabled, radio-auto removed again. 13 ACL of C:\pipa\auto not as wanted.
-rem   16 installed, but BTAGService Start is not 4 (HFP not off). Owner TG 2481: BTAGService disabled once here, backup out\btag-start.bak.
+rem   16 installed, but BTAGService Start is not 4 (HFP not off). BTAGService disabled once here, backup out\btag-start.bak.
 setlocal EnableExtensions DisableDelayedExpansion
 set "A=C:\pipa\auto"
 set "AO=C:\pipa\auto\out"

@@ -1,6 +1,7 @@
 <#
  Assembles the LOCAL release package (binaries are NOT in git) and writes MANIFEST.sha256.
- Usage (on the maintainer laptop):  powershell -File build-package.ps1 [-Out C:\pipa-work\builds\release-v01] [-Builds C:\pipa-work\builds] [-Kits C:\pipa-work\kits]
+ Usage :  powershell -File build-package.ps1 -Builds DIR -Kits DIR -Certs DIR [-Out DIR]
+ DRAFT: -Builds holds signed builds that are NOT published; -Certs holds the public halves of YOUR OWN test certificates (pipa-root.cer, pipa-sign.cer).
  Inputs are the signed, hardware-proven builds listed in release\docs\STATUS.md. Output: <Out>\ with install.cmd, install.ps1, uninstall.cmd,
  certs\, drivers\<component>\, docs\, MANIFEST.sha256 (plain `sha256sum -c` format: '<sha256>  relative/path', LF, no comments) and MANIFEST.sources.txt
  (path + where it came from). The vendor firmware (adsp.*, aw88230_*) is NOT copied by default: it belongs to the device owner and must be supplied by the
@@ -8,9 +9,10 @@
  the repository copy. The default build also writes release\MANIFEST.sha256 and release\MANIFEST.sources.txt (git): names + sha256 + source only.
 #>
 param(
-    [string]$Out    = 'C:\pipa-work\builds\release-v01',
-    [string]$Builds = 'C:\pipa-work\builds',
-    [string]$Kits   = 'C:\pipa-work\kits',
+    [string]$Out    = (Join-Path (Get-Location) 'release-v01'),
+    [Parameter(Mandatory)][string]$Builds,
+    [Parameter(Mandatory)][string]$Kits,
+    [Parameter(Mandatory)][string]$Certs,
     [switch]$IncludeVendorFirmware   # PRIVATE local build only: copy adsp.* / aw88230_* from the kit session-a1\fw
 )
 $ErrorActionPreference = 'Stop'
@@ -30,7 +32,7 @@ function Put([string]$src, [string]$dstRel, [string]$srcNote) {
 
 # our scripts and public certificates
 foreach ($f in 'install.cmd','install.ps1','uninstall.cmd') { Copy-Item (Join-Path $Rel $f) (Join-Path $Out $f) }
-foreach ($f in 'pipa-root.cer','pipa-sign.cer') { Put (Join-Path $Rel "certs\$f") "certs\$f" 'public test certificate (no key)' }
+foreach ($f in 'pipa-root.cer','pipa-sign.cer') { Put (Join-Path $Certs $f) "certs\$f" 'public test certificate (no key)' }
 foreach ($f in 'INSTALL.uk.md','INSTALL.en.md','SOURCES.md','STATUS.md') { Copy-Item (Join-Path $Rel "docs\$f") (Join-Path $Out $f) }
 Copy-Item (Join-Path $Rel 'README.md') (Join-Path $Out 'README.md')
 

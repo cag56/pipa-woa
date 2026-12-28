@@ -1,5 +1,3 @@
-270719832865eb282db7249d41ebe71cf03252b68691c744366f4d84856f849c  certs/pipa-root.cer
-ae97c244ab90c16d2d343688c09865c5980d988763ac33f2c38c00e09ade3c31  certs/pipa-sign.cer
 5cf135d2733a0c3df4bf7593f31f685873521498aa797da97085529b4a14d4fa  drivers/audio/pipa-audio.cat
 6eaee1bbe4dcd0b1dedeacc7f4e4c15a4a455af147ffd6fe965595deb3f1602a  drivers/audio/pipa-audio.inf
 6384727a750079d5c221e17a5b7dfd5867efb503a57b495b7e7e626ac8bec695  drivers/audio/pipa-audio.sys

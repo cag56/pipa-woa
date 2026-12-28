@@ -1,6 +1,4 @@
 # MANIFEST.sources.txt: where each file of MANIFEST.sha256 came from (not read by any script)
-certs/pipa-root.cer  # public test certificate (no key)
-certs/pipa-sign.cer  # public test certificate (no key)
 drivers/audio/pipa-audio.cat  # builds\pipa-audio-1.0.7.6-signed (pipa-audio 1.0.7.6, audio-1076-mic a3c970a, CI 50030413320)
 drivers/audio/pipa-audio.inf  # builds\pipa-audio-1.0.7.6-signed (pipa-audio 1.0.7.6, audio-1076-mic a3c970a, CI 50030413320)
 drivers/audio/pipa-audio.sys  # builds\pipa-audio-1.0.7.6-signed (pipa-audio 1.0.7.6, audio-1076-mic a3c970a, CI 50030413320)
