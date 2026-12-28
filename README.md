@@ -63,7 +63,9 @@ In Windows, on one tablet. The date in each line is the day of the test that sho
 On 2026-12-28 the GPU drew the Windows desktop, the Start menu, the touch keyboard, Explorer, Edge and one x64 test program
 for 73 minutes: 20,501 frames, no hang, up to 670 MHz, with memory at 2736 MHz for the last 26 minutes. Only programs on a
 list may use it. After a restart Windows is back on the ordinary, unaccelerated display.
-The patches in [gpu/](gpu/) are those of that run. Newer builds exist but have never run on the tablet.
+The source in [gpu/](gpu/) is the one of that run: our patches and a script that fetches the public base. The base is not copied
+here because it carries files marked as ports of Linux code (GPL-2.0-only), and their licence is a question for the authors
+of the base. Newer builds exist but have never run on the tablet.
 
 ## Before you read on
 
@@ -233,9 +235,9 @@ flowchart TD
 | [docs/](docs/) | [index](docs/README.md), status log, findings, roadmap, safety rules, building notes, boot reports | CC BY 4.0 |
 | [.github/](.github/) | CI workflows, issue and pull request templates | MIT |
 | [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) | release history, how to contribute, what never to post | MIT |
-| [drivers/](drivers/) | Our Windows drivers: `pipaprobe` (touch, pen), `pipapep` (power), `pipabl` (backlight), `pipachg` (charging), `pipasmmu`, `pipaaw`, `pipadsp`, INF-only USB packages | MIT |
+| [drivers/](drivers/) | Our Windows drivers: `pipaprobe` (touch, pen), `pipapep` (power), `pipabl` (backlight), `pipachg` (charging), `pipasmmu`, INF-only USB packages, and the replaced `pipaaw` and `pipadsp` | MIT |
 | [drivers/pipa-audio](drivers/pipa-audio/), [drivers/pipa-sensors](drivers/pipa-sensors/), [drivers/pipa-common](drivers/pipa-common/) | Sound and sensors; origin in [THIRD_PARTY.md](THIRD_PARTY.md) | BSD-2-Clause-Patent |
-| [gpu/](gpu/) | GPU: our patches, build scripts, and a script that fetches the public base | AGPL-3.0-or-later |
+| [gpu/](gpu/) | GPU: patches, our files, build scripts, and a script that fetches the public base | AGPL-3.0-or-later |
 | [drivers/pipadod](drivers/pipadod/) | display-only WDDM driver, fork of the Microsoft KMDOD sample | MS-PL |
 | [uefi/](uefi/) | our DXE modules (`PipaRtcPkg`), image patch tools, tests | MIT |
 | [acpi/](acpi/) | our SSDT sources (PCIe0) | MIT |

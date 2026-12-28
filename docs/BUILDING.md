@@ -7,22 +7,23 @@ from; you obtain it yourself.
 
 ## 1. Windows drivers (`drivers/`)
 
-Requirements: Visual Studio 2022 with the ARM64 build tools, Windows Driver Kit (WDK) for Windows 11, Python 3 for the
-helper checks.
+You need Windows with Visual Studio 2022 (17.14, with the ARM64 tools), the Windows Driver Kit 10.0.26100 with its Visual Studio
+extension, and Python 3. From the root of the repository:
 
 ```bat
-msbuild drivers\pipabl\pipabl.vcxproj /p:Configuration=Release /p:Platform=ARM64 /p:SignMode=Off
+powershell -ExecutionPolicy Bypass -File tools\build-drivers.ps1
 ```
 
-The same command, with the name changed in both places, builds `pipaprobe`, `pipapep`, `pipachg`, `pipasmmu`, `pipaaw`, `pipadsp`,
-`pipa-audio` and `pipa-sensors`. The sensors also need the small device tool [tools/pipa-rootdev](../tools/pipa-rootdev/).
+This builds all ten drivers with their catalogs into `out\` and checks that `pipadsp`, `pipa-audio` and `pipa-sensors` contain
+exactly one `smc` instruction. Add `-Only pipabl` to build a single driver. It signs, installs and uploads nothing. The workflow
+[drivers.yml](../.github/workflows/drivers.yml) calls the same script.
 
-Then create a catalog for each package with `Inf2Cat /driver:<folder> /os:10_CO_ARM64`, and sign the `.sys` and `.cat` with a
-test certificate **that you make yourself**. This repository offers none, and you should not install anybody else's
-([why](SAFETY.md#6-test-signing)). Windows must be in test-signing mode.
+**Checked on 2026-12-28:** nine of the ten drivers were built this way on a GitHub runner, in a private copy of this tree. The
+result for `pipadod` and for the host tests below is not confirmed yet.
 
-[.github/workflows/drivers.yml](../.github/workflows/drivers.yml) is the recipe that these steps follow. It builds and
-tests, and does not publish the built drivers. A build of this exact state from a clean clone has not been confirmed yet.
+To load a driver you must sign its `.sys` and `.cat` with a test certificate **that you make yourself**. This repository offers
+none, and you should not install anybody else's ([why](SAFETY.md#6-test-signing)). Windows must be in test-signing mode. The
+sensors also need the small device tool [tools/pipa-rootdev](../tools/pipa-rootdev/).
 
 `pipadsp` contains exactly one `smc` instruction, in `dspsmc.asm`, in its own `DSPSMC` section;
 `drivers/pipadsp/tools/no_smc.py --expect 1 --section DSPSMC pipadsp.sys` checks that the built binary has no other.
@@ -50,12 +51,15 @@ tablet has; none of that is in this repository.
 
 ## 3. GPU
 
-[gpu/](../gpu/) does not contain the complete driver. It holds our patches, the build scripts, and a script that fetches the
-public base at a fixed commit ([JopangJovan/windows_oem_xiaomi_umi](https://github.com/JopangJovan/windows_oem_xiaomi_umi),
-`7217db8`, folder `Source/GPU`), applies the patches and checks the result. The base is not copied here because the licence of
-some of its files is not clear to us. The GPU firmware comes from your own tablet.
+The complete source is a public base, our patches and our files. [gpu/](../gpu/) holds the patches, the files, the build scripts
+and a script that fetches the base at a fixed commit and checks the result. The base itself is not in this repository: it
+carries files marked as ports of Linux code (GPL-2.0-only), and their licence is a question for the authors of the base.
 
-This is the source of the build that ran for 73 minutes on 2026-12-28 (package 1.0.108.1).
+The commands, the tools and their versions are in [gpu/README.md](../gpu/README.md). The GPU firmware comes from your own tablet.
+
+**Checked on 2026-12-28:** base and patches together are the source that ran for 73 minutes that day (package 1.0.108.1), and
+the kernel driver built from a clean clone is, apart from the signature, byte for byte the driver that ran. The same check for
+the Direct3D 11 and Vulkan libraries is not finished yet.
 
 ## 4. UEFI modules (`uefi/`)
 
@@ -65,7 +69,9 @@ Requirements: Linux, `gcc-aarch64-linux-gnu`, `uuid-dev`, `acpica-tools` (`iasl`
 1. Generate the PCIe PHY table from your Linux checkout (GPL-2.0 values, not shipped here):
    `python3 -I uefi/tools/genphy.py <linux>/drivers/phy/qualcomm > uefi/PipaRtcPkg/PipaPcieDxe/PipaPciePhyTbl.h`
    (tested against Linux v7.1: 95 entries).
-2. Build the DXE modules (`PACKAGES_PATH=<edk2>:<repo>/uefi`):
+2. Build the DXE modules. `uefi/patcher/build-dxe.sh` builds all five; on 2026-12-28 it did so with `edk2-stable202405` and the
+   Linux v7.1 table. Another compiler than ours gives other bytes than the reference hashes in the patcher. By hand
+   (`PACKAGES_PATH=<edk2>:<repo>/uefi`):
    ```sh
    build -a AARCH64 -t GCC5 -b RELEASE -p PipaRtcPkg/PipaRtcPkg.dsc
    build -a AARCH64 -t GCC5 -b RELEASE -p PipaRtcPkg/PipaRtcPkg.dsc -m PipaRtcPkg/PipaVregDxe/PipaVregDxe.inf
