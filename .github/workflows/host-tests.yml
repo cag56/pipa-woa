@@ -1,0 +1,51 @@
+name: host-tests
+
+# Runs the host-only Python tool tests (standard library, no firmware, no network).
+# No secrets are used.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'uefi/tools/fvparse.py'
+      - 'uefi/tools/madt_msi.py'
+      - 'uefi/tools/check_vote.py'
+      - 'uefi/tools/vregstatus.py'
+      - 'tools/host/cmd-labels.py'
+      - 'drivers/pipadod/tools/mkedid.py'
+      - 'uefi/tools/tests/**'
+      - 'tools/host/tests/**'
+      - 'drivers/pipadod/tools/tests/**'
+      - 'uefi/patcher/tests/test_refusals.py'
+      - '.github/workflows/host-tests.yml'
+  pull_request:
+    paths:
+      - 'uefi/tools/fvparse.py'
+      - 'uefi/tools/madt_msi.py'
+      - 'uefi/tools/check_vote.py'
+      - 'uefi/tools/vregstatus.py'
+      - 'tools/host/cmd-labels.py'
+      - 'drivers/pipadod/tools/mkedid.py'
+      - 'uefi/tools/tests/**'
+      - 'tools/host/tests/**'
+      - 'drivers/pipadod/tools/tests/**'
+      - 'uefi/patcher/tests/test_refusals.py'
+      - '.github/workflows/host-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: host tools tests
+        run: |
+          python3 -I uefi/tools/tests/test_fvparse.py
+          python3 -I uefi/tools/tests/test_madt_msi.py
+          python3 -I uefi/tools/tests/test_check_vote.py
+          python3 -I uefi/tools/tests/test_vregstatus.py
+          python3 -I tools/host/tests/test_cmd_labels.py
+          python3 -I drivers/pipadod/tools/tests/test_mkedid.py
+          python3 -I uefi/patcher/tests/test_refusals.py
