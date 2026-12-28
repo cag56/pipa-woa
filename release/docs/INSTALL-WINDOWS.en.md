@@ -90,7 +90,7 @@ Our script asks for a typed confirmation first, and checks FS and label. A full 
 3. Keep a copy of the BCD: `EFI/Microsoft/Boot/BCD.pipa-backup` (made before the flag changes).
 4. In every OS-loader object of the BCD (offline, with `hivex`): `16000009 = 00` (recovery environment off; without it a crash led to WinRE, useless
    without touch), `250000e0 = 01 00...` (8 bytes, IgnoreAllFailures), `26000090 = 01` (boot log on: `C:\Windows\ntbtlog.txt`). Then test signing
-   (`bcdedit /set testsigning on`, or the offline equivalent) for our test-signed drivers.
+   (`bcdedit /set testsigning on`, or the offline equivalent) for drivers that you built and signed with your own test certificate.
 5. Unmount both, `sync`.
 
 ## 7. Step 5 - first answer file and first boot

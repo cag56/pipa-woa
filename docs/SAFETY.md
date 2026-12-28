@@ -69,14 +69,20 @@ only to collect logs.
 - Do not enable the USB-C PD controller node (UCP0): with it the USB hub fails.
 - Do not write PMIC charger registers without a reviewed read-back plan ([charging-900ma](findings/charging-900ma.md)).
 
-## 6. Logs and privacy
+## 6. Test signing
+
+- Make your own test certificate, keep its private key to yourself, and install only that one. A test certificate makes
+  Windows trust every driver signed with its key, so never install one from another person or project, including this one.
+- Test-signing mode lowers the security of Windows. Use it only on a tablet that you use for experiments.
+
+## 7. Logs and privacy
 
 - Logs are collected read-only after each test boot and analysed by a script with written PASS criteria
   (`tools/analysers/`). Missing evidence is reported as INCOMPLETE, never as PASS.
 - Raw logs contain network names, MAC addresses and serial numbers and are never published; only redacted
   analyser reports go into [boot-reports/](boot-reports/).
 
-## 7. Battery and charging
+## 8. Battery and charging
 
 - **Voltage:** the float voltage must never exceed 4.35 V. Windows charges to 4.32 V, and our driver does not change that.
 - **Current:** `pipachg` raises only the input current limit, up to 2.8 A at 5 V. It steps down above 40 °C, returns to the
@@ -89,7 +95,7 @@ only to collect logs.
   2026-11-28). Do not leave the tablet charging in Linux unless something else limits the voltage.
 - Start Windows with enough charge: more than 10 % for a short test, 40 % or more for a long one. Stop at 10 %.
 
-## 8. The GPU driver
+## 9. The GPU driver
 
 - It is started by hand and ends with the session. After a restart Windows is back on the ordinary display. Keep it so
   until recovery after a hang has been proven on the tablet.

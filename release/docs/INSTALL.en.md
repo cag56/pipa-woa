@@ -53,7 +53,7 @@ Requirements, in the order you need them:
 
 ## 1. Check the package
 The folder you got is `release-v01` (flat: the docs `INSTALL.*.md`, `STATUS.md`, `SOURCES.md` lie next to `install.cmd`; in the git repo they are under `docs\`). `MANIFEST.sha256` lists every file with its sha256 (check on Linux/Git Bash: `sha256sum -c MANIFEST.sha256`; sources in `MANIFEST.sources.txt`); `install.cmd` re-checks all of them and every
-`.sys`/`.cat` signature (Authenticode, signer thumbprint `2CE3B264BE1B10B11EE6CA7415A9D865F2F1B00E`) before it writes anything.
+`.sys`/`.cat` signature (Authenticode, signed with your own test certificate) before it writes anything.
 
 ## 2. Install (on image D2, then reboot to r13a for audio)
 1. Boot the tablet into Windows on image **D2** (`fastboot boot D2.img`). On D2 the audio node is absent, so the audio driver only goes into the driver store and nothing touches the hardware.
@@ -64,7 +64,7 @@ The folder you got is `release-v01` (flat: the docs `INSTALL.*.md`, `STATUS.md`,
    - default components: `brightness`, `touch-pen`, `audio`. Only some: `install.cmd -Components touch-pen,brightness`.
    - `pep` is NOT in the defaults either: run `install.cmd -DryRun -Components pep`, then `install.cmd -Components pep`, answer its own Y/N, **reboot** (a PEP cannot be removed while Windows runs; rollback in section 4), then run `install.cmd` again for the drivers. It writes the risky switches (RpmhMode EpssMode TsCapMode AdspMode SleepM0 SlpStats SlpQuiet BcmMode BcmWriteOk) = 0 and records the previous values in `state.json`; `PepMode` is not touched.
    - `charging` is NOT in the defaults. Only with an explicit `-Components charging`, and it asks its own Y/N (raises the PMIC input limit to 2000 mA, FV unchanged, 9 V is NO-GO).
-4. What `install.cmd` does, in order: imports the two PUBLIC test certificates, re-checks all signatures strictly, then per component `pnputil /add-driver /install`
+4. What `install.cmd` does, in order: re-checks all signatures strictly (the drivers must be signed with a test certificate that you made yourself and trust on your own tablet; this repository offers none), then per component `pnputil /add-driver /install`
    (pep first, then brightness, touch-pen, charging, audio last). Audio also copies the firmware and two flag files to `C:\Windows\System32\drivers\pipa-audio`,
    **deletes `flag_adsponly` if present** (it means "ADSP only, no TDM/amps", i.e. no sound; it is not shipped), keeps `flag_norails`, sets pipapep `AdspMode=0` and `RpmhMode=0` (previous values, or their absence, are recorded), and removes old `pipadsp` packages (exported first, restorable). Only files listed in `MANIFEST.sha256` are copied. `state.json` is appended on every run, never overwritten. Backups of the touched registry keys: `C:\pipa-release\backup-<time>`; log: `C:\pipa-release\logs\`; record: `C:\pipa-release\state.json`.
 5. Shut down with `shutdown /s /t 0`. Hold Power + Volume Down to get into fastboot, then on the PC `fastboot boot r13a.img` for audio. (Tablet without the PEP or on another image: the installer stops with `STOP:` and a reason; nothing was written. The log is in `C:\pipa-release\logs\`.)
@@ -83,12 +83,11 @@ The folder you got is `release-v01` (flat: the docs `INSTALL.*.md`, `STATUS.md`,
 - Audio only, fastest: create an empty file `flag_noaudio` in `C:\Windows\System32\drivers\pipa-audio` (the driver then stays off) or boot image **D2** (no audio node).
 - Crash after install: `fastboot boot D2.img`, run `uninstall.cmd` as administrator, optionally `-Components <name>` for the suspect component (bisect: half of the components at a time). Without `-Components` it removes everything recorded except charging.
 - If even D2 does not reach the desktop: the package has no rescue tool. Untested ideas, no promise: Windows Recovery / Safe Mode, then `pnputil /enum-drivers` and `/delete-driver` for the oem inf of the driver you added (names in `state.json`). Your Android/Fedora partitions are never touched by this package; the tablet can be returned to Android only with Xiaomi tooling, not described here.
-- The test certificates stay in the stores after uninstall. Remove them yourself if you no longer need them:
-  `certutil -delstore Root 33629a0d3bf03c9c8af0afa848a3cd0fabf7a7e6` and `certutil -delstore TrustedPublisher 2ce3b264be1b10b11ee6ca7415a9d865f2f1b00e`, then `bcdedit /set testsigning off`.
+- Your own test certificate stays in the Windows stores after uninstall. Remove it yourself when you no longer need it, then `bcdedit /set testsigning off`.
 - There is no flash-based rollback because nothing is ever flashed.
 
 ## 5. Known risks
-- Test signing lowers Windows driver security; the test certificates (public part only, no private key in this package) make this machine trust whatever is signed with that key. Remove them when done.
+- Test signing lowers Windows driver security; a test certificate makes the machine trust whatever is signed with its key. So use only a certificate you made yourself, keep its private key to yourself, never install somebody else's, and remove it when done.
 - `charging` (pipachg) raises the battery input current limit to 2000 mA through a PMIC filter (IclMa; FV unchanged, 9 V is NO-GO). It is opt-in only.
 - `audio` starts the ADSP from Windows. A wrong UEFI image (anything but r13a for audio), wrong firmware or a half install can reset the SoC; keep D2 at hand.
 - Firmware files in `firmware\pipa-audio` are the device's own Qualcomm/Xiaomi blobs. They are not ours and are not to be redistributed.

@@ -91,7 +91,7 @@ sudo wimlib-imagex apply install.wim <index> /dev/disk/by-partuuid/<win-PARTUUID
 3. Збережіть копію BCD: `EFI/Microsoft/Boot/BCD.pipa-backup` (до змін прапорців).
 4. У кожному об'єкті OS-loader у BCD (офлайн, через `hivex`): `16000009 = 00` (середовище відновлення вимкнено; без цього після збою Windows ішла у WinRE,
    марне без тачу), `250000e0 = 01 00...` (8 байт, IgnoreAllFailures), `26000090 = 01` (журнал завантаження: `C:\Windows\ntbtlog.txt`). Далі test signing
-   (`bcdedit /set testsigning on` або офлайн-еквівалент) для наших тестово підписаних драйверів.
+   (`bcdedit /set testsigning on` або офлайн-еквівалент) для драйверів, які ви зібрали й підписали власним тестовим сертифікатом.
 5. Відмонтуйте обидва, `sync`.
 
 ## 7. Крок 5 - файл відповідей і перший бут

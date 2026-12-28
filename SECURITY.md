@@ -16,7 +16,7 @@ replace them with a placeholder before posting:
 - serial numbers (device, board, battery, storage, display) and IMEI;
 - MAC addresses (Wi-Fi, Bluetooth, USB) and IP addresses;
 - Wi-Fi network names (SSID), saved passwords, tokens, cookies, account names, e-mail addresses;
-- cryptographic keys, certificates, product keys, BitLocker recovery keys, private keys and your own signing certificates (the public test `.cer` produced by CI is fine);
+- cryptographic keys, certificates, product keys, BitLocker recovery keys, private keys and your own signing certificates;
 - `BootId` values and other per-boot GUIDs, machine and user names, install paths that contain a user name;
 - full registry exports and event logs (post only the lines that matter);
 - contents of `persist`, calibration blobs and anything dumped from the modem, Wi-Fi or sensor partitions.
@@ -30,5 +30,7 @@ The analysers in `tools/analysers` produce reports with identifiers removed; att
 
 ## Safety of the code itself
 
-Nothing here is production quality. Read [docs/SAFETY.md](docs/SAFETY.md). Drivers are test-signed only. The charging
+Nothing here is production quality. Read [docs/SAFETY.md](docs/SAFETY.md). Drivers can only be test-signed, by you, with
+a certificate you made yourself. Never install a test certificate from somebody else: Windows would trust everything
+signed with its key. The charging
 filter changes the input current limit of a lithium battery, and the GPU driver changes clocks and power of the chip.
