@@ -29,6 +29,7 @@
 #define PIPABL_ST_BL_EN      0x0040u   /* reg 0x08 bit6 (BL_EN) is set                               */
 #define PIPABL_ST_DISPCTL    0x0080u   /* display-off follower registered (GUID_CONSOLE_DISPLAY_STATE) */
 #define PIPABL_ST_BLANKED    0x0100u   /* currently blanked by display-off follower                  */
+#define PIPABL_ST_SLIDER     0x0200u   /* follows the brightness slider (\Callback\PipaDisplayPower)  */
 
 #pragma pack(push, 4)
 typedef struct _PIPABL_INFO {

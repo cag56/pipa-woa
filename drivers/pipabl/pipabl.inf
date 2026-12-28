@@ -9,7 +9,7 @@ Class       = System
 ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
 Provider    = %Prov%
 CatalogFile = pipabl.cat
-DriverVer   = 11/30/2026,1.0.0.2
+DriverVer   = 12/24/2026,1.0.0.5
 PnpLockdown = 1
 
 [DestinationDirs]
@@ -46,6 +46,7 @@ HKR,,"MaxLevel",   0x00010003, 1228
 HKR,,"BootLevel",  0x00010003, 0xFFFFFFFF
 HKR,,"BlinkTest",  0x00010001, 0
 HKR,,"DispOffCtl", 0x00010003, 0
+HKR,,"SliderCtl",  0x00010003, 0
 HKR,,"PinMux",     0x00010001, 1
 
 ; Device object ACL: SYSTEM all, Administrators RWX, Everyone RW -> brightness.ps1 works without elevation
