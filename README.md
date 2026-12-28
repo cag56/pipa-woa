@@ -58,7 +58,7 @@ line.
 On 2026-12-28 the GPU drew the Windows desktop, the Start menu, the touch keyboard, Explorer, Edge and one x64 test program
 for 73 minutes: 20,501 frames, no hang, up to 670 MHz, with memory at 2736 MHz for the last 26 minutes. Only programs on a
 list may use it. After a restart Windows is back on the ordinary, unaccelerated display. The
-source in [gpu/](gpu/) is the one of that run. Newer builds exist but have never run on the tablet.
+patches in [gpu/](gpu/) are those of that run. Newer builds exist but have never run on the tablet.
 
 ## What does not work
 
@@ -73,10 +73,10 @@ source in [gpu/](gpu/) is the one of that run. Newer builds exist but have never
 
 ## How to build
 
-You can build the drivers and the UEFI modules from this repository; [docs/BUILDING.md](docs/BUILDING.md) has the steps and
+You can build our drivers and UEFI modules from this repository, and the GPU driver from our patches and a public base; [docs/BUILDING.md](docs/BUILDING.md) has the steps and
 versions. You will **not** get a working Windows tablet from that alone. You would also need:
 
-- Windows 11 ARM64 and test-signing with your own certificate;
+- Windows 11 ARM64 in test-signing mode, and a test certificate that you make yourself (this repository offers none);
 - a UEFI base image for this tablet, which is not included;
 - Qualcomm's platform and Wi-Fi drivers, and the firmware from your own tablet, which are not included.
 
@@ -85,7 +85,7 @@ versions. You will **not** get a working Windows tablet from that alone. You wou
 - **Use `fastboot boot` only.** Never flash an image, never change the boot slot, never write to other partitions.
 - A faulty driver can crash Windows and damage its files. There is no recovery console on this tablet.
 - The charging driver changes the current that goes into a lithium battery. A mistake there can damage the battery or
-  worse. The limits are in [docs/SAFETY.md](docs/SAFETY.md#7-battery-and-charging).
+  worse. The limits are in [docs/SAFETY.md](docs/SAFETY.md#8-battery-and-charging).
 - The GPU driver switches clocks and power of the chip. It has stopped the screen several times during the tests.
 - Everything was tested on one tablet. Yours may behave differently.
 - You act at your own risk. Nobody can promise to help if something breaks.
@@ -230,19 +230,19 @@ flowchart TD
 | [docs/](docs/) | [index](docs/README.md), status log, findings, roadmap, safety rules, building notes, boot reports | CC BY 4.0 |
 | [.github/](.github/) | CI workflows, issue and pull request templates | MIT |
 | [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) | release history, how to contribute, what never to post | MIT |
-| [drivers/](drivers/) | our Windows drivers: `pipapep`, `pipaprobe`, `pipabl`, `pipachg`, `pipasmmu`, `pipaaw`, `pipadsp`, INF-only USB packages | MIT |
+| [drivers/](drivers/) | Our Windows drivers: `pipaprobe` (touch, pen), `pipapep` (power), `pipabl` (backlight), `pipachg` (charging), `pipasmmu`, `pipaaw`, `pipadsp`, INF-only USB packages | MIT |
+| [drivers/pipa-audio](drivers/pipa-audio/), [drivers/pipa-sensors](drivers/pipa-sensors/), [drivers/pipa-common](drivers/pipa-common/) | Sound and sensors, derived from elish and woa-pipa-v2 | BSD-2-Clause-Patent |
+| [gpu/](gpu/) | GPU: our patches, build scripts, and a script that fetches the public base | AGPL-3.0-or-later |
 | [drivers/pipadod](drivers/pipadod/) | display-only WDDM driver, fork of the Microsoft KMDOD sample | MS-PL |
 | [uefi/](uefi/) | our DXE modules (`PipaRtcPkg`), image patch tools, tests | MIT |
 | [acpi/](acpi/) | our SSDT sources (PCIe0) | MIT |
 | [tools/](tools/) | Windows-side helpers (battery via IOCTL, BT HCI test, CPU temperature, Wi-Fi/BT autostart in [tools/windows/autostart](tools/windows/autostart/)) and Linux-side analysers | MIT |
+| [release/](release/) | Drafts for a later installable version, **not usable today** | see [THIRD_PARTY.md](THIRD_PARTY.md) |
+| [THIRD_PARTY.md](THIRD_PARTY.md) | Where every part comes from, and its licence | |
 | [tools/gpuprobe](tools/gpuprobe/) | GPU (Adreno 650) bring-up probe with vendored UniXNU sources | BSD-2-Clause-Patent |
 
-Not in this repository (by design): any Qualcomm, Xiaomi or Microsoft binary (firmware, BSP drivers, UEFI images,
-`.sys`/`.cat`/`.mbn`/`.elf`/`.img`), our own signed builds, the modified vendor DSDT, and code we did not write.
-How to build and where to get each third-party piece: [docs/BUILDING.md](docs/BUILDING.md).
-
-`pipapep` (PEP) and `pipaprobe` (touch and pen) are published under MIT in [drivers/pipapep](drivers/pipapep/) and
-[drivers/pipaprobe](drivers/pipaprobe/); their design, versions and evidence are in [docs/findings/](docs/findings/).
+Not in this repository, on purpose: any Qualcomm, Xiaomi or Microsoft binary (firmware, drivers, UEFI images), our own
+built or signed drivers, signing certificates, the tablet's DSDT, and code from others whose licence is unclear.
 
 ---
 
@@ -262,6 +262,7 @@ notices stay with it; the exact list is in [THIRD_PARTY.md](THIRD_PARTY.md).
 | [sjkxciuciu/WOA-AT-ELISH](https://github.com/sjkxciuciu/WOA-AT-ELISH) | Mesa's Turnip driver on Windows for the Adreno 650 |
 | [Mesa](https://www.mesa3d.org/) | Turnip (Vulkan) and Zink, the open drivers for Adreno |
 | [DXVK](https://github.com/doitsujin/dxvk), [anonymix007/dxvk](https://github.com/anonymix007/dxvk) | Direct3D on top of Vulkan, and the version that works as a Windows display driver library |
+| [xVanTuring/UniXNU-pipa](https://github.com/xVanTuring/UniXNU-pipa) and [UniXNU](https://github.com/UniXNU) | Adreno 650 power and firmware code; it is part of [tools/gpuprobe](tools/gpuprobe/) |
 | [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton) | Direct3D 12 on top of Vulkan (not yet used on the tablet) |
 | [NikkaGames/QualcommPEP](https://github.com/NikkaGames/QualcommPEP) | An open power plugin for Qualcomm chips, our reference for the Windows power interfaces |
 
@@ -297,7 +298,7 @@ notices stay with it; the exact list is in [THIRD_PARTY.md](THIRD_PARTY.md).
 [scx110a/xiaomi-elish-driver-pack](https://github.com/scx110a/xiaomi-elish-driver-pack),
 woa-alioth by bubblegg and instantnoodle-woa by Evsio0n.
 
-If you are missing here, or would like to be named differently, please open an issue.
+More about these projects: [docs/RELATED.md](docs/RELATED.md). If you are missing here, or would like to be named differently, please open an issue.
 
 ## How to follow
 
@@ -308,9 +309,13 @@ If you are missing here, or would like to be named differently, please open an i
 
 ## License
 
+The full list, part by part, is in [THIRD_PARTY.md](THIRD_PARTY.md).
+
 | Part | License |
 |---|---|
 | Code (drivers/, uefi/, acpi/, tools/), except the rows below | MIT, Copyright (c) 2026 cag56. See [LICENSE](LICENSE) |
+| [drivers/pipa-audio](drivers/pipa-audio/), [drivers/pipa-sensors](drivers/pipa-sensors/), [drivers/pipa-common](drivers/pipa-common/) | BSD-2-Clause-Patent (derived from windows_oem_xiaomi_elish and woa-pipa-v2) |
+| [gpu/](gpu/) | AGPL-3.0-or-later |
 | Documentation (docs/) | CC BY 4.0. See [docs/LICENSE](docs/LICENSE) |
 | [drivers/pipadod](drivers/pipadod/) | MS-PL (derived from the Microsoft KMDOD sample). See [drivers/pipadod/LICENSE](drivers/pipadod/LICENSE) and `NOTICE` |
 | [tools/gpuprobe](tools/gpuprobe/) | BSD-2-Clause-Patent, plus vendored third-party sources in `vendor/unixnu/` that keep their own `LICENSE` and authorship (UniXNU contributors). See [tools/gpuprobe/LICENSE](tools/gpuprobe/LICENSE) and `NOTICE` |

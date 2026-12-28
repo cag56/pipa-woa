@@ -91,5 +91,5 @@ test squares were not seen on the screen.
 - The taskbar's flyout host (ShellHost) was left out of the 28 December run.
 - Charging while the GPU and fast memory are in use: not tried.
 
-Newer builds than 1.0.108.1, the one described here, exist but have **never run on the tablet**. The GPU source published in
-[gpu/](../../gpu/) is that of 1.0.108.1.
+Newer builds than 1.0.108.1, the one described here, exist but have **never run on the tablet**. [gpu/](../../gpu/) holds our
+patches for 1.0.108.1 and a script that fetches the public base they apply to.

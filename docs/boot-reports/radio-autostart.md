@@ -32,5 +32,5 @@ Windows waited about a minute for the Hands-Free profile (HFP/SCO, which does no
 
 ## Known issues
 - The install script stopped once because the old Bluetooth cold-boot task was still running; worked around by hand, fixed in the script.
-- The Windows clock needs the RTC offset file on the ESP; with it the offline clock was correct on 2026-12-05 (see [ROADMAP](../ROADMAP.md#3-rtc-offline-clock)).
+- The Windows clock needs the RTC offset file on the ESP; with it the offline clock was correct on 2026-12-05 (see [ROADMAP](../ROADMAP.md#later)).
 - HFP/SCO does not work yet.

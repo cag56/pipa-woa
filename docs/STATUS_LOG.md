@@ -163,7 +163,7 @@ Where an older claim was later withdrawn by the independent review of 2026-12-02
 
 - **[hw]** Boot 10, image `r13a-kep-ge80-p1`: **bugcheck 0xA0 at shutdown is gone.** The kernel patch stage of the UEFI image now finds its place in this Windows build. Audio, sensors, touch, battery and Wi-Fi autostart pass the check. The Bluetooth radio was off at this check.
 - **[hw]** Pen charging, stage 2: FAIL. The charging chip answers, but its firmware version reads 0.
-- **[analysis]** Safety finding outside Windows: the charger driver of the Linux kernel used on this tablet computes the float voltage with a wrong formula. Its register value, read on 2026-11-28, means 4780 mV instead of about 4370 mV. A separate guard service stops charging earlier. See [SAFETY.md](SAFETY.md#7-battery-and-charging).
+- **[analysis]** Safety finding outside Windows: the charger driver of the Linux kernel used on this tablet computes the float voltage with a wrong formula. Its register value, read on 2026-11-28, means 4780 mV instead of about 4370 mV. A separate guard service stops charging earlier. See [SAFETY.md](SAFETY.md#8-battery-and-charging).
 
 ## 2026-12-20
 
