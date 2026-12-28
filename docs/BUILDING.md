@@ -18,8 +18,8 @@ This builds all ten drivers with their catalogs into `out\` and checks that `pip
 exactly one `smc` instruction. Add `-Only pipabl` to build a single driver. It signs, installs and uploads nothing. The workflow
 [drivers.yml](../.github/workflows/drivers.yml) calls the same script.
 
-**Checked on 2026-12-28:** nine of the ten drivers were built this way on a GitHub runner, in a private copy of this tree. The
-result for `pipadod` and for the host tests below is not confirmed yet.
+**Checked on 2026-12-28:** all ten drivers, with catalogs and the `smc` check, were built this way on a GitHub runner, in a private
+copy of this tree; no driver source has changed since. The host tests below passed on the last version.
 
 To load a driver you must sign its `.sys` and `.cat` with a test certificate **that you make yourself**. This repository offers
 none, and you should not install anybody else's ([why](SAFETY.md#6-test-signing)). Windows must be in test-signing mode. The
@@ -31,7 +31,8 @@ sensors also need the small device tool [tools/pipa-rootdev](../tools/pipa-rootd
 The INF-only packages in `drivers/inf-only/` contain no code: they bind inbox Windows drivers (USB hub, HID, storage (not tested),
 RNDIS/NCM) to device IDs that the stock image does not index. They only need `Inf2Cat` and a test signature.
 
-Host tests run on Linux without the tablet:
+Host tests run on Linux without the tablet. The workflow [drivers.yml](../.github/workflows/drivers.yml) runs all of them (job
+`host-tests`); these are the main ones:
 
 ```sh
 bash drivers/pipaprobe/tests/run.sh
@@ -58,8 +59,8 @@ carries files marked as ports of Linux code (GPL-2.0-only), and their licence is
 The commands, the tools and their versions are in [gpu/README.md](../gpu/README.md). The GPU firmware comes from your own tablet.
 
 **Checked on 2026-12-28:** base and patches together are the source that ran for 73 minutes that day (package 1.0.108.1), and
-the kernel driver built from a clean clone is, apart from the signature, byte for byte the driver that ran. The same check for
-the Direct3D 11 and Vulkan libraries is not finished yet.
+the kernel driver built from a clean clone is, apart from the signature and the checksum field, byte for byte the driver that ran. The same check for
+the Direct3D 11 and Vulkan libraries is not finished, so nothing is claimed for them.
 
 ## 4. UEFI modules (`uefi/`)
 
@@ -70,7 +71,7 @@ Requirements: Linux, `gcc-aarch64-linux-gnu`, `uuid-dev`, `acpica-tools` (`iasl`
    `python3 -I uefi/tools/genphy.py <linux>/drivers/phy/qualcomm > uefi/PipaRtcPkg/PipaPcieDxe/PipaPciePhyTbl.h`
    (tested against Linux v7.1: 95 entries).
 2. Build the DXE modules. `uefi/patcher/build-dxe.sh` builds all five; on 2026-12-28 it did so with `edk2-stable202405` and the
-   Linux v7.1 table. Another compiler than ours gives other bytes than the reference hashes in the patcher. By hand
+   Linux v7.1 table. The modules built that way have not been started on a tablet. Another compiler than ours gives other bytes than the reference hashes in the patcher. By hand
    (`PACKAGES_PATH=<edk2>:<repo>/uefi`):
    ```sh
    build -a AARCH64 -t GCC5 -b RELEASE -p PipaRtcPkg/PipaRtcPkg.dsc
