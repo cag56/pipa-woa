@@ -22,7 +22,7 @@ Image r13 writes the table the way Linux does: all 256 entries to 0, then entry 
 
 | Date | Image / tool | Table state | Label |
 |---|---|---|---|
-| 2026-12-03, boot 1 | r11-halt, S9b read only | CFG = 0, **256/256 entries non-zero**, `[0x00] = 0xAFC6D703`, `[0x15] = 0x0E12A005` (expected `0x01000100`). Verdict `BDF_OTHER`. | measured (photo) |
+| 2026-12-03, boot 1 | r11-halt, S9b read only | CFG = 0, **256/256 entries non-zero**, `[0x00] = 0xAFC6D703`, `[0x15] = 0x0E12A005` (expected `0x01000100`). Verdict `BDF_OTHER`. | measured (read from the console by hand) |
 | 2026-12-03, boot 2 | r12-halt, S9b read only | `[0x15] = 0x07022E04`: different from boot 1, so this is uninitialised SRAM, not a vendor table. | measured |
 | 2026-12-03, boot 3 | win-r12, then Windows `pipasmmu bdfread` x3 | Three reads in one boot byte-identical: `BDF_OTHER`, 256 non-zero, `[0x00] = 0xBBC6D7CB`, `[0x15] = 0x0F16A805`, CFG 0, LTSSM `0x111`. Stable within a boot, random across boots. | measured |
 | 2026-12-03, boot 4 | **win-r13**, S9b write | 257 writes, readback pass 1 and 2 OK, 0 mismatches. `[0x00] 0xAE67D703 -> 0`, `[0x15] 0x0232AA25 -> 0x01000100`. Then `S11 CREATED`, `SCAN 3 OK`. In Windows: `bdfread` x3 `BDF_OK`, the only non-zero entry is `[0x15] = 0x01000100`. **The table written by UEFI survives the start of Windows.** | measured |

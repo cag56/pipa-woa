@@ -4,29 +4,12 @@ Windows 11 for ARM on the Xiaomi Pad 6 (`pipa`, Snapdragon 870 / SM8250), with o
 drivers. Windows is started from a computer with `fastboot boot`: the start image lives in memory and is never flashed.
 
 Pen, speakers, touch, Wi-Fi, Bluetooth headphones and charging work, and the microphone has passed a short test. The GPU
-draws the Windows desktop too, but it has to be started by hand and is not ready for daily use.
-
-> **This is a first version: code and documents only.** There are no ready-made drivers, no start image and no installer
-> yet. It is experimental work on a single tablet, without any promise of support. It can make your tablet unusable or
-> destroy your data. Read [the risks](#risks) first.
-
-**Read on:** [Status](#status) · [Not yet](#not-yet) · [Build](#how-to-build) · [Risks](#risks) ·
-[Journey](docs/JOURNEY.md) · [Roadmap](docs/ROADMAP.md) · [FAQ](#faq) · [Thanks](#thanks) · [All documents](docs/README.md)
-
-## Photos
-
-Photos will be added here. Planned:
-
-| Picture | What it will show |
-|---|---|
-| *Photo 1, to be added* | The whole tablet with the Windows 11 desktop |
-| *Photo 2, to be added* | The pen drawing in a Windows program |
-| *Photo 3, to be added* | Edge running on the GPU, with the test log beside it |
-| *Photo 4, to be added* | The tablet turned upright, with the picture turned as well |
+draws the Windows desktop too, but it has to be started by hand and is not ready for daily use. There are
+no ready-made drivers and no installer yet: this is code and documents, [at your own risk](#risks).
 
 ## Status
 
-In Windows, on one tablet, as of **2026-12-28**. The date is the day of the test that shows it.
+In Windows, on one tablet. The date in each line is the day of the test that shows it.
 
 ### Works
 
@@ -72,12 +55,23 @@ In Windows, on one tablet, as of **2026-12-28**. The date is the day of the test
 - Keyboard cover
 - Starting without a computer
 
+**Last checked: 2026-12-28.** On this day the table was compared with the test log.
+
 ### The GPU in one paragraph
 
 On 2026-12-28 the GPU drew the Windows desktop, the Start menu, the touch keyboard, Explorer, Edge and one x64 test program
 for 73 minutes: 20,501 frames, no hang, up to 670 MHz, with memory at 2736 MHz for the last 26 minutes. Only programs on a
 list may use it. After a restart Windows is back on the ordinary, unaccelerated display.
 The patches in [gpu/](gpu/) are those of that run. Newer builds exist but have never run on the tablet.
+
+## Before you read on
+
+> **This is a first version: code and documents only.** There are no ready-made drivers, no start image and no installer
+> yet. It is experimental work on a single tablet, without any promise of support. It can make your tablet unusable or
+> destroy your data. Read [the risks](#risks) first.
+
+**Read on:** [Status](#status) · [Not yet](#not-yet) · [Build](#how-to-build) · [Risks](#risks) ·
+[Journey](docs/JOURNEY.md) · [Roadmap](docs/ROADMAP.md) · [FAQ](#faq) · [Thanks](#thanks) · [All documents](docs/README.md)
 
 ## How to build
 
