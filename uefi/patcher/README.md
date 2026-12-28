@@ -1,4 +1,4 @@
-# uefi/patcher: pipa UEFI image patcher (v0.1 DRAFT, PRIVATE)
+# uefi/patcher: pipa UEFI image patcher (v0.1 draft)
 
 We ship **no firmware image** and no vendor binaries. You supply the base image; this directory holds only our
 own source, hashes, byte-patch descriptions and a wrapper. Start images with `fastboot boot` only, never `fastboot flash`.
