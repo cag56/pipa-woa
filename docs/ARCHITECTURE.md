@@ -47,10 +47,10 @@ Each point below is backed by a log or report from this project; where something
   [msi-gic-frame](findings/msi-gic-frame.md)
 - **Clean shutdown and restart.** Windows' kernel reset path clashed with the hypervisor and ended every shutdown in a
   blue screen (0xA0). A changed boot-time patch in our UEFI image fixed it (2026-12-19).
-- **Own PEP with switchable modules.** A small PEP of our own; every new module (RPMh read, TSENS cap, EPSS) ships disabled and is turned on by its own switch for a test boot.
+- **Own PEP with switchable modules.** A small PEP of our own; every new module (RPMh read, TSENS cap, EPSS) ships disabled and is turned on one switch per boot.
   [pep](findings/pep.md)
-- **Modern Standby** works on the daily image: the tablet enters and resumes from it. Deep platform idle (DRIPS) has
-  not been reached, and sleep with Wi-Fi is not tested.
+- **Modern Standby** enters and resumes on the daily image. Deep platform idle (DRIPS) has not
+  been reached, and sleep with Wi-Fi is not tested.
 - **Bluetooth A2DP** at 3 Mbaud on the shared QCA6390, **together with Wi-Fi**: boot 6 ran 60+ minutes of Wi-Fi with A2DP headphones connected (maintainer observation); boot 5 played YouTube over Wi-Fi with Bluetooth A2DP audio.
 - **A safety process built for a device without a recovery console.** One risky change per boot; every Windows
   payload is staged with a dry run, a review and checksums; every test boot has written PASS criteria and an analyser

@@ -13,7 +13,7 @@ Status (2026-12-04): 3.0.0.22 r2 is the production build and passed the D2-a boo
 ## Summary
 
 - Windows on ARM needs a PEP (Platform Extension Plugin, a PoFx plug-in) to manage device power states, CPU performance and idle. The Qualcomm PEP shipped in the available driver package (`qcpep8250`) is actually built for SC8180X and lacks SM8250 tables; it is unusable on pipa. We therefore write our own, `pipapep`, a KMDF boot-start driver bound to ACPI `PIPA0002`.
-- Design rule: **no rewrite, only modules**. Each feature sits behind its own registry switch, is off by default (`NOCLOBBER` in the INF), has a disk-durable "pending" marker with auto-kill on the next boot, and is enabled for hardware one risky module per boot.
+- Design rule: **no rewrite, only modules**. Each feature sits behind its own registry switch, is off by default (`NOCLOBBER` in the INF), has a disk-durable "pending" marker with auto-kill on the next boot, and goes to hardware one risky module per boot.
 - Production .22 provides: device power management for UCP0 and UAR7 (Bluetooth UART), CPU DVFS through EPSS (Windows sees all three clusters up to 1804/2419/3187 MHz), a stepped thermal limiter with TSENS, an LMh/thermal event log, fail-safe restore, and the SE6 clock/BT_EN service that makes Bluetooth possible.
 - Not achieved: hardware DRIPS (platform deep idle). Sleep-power figures quoted earlier are **not proven** (see Open questions).
 
