@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 /*
- * pepboth.c — 3.0.0.26: обидва модулі разом (pipapep_rpmh.h + pipapep_tscap.h) зі СПРАВЖНІМИ PepEvtShutdown і QcShutdown.
- * 3.0.0.27: + модуль «EPSS напряму» (pipapep_epss.h): режим 0 інертний, режим 1 під E2 не пише, свій маркер і авто-kill.
- * Заглушки й функції pipapep.c — з tscapglue.c; pepboth.py готує файли й запускає. Не входить у збірку драйвера.
- * Запуск: python3 -I pipapep/test/pepboth.py [каталог збірки]
+ * pepboth.c — 3.0.0.26: both modules together (pipapep_rpmh.h + pipapep_tscap.h) with the REAL PepEvtShutdown and QcShutdown.
+ * 3.0.0.27: + "EPSS direct" module (pipapep_epss.h): mode 0 inert, mode 1 does not write under E2, own marker and auto-kill.
+ * Stubs and pipapep.c functions — from tscapglue.c; pepboth.py prepares the files and runs. Not part of the driver build.
+ * Run: python3 -I pipapep/test/pepboth.py [build dir]
  */
 #define main tsc_main
 #include "tscapglue.c"
@@ -11,7 +11,7 @@
 #include <setjmp.h>
 #include <stdlib.h>
 
-/* ---- заглушки, яких немає в tscapglue.c ---- */
+/* ---- stubs missing in tscapglue.c ---- */
 typedef void *PVOID;
 typedef char CHAR;
 typedef long long LONGLONG;
@@ -58,7 +58,7 @@ static ULONG RpReg(volatile ULONG *p) { gMmRd++; return *p; }
 #undef READ_REGISTER_ULONG
 #define READ_REGISTER_ULONG RpReg
 static void PutQ(WDFKEY k, PCWSTR n, LONG64 v);
-/* стан, який зачіпають PepEvtShutdown / QcShutdown */
+/* state touched by PepEvtShutdown / QcShutdown */
 static WDFDEVICE gPnpDev = NULL;
 static ULONG gSe6EnableRaw, gSe6AutoKillNow;
 static NTSTATUS gSe6TriesSt, gSe6TriesClrSt, gWlanPendClrSt;
@@ -67,9 +67,9 @@ static BOOLEAN gWlanPendClr;
 static void Se6Ring(ULONG t, ULONG a, ULONG b, ULONG c) { (void)t; (void)a; (void)b; (void)c; }
 static void PepFlush(WDFDEVICE d, BOOLEAN z) { (void)d; (void)z; }
 
-#include "rpmh_narrow.h"                 /* pipapep_rpmh.h без префікса L (ролі «драйвер» і «реєстр» — tscapglue.c) */
+#include "rpmh_narrow.h"                 /* pipapep_rpmh.h without the L prefix (roles "driver" and "registry" — tscapglue.c) */
 static void PutQ(WDFKEY k, PCWSTR n, LONG64 v) { (void)k; (void)n; (void)v; gFlushVals++; }
-/* 3.0.0.27: стан pipapep.c і заглушки, потрібні pipapep_epss.h */
+/* 3.0.0.27: pipapep.c state and stubs needed by pipapep_epss.h */
 #define _In_reads_(x)
 #define STATUS_SUCCESS 0
 #define PAGE_READWRITE 4
@@ -82,14 +82,15 @@ static void KeRaiseIrql(KIRQL n, KIRQL *o) { (void)n; *o = 0; }
 static void KeLowerIrql(KIRQL o) { (void)o; }
 static PUCHAR PepMap(ULONG64 phys, BOOLEAN wr, BOOLEAN *fb) { (void)phys; (void)wr; *fb = FALSE; gEpsMaps++; return NULL; }
 static void PepUnmapRw(void) { }
-#include "epss_narrow.h"                 /* pipapep_epss.h без префікса L */
-static int gAdShutN;                     /* 3.0.0.28: pipapep_adsp.h тут не збирається (його модель -- adspsim.c) */
+#include "epss_narrow.h"                 /* pipapep_epss.h without the prefix L */
+static int gAdShutN;                     /* 3.0.0.28: pipapep_adsp.h is not built here (its model is adspsim.c) */
 static void AdShutdown(void) { gAdShutN++; }
-#include "shut_extract.h"                /* справжні QcShutdown (pipapep_qc.h) і PepEvtShutdown (pipapep_se6.h) */
+static void BcmShutdown(void) { }        /* 3.0.0.43: pipapep_bcm.h is not built here */
+#include "shut_extract.h"                /* real QcShutdown (pipapep_qc.h) and PepEvtShutdown (pipapep_se6.h) */
 
-/* ---- сценарій ---- */
-static int gEpsSet = -1;                             /* 3.0.0.27: EpssMode для Both (-1 — немає) */
-static void Both(int rp, int ts, ULONG key)          /* новий бут; -1 — значення немає; реєстр зберігається */
+/* ---- scenario ---- */
+static int gEpsSet = -1;                             /* 3.0.0.27: EpssMode for Both (-1 — none) */
+static void Both(int rp, int ts, ULONG key)          /* new boot; -1 — no value; registry is kept */
 {
     free(gRpOut); gRpOut = NULL;
     gRpMode = gRpKillPar = gRpPendPrev = gRpFails = gRpSeh = gRpUs = gRpRunMs = 0;
@@ -114,7 +115,7 @@ static void Both(int rp, int ts, ULONG key)          /* новий бут; -1 �
     EpsReadParameters(0);
     EpsEntry();
 }
-static void Base(int t)                              /* .22: тік без модулів */
+static void Base(int t)                              /* .22: tick without modules */
 {
     ULONG d, n;
     gTick++; gNow += 10000000;
@@ -124,13 +125,13 @@ static void Base(int t)                              /* .22: тік без мо�
     for (d = 0; d < 3; d++) PepApplyDomain(d, TRUE);
     InterlockedDecrement(&gInFlight);
 }
-/* Порядок викликів — як PepEvtTimer (pepboth.py звіряє його з pipapep.c): RpTick, ..., TscTick, запис, TscVerify, Flush */
+/* Call order — as in PepEvtTimer (pepboth.py checks it against pipapep.c): RpTick, ..., TscTick, write, TscVerify, Flush */
 static void BTick(int t)
 {
     if ((gTick + 1) % 5 == 0) RpReadLive(0);
-    gNow += 10000000; RpTick(); gNow -= 10000000;    /* Tick() додає секунду сама */
+    gNow += 10000000; RpTick(); gNow -= 10000000;    /* Tick() adds a second itself */
     Tick(t, t, t);
-    EpsTick();                                       /* у драйвері — між TscTick і записом E2; під E2 модуль не пише */
+    EpsTick();                                       /* in the driver — between TscTick and the E2 write; under E2 the module does not write */
     if (gFlushNow) { gFlushNow = 0; RpFlush(0); TscFlush(0); EpsFlush(0); }
 }
 static void BTicks(int n, int t) { while (n-- > 0) BTick(t); }
@@ -144,13 +145,13 @@ int main(void)
     ((ULONG *)gDb)[2] = 4; ((ULONG *)gDb)[3] = 1u << 16;
     memcpy(gDb + 144, "smpa6", 5); ((ULONG *)gDb)[(144 + 16) / 4] = 0x40200;
 
-    /* еталон .22: ті самі тики без коду модулів */
+    /* baseline .22: the same ticks without module code */
     Clear(); Both(-1, -1, 0);
     for (k = 0; k < 600; k++) Base(900);
     for (d = 0; d < 3; d++) hw22[d] = Hw(d);
     wr22 = gWrN;
 
-    /* 1. обидва режими 0 (значень немає / явні 0): те саме залізо, що .22; жодного запису в реєстр, MMIO, пулу, флашу */
+    /* 1. both modes 0 (no values / explicit 0): same hardware as .22; no write to registry, MMIO, pool, flash */
     for (k = 0; k < 2; k++) {
         Clear(); Both(k ? 0 : -1, k ? 0 : -1, 0); BTicks(600, 900);
         for (d = 0; d < 3; d++) CHECK(Hw(d) == hw22[d] && gTsCapIdx[d] == PEP_NO_CAP, "0/0: dom %u", (unsigned)d);
@@ -165,7 +166,7 @@ int main(void)
         CHECK(gPutN == gPuts0 && gClean == 1, "0/0: shutdown writes");
     }
 
-    /* 2. обидва режими 1: cmd-db прочитано раз, TSENS лише лог; частоти = .22, стелі й TsCap_Pend немає */
+    /* 2. both modes 1: cmd-db read once, TSENS log only; frequencies = .22, no ceilings and no TsCap_Pend */
     Clear(); Both(1, 1, 0); BTicks(118, 900);
     CHECK(gMaps == 0 && gRpWhy == RP_WHY_WAIT && gPutN == gPuts0, "1/1: before 120 s");
     BTicks(7, 900);
@@ -176,7 +177,7 @@ int main(void)
     CHECK(gWrN == wr22 && gMaps == 1 && GetU("Rpmh_Pend") == 0 && gFailSafe == 0 && gTscRbBad == 0, "1/1: end state");
     CHECK(GetU("TsCap_AutoKill") == -1 && GetU("Rpmh_AutoKill") == -1 && gTscTickN == 600, "1/1: kills / ticks");
 
-    /* 3. shutdown у вікні Rpmh_Pend, обидва 1: обидві засувки, маркер знято, нового читання немає */
+    /* 3. shutdown in the Rpmh_Pend window, both 1: both latches, marker cleared, no new read */
     Clear(); Both(1, 1, 0); BTicks(125, 900);
     PepEvtShutdown(0);
     CHECK(gRpShut == 1 && gTscShut == 1 && gEpsShut == 1 && gClean == 1 && GetU("Rpmh_Pend") == 0, "1/1 shutdown");
@@ -184,16 +185,16 @@ int main(void)
     Clear(); Both(1, 1, 0); BTicks(100, 900); PepEvtShutdown(0); gClean = 0; BTicks(100, 900);
     CHECK(gMaps == 0 && GetU("Rpmh_Pend") == -1 && GetU("TsCap_Pend") == -1, "1/1 nothing starts after shutdown");
 
-    /* 4. shutdown з обома маркерами на диску (режим 2 TSENS — лише тут, на хості): знято обидва; нової стелі немає */
+    /* 4. shutdown with both markers on disk (TSENS mode 2 — only here, on the host): both cleared; no new ceiling */
     Clear(); Both(1, 2, TSC_KEY); BTicks(118, 400); BTicks(8, 900);
     CHECK(GetU("Rpmh_Pend") == 1 && GetU("TsCap_Pend") == 1 && gTsCapIdx[0] != PEP_NO_CAP, "both markers set");
     PepEvtShutdown(0);
     CHECK(GetU("Rpmh_Pend") == 0 && GetU("TsCap_Pend") == 0, "both markers cleared");
 
-    /* 5. падіння: авто-kill лише того модуля, чий маркер лишився */
+    /* 5. crash: auto-kill only of the module whose marker remained */
     Clear(); SetU("Rpmh_Pend", 1); Both(1, 1, 0); BTicks(300, 900);
     CHECK(GetU("Rpmh_AutoKill") == 1 && gMaps == 0 && GetU("TsCap_AutoKill") == -1 && gTscMode == 1 && gTscTickN == 300, "rpmh kill only");
-    Both(1, 1, 0); BTicks(300, 900);                 /* наступний бут: маркера вже немає, тримає Rpmh_AutoKill */
+    Both(1, 1, 0); BTicks(300, 900);                 /* next boot: marker is gone, Rpmh_AutoKill holds */
     CHECK(gMaps == 0 && gRpWhy == RP_WHY_KILL && gTscTickN == 300, "rpmh stays killed");
     Clear(); SetU("TsCap_Pend", 1); Both(1, 1, 0); BTicks(300, 900);
     CHECK(GetU("TsCap_AutoKill") == 1 && GetU("TsCapMode") == 0 && GetU("Rpmh_AutoKill") == -1 && GetU("RpmhMode") == 1 && gMaps == 1,
@@ -201,7 +202,7 @@ int main(void)
     Clear(); SetU("TsCap_Pend", 1); SetU("Rpmh_Pend", 1); Both(1, 1, 0); BTicks(300, 900);
     CHECK(GetU("TsCap_AutoKill") == 1 && GetU("Rpmh_AutoKill") == 1 && gMaps == 0, "both killed");
 
-    /* 6. 3.0.0.27: EPSS режим 1 і режим 2 з ключем (на хості збірка з EPS_WR_ALLOWED) під E2 — частоти = .22, жодного свого запису, маркера, відображення */
+    /* 6. 3.0.0.27: EPSS mode 1 and mode 2 with key (host build with EPS_WR_ALLOWED) under E2 — frequencies = .22, no own write, marker, mapping */
     for (k = 1; k <= 2; k++) {
         Clear(); if (k == 2) SetU("EpssKey", EPS_KEY);
         gEpsSet = (int)k; Both(0, 0, 0); BTicks(600, 900); gEpsSet = -1;
@@ -209,13 +210,13 @@ int main(void)
         CHECK(gWrN == wr22 && gEpsWrN == 0 && gEpsMaps == 0 && GetU("Epss_Pend") == -1 && gEpsTickN == 600, "epss %u under E2", (unsigned)k);
         CHECK(gEpsWhy == (k == 1 ? EPS_W_LOG : EPS_W_E2), "epss %u why %u", (unsigned)k, (unsigned)gEpsWhy);
     }
-    /* 7. маркер EPSS вимикає лише EPSS */
+    /* 7. the EPSS marker disables only EPSS */
     Clear(); SetU("Epss_Pend", 1); gEpsSet = 1; Both(1, 1, 0); BTicks(300, 900); gEpsSet = -1;
     CHECK(GetU("Epss_AutoKill") == 1 && GetU("EpssMode") == 0 && GetU("TsCap_AutoKill") == -1 && GetU("Rpmh_AutoKill") == -1 && gMaps == 1,
           "epss kill only");
 
-    /* 8. EPSS режим 2 у буті БЕЗ E2 разом із RpmhMode=1 => відмова ONE (один ризиковий модуль на бут); RpmhMode=0 => ворота
-     *    відчинені (тут PepMap-заглушка дає NULL => засувка MAP, записів немає) */
+    /* 8. EPSS mode 2 in a boot WITHOUT E2 together with RpmhMode=1 => refusal ONE (one risky module per boot); RpmhMode=0 => gate
+     *    open (here the PepMap stub returns NULL => MAP latch, no writes) */
     for (k = 0; k < 2; k++) {
         Clear(); SetU("EpssKey", EPS_KEY); gEpsSet = 2; Both(k ? 0 : 1, 0, 0); gEpsSet = -1;
         gE2On = 0; gE2Req = FALSE; gModeEff = PM_V2 | PM_R1 | PM_R2;

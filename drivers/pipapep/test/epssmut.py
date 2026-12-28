@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Збірка й запуск хост-тестів модуля «EPSS напряму» (3.0.0.27) і мутантів (NOTES.md §10.27).
+"""Builds and runs the host tests of the module "EPSS direct" (3.0.0.27) and its mutants.
 
-python3 -I pipapep/test/epssmut.py [каталог]   # типово — тимчасовий
-Код 0: базові тести пройшли і КОЖЕН мутант упіймано.
-epsssim (чиста логіка, -DEPS_WR_ALLOWED=1), epssglue (pipapep_epss.h + справжні PepHwSetIdx/PepHwRestore/PepFailSafe*/
-PepApplyDomain з pipapep.c + справжній pipapep_tscap.h, -DEPS_WR_ALLOWED=1), epssoff (та сама глина БЕЗ дозволу — як драйвер).
+python3 -I pipapep/test/epssmut.py [dir]   # default — temporary
+Exit 0: base tests passed and EVERY mutant caught.
+epsssim (pure logic, -DEPS_WR_ALLOWED=1), epssglue (pipapep_epss.h + real PepHwSetIdx/PepHwRestore/PepFailSafe*/
+PepApplyDomain from pipapep.c + real pipapep_tscap.h, -DEPS_WR_ALLOWED=1), epssoff (same glue WITHOUT the permission — like the driver).
 """
 import os, re, subprocess, sys, tempfile
 
@@ -26,12 +26,12 @@ def rd(n):
 def func(src, name):
     m = re.search(r'^static \w+ %s\([^;{]*\)\n\{.*?^\}\n' % name, src, re.M | re.S)
     if not m:
-        sys.exit('не знайдено ' + name)
+        sys.exit('not found ' + name)
     return m.group(0)
 
 
 def build(d, s, verbose=False):
-    """(True, '') — усе пройшло; (False, текст) — тест упав; (None, текст) — не зібралось."""
+    """(True, '') — all passed; (False, text) — test failed; (None, text) — did not build."""
     t = os.path.join(d, 'test')
     os.makedirs(t, exist_ok=True)
     w = lambda p, x: open(os.path.join(d, p), 'w', encoding='utf-8').write(x)
@@ -62,7 +62,7 @@ def build(d, s, verbose=False):
     return True, '\n'.join(outs)
 
 
-# (файл, було, стало): P — pepepss.h, G — pipapep_epss.h
+# (file, was, became): P — pepepss.h, G — pipapep_epss.h
 MUT = [
     ('P', 'if (r->Mode == 1) return 1;', 'if (r->Mode <= 1) return 1;'),
     ('P', 'r->Key == EPS_KEY) ? 2u : 1u', 'r->Key != 0) ? 2u : 1u'),
@@ -93,7 +93,7 @@ MUT = [
     ('G', 'if (gEpsPendPrev != 0) EpsKillWrite();', ';'),
     ('G', 'e2 = (gE2Req || gE2On != 0 || (gModeEff & PM_E2) != 0) ? 1UL : 0UL;', 'e2 = (gE2On != 0) ? 1UL : 0UL;'),
     ('G', 'if (D->Ro == NULL || !D->Enabled || !D->LutOk || !D->LutMatch || D->Rows == 0) return 0;', 'if (D->Ro == NULL || !D->Enabled || !D->LutOk || D->Rows == 0) return 0;'),
-    # той самий рядок у EpsHwOk — еквівалентний (EpsHwOk кличуть лише з hw = R1+R2), тому мутуємо hw самого тіку
+    # same line in EpsHwOk — equivalent (EpsHwOk is called only with hw = R1+R2), so mutate hw of the tick itself
     ('G', 'BOOLEAN hw = ((gModeEff & (PM_R1 | PM_R2)) == (PM_R1 | PM_R2));\n    LONG64', 'BOOLEAN hw = ((gModeEff & PM_R1) != 0);\n    LONG64'),
     ('G', '(gTsBadRun == 0 && gTs[0] != NULL && now - gThermOkTime <= PEP_STALE_100NS)', '(gTs[0] != NULL)'),
     ('G', 'if (gEpsWrMask != 0 && gTsBadRun >= TSENS_BAD_RUN) EpsAbort(EPS_W_TSBAD);', ';'),
@@ -106,7 +106,7 @@ MUT = [
     ('G', '            EpsRestore(why);', '            ;'),
     ('G', '                PepHwRestore(d);\n                gEpsRbkPend |= 1UL << d;', '                gEpsRbkPend |= 1UL << d;'),
     ('G', 'if (why == EPS_W_ON && need != 0 && !gEpsPend) {', 'if (0) {'),
-    # «PendDirty = TRUE після успіху» — еквівалентний (Dirty діє лише при !gEpsPend); замість нього — без Dirty при невдачі
+    # "PendDirty = TRUE after success" — equivalent (Dirty acts only when !gEpsPend); instead — no Dirty on failure
     ('G', '                gEpsPendFail++;\n                gEpsPendDirty = TRUE;', '                gEpsPendFail++;'),
     ('G', '            } else {\n                gEpsPendFail++;\n                gEpsPendDirty = TRUE;\n            }', '            } else {\n                gEpsPendFail++;\n                gEpsPendDirty = TRUE;\n                why = EPS_W_ON;\n            }'),
     ('G', 'if (gEpsPend && !gEpsPendClr && PepNowMs() - gEpsPendMs >= EPS_PEND_MS) EpsPendClear();', ';'),
@@ -115,14 +115,14 @@ MUT = [
     ('G', 'if (why == EPS_W_ON && need != 0 && InterlockedCompareExchange(&gEpsShut, 0, 0) != 0) why = EPS_W_SHUT;', ';'),
     ('G', '        if (InterlockedCompareExchange(&gEpsShut, 0, 0) != 0) {\n            why = EPS_W_SHUT;\n        } else if', '        if (0) {\n            why = EPS_W_SHUT;\n        } else if'),
     ('G', 'if (!EpsMapRw()) {', 'if (!EpsMapRw() && 0) {'),
-    ('G', '            InterlockedOr(&gWroteMask, 1L << d);                    /* ДО запису', '            /* ДО запису'),
+    ('G', '            InterlockedOr(&gWroteMask, 1L << d);                    /* BEFORE the write', '            /* BEFORE the write'),
     ('G', '    if (gEpsMode != 0 && (gTick % EPS_POLL_TICKS) == 0) EpsPollMode();\n    if (gFailSafe', '    if (gFailSafe'),
     ('G', 'm = EpsModeDown(gEpsMode, EpsMode(&r));', 'm = EpsMode(&r);'),
     ('G', 'gEpsCap[d] = TscDomCap(&gTscCfg, &gEpsDom[d], d, D->Safe[0], D->Rows);', 'gEpsCap[d] = PEP_NO_CAP;'),
     ('G', '(VOID)TscDomStep(&gTscCfg, &gEpsDom[d], t, gEpsSmp.Bad[d]);', '(VOID)TscDomStep(&gTscCfg, &gEpsDom[d], t, 0);'),
     ('G', 'if (gEpsCfg.Mode == 0 && gEpsKill == 0 && gEpsPendPrev == 0) return;', 'if (0) return;'),
     ('G', 'if (gEpsMode == 0 && gEpsWhy == EPS_W_OFF && gEpsWrMask == 0 && gEpsRbkPend == 0 &&', 'if (gEpsWhy == EPS_W_OFF && gEpsWrMask == 0 && gEpsRbkPend == 0 && gEpsMode < 2 &&'),
-    # «t >= Rows» у EpsWrite — запасна перевірка (EpsTarget уже < Rows), мутант еквівалентний; замість нього:
+    # "t >= Rows" in EpsWrite — spare check (EpsTarget is already < Rows), the mutant is equivalent; instead:
     ('G', '            gEpsWr[d] = t;\n            gEpsWrMask |= 1UL << d;', '            gEpsWrMask |= 1UL << d;'),
     ('G', 'gEpsLmhS[d][b]++;', ';'),
     ('G', 'gEpsForN[d]++;', ';'),
@@ -136,7 +136,7 @@ def main():
     base = {n: rd(n) for n in FILES}
     ok, out = build(os.path.join(root, 'base'), base, True)
     if not ok:
-        sys.exit('БАЗА: ' + out)
+        sys.exit('BASE: ' + out)
     for x in out.split('\n'):
         print('   ', x)
     live = 0
@@ -144,16 +144,16 @@ def main():
     for i, (f, a, b) in enumerate(MUT):
         fn = key[f]
         if base[fn].count(a) != 1:
-            sys.exit('мутант %d: шаблон знайдено %d разів: %r' % (i, base[fn].count(a), a))
+            sys.exit('mutant %d: pattern found %d times: %r' % (i, base[fn].count(a), a))
         m = dict(base)
         m[fn] = base[fn].replace(a, b)
         ok, out = build(os.path.join(root, 'm%02d' % i), m)
         if ok:
             live += 1
-            print('ЖИВИЙ мутант %d (%s): %r -> %r' % (i, fn, a[:60], b[:60]))
+            print('LIVE mutant %d (%s): %r -> %r' % (i, fn, a[:60], b[:60]))
         else:
-            print('    упіймано %2d %s %s' % (i, f, ('не зібрався: ' if ok is None else '') + out.replace(root, '').split('\n')[0][:100]))
-    print('%d мутантів, %d упіймано, %d не впіймано' % (len(MUT), len(MUT) - live, live))
+            print('    caught %2d %s %s' % (i, f, ('did not build: ' if ok is None else '') + out.replace(root, '').split('\n')[0][:100]))
+    print('%d mutants, %d caught, %d not caught' % (len(MUT), len(MUT) - live, live))
     return 1 if live else 0
 
 

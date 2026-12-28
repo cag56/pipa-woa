@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /*
- * sstsim.c -- хост-тест чистої логіки M1/M2 (pepsst.h), pipapep 3.0.0.34 (NOTES.md §10.34).
+ * sstsim.c -- host test of the pure logic M1/M2 (pepsst.h), pipapep 3.0.0.34.
  * cc -std=gnu99 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -o sstsim pipapep/test/sstsim.c && ./sstsim
  */
 #include <stdio.h>
@@ -11,14 +11,14 @@
 static int gFail = 0, gN = 0;
 #define CHECK(c) do { gN++; if (!(c)) { gFail++; printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); } } while (0)
 
-/* фейкове вікно 0x400 Б + журнал звернень */
+/* a fake window of 0x400 B + a log of the accesses */
 static unsigned char gMem[SST_MAP_BYTES];
 static unsigned gAcc[SST_MAP_BYTES / 4], gAccN = 0, gFailOff = 0xFFFFFFFFu;
 
 static int FakeRd(void *Ctx, sst_u Off, sst_u *Val)
 {
     (void)Ctx;
-    if (Off >= SST_MAP_BYTES || (Off & 3u)) { gFail++; printf("FAIL: колбек отримав зміщення 0x%x\n", Off); return 0; }
+    if (Off >= SST_MAP_BYTES || (Off & 3u)) { gFail++; printf("FAIL: the callback got the offset 0x%x\n", Off); return 0; }
     gAcc[Off / 4]++;
     gAccN++;
     if (Off == gFailOff) return 0;
@@ -33,7 +33,7 @@ static void fill(unsigned base_cnt, unsigned long long base_acc)
 {
     static const char *nm[3] = { "aosd", "cxsd", "ddr" };
     unsigned i, t;
-    memset(gMem, 0xA5, sizeof(gMem));                       /* сміття поза білим списком */
+    memset(gMem, 0xA5, sizeof(gMem));                       /* junk outside the whitelist */
     put32(SST_OFF_RPM, SST_AGREE_VAL);
     put32(SST_OFF_DDR, 0x000F00C0u);
     for (i = 0; i < 3; i++) {
@@ -56,7 +56,7 @@ int main(void)
     unsigned off, n, i;
     sst_u raws[] = { 0u, 2u, 0xFFFFFFFFu, 0x100u, 1u };
 
-    /* 1. вимикачі: лише 1 вмикає; вимкнено => сповіщення нічого не змінюють */
+    /* 1. switches: only 1 turns on; off => notifications change nothing */
     for (i = 0; i < 4; i++) {
         memset(&g, 0, sizeof(g));
         SlgInit(&g, raws[i], raws[i]);
@@ -69,7 +69,7 @@ int main(void)
     memset(&g, 0, sizeof(g)); SlgInit(&g, 0, 1); CHECK(g.On && !g.SstOn && g.SlqOn);
     memset(&g, 0, sizeof(g)); SlgInit(&g, 1, 1); CHECK(g.On && g.SstOn && g.SlqOn);
 
-    /* 2. epoch / sys прапорці */
+    /* 2. epoch / sys flags */
     SlgEpoch(&g, 1);
     CHECK(g.Epoch == 1 && g.WantIn == 1 && g.WantOut == 0 && g.EpochN == 1);
     SlgEpoch(&g, 0);
@@ -77,7 +77,7 @@ int main(void)
     SlgSys(&g, 1); CHECK(g.Sys == 1 && g.SysN == 1);
     SlgSys(&g, 0); CHECK(g.Sys == 0 && g.SysN == 2);
 
-    /* 3. білий список: рівно 26 зміщень */
+    /* 3. whitelist: exactly 26 offsets */
     for (off = 0, n = 0; off < 0x2000; off++) {
         int w = SstWlOk(off);
         int exp = ((off & 3u) == 0) && (off == 4 || off == 0x1C || (off >= 0x48 && off < 0xA8));
@@ -88,7 +88,7 @@ int main(void)
     CHECK(SST_REC_END == 0xA8u && SST_AGREE_VAL == 0x000F0048u && SST_PHYS == 0x0C3F0000u && SST_MAP_BYTES == 0x400u);
     CHECK(sizeof(SST_SNAP) == 128 && sizeof(SST_DELTA) == 40 && sizeof(SST_REC) == 32);
 
-    /* 4. знімок: кожне зміщення білого списку рівно раз, нічого іншого */
+    /* 4. snapshot: every offset of the whitelist exactly once, nothing else */
     fill(10, 5000);
     memset(gAcc, 0, sizeof(gAcc)); gAccN = 0; gFailOff = 0xFFFFFFFFu;
     CHECK(SstRead(&a, FakeRd, 0, 777, SST_HZ) == 1);
@@ -98,21 +98,21 @@ int main(void)
     CHECK(memcmp(&a.Rec[0].Type, "aosd", 4) == 0 && memcmp(&a.Rec[2].Type, "ddr", 3) == 0);
     CHECK(a.Rec[1].Count == 11 && a.Rec[2].LastEn == 1002 && a.Rec[2].LastEx == 2002 && a.Rec[2].Acc == 5200);
 
-    /* 5. збій читання => Ok 0, Valid 0 */
+    /* 5. a failed read => Ok 0, Valid 0 */
     gFailOff = SST_REC_OFF + 0x24;
     CHECK(SstRead(&s, FakeRd, 0, 1, 1) == 0 && s.Ok == 0 && s.Valid == 0);
     gFailOff = 0xFFFFFFFFu;
-    CHECK(SstRead(&s, 0, 0, 1, 1) == 0 && s.Ok == 0);         /* без колбека -- нічого */
+    CHECK(SstRead(&s, 0, 0, 1, 1) == 0 && s.Ok == 0);         /* without a callback -- nothing */
 
-    /* 6. недрукований тип => Valid 0, Ok 1 */
+    /* 6. a type that is not printable => Valid 0, Ok 1 */
     put32(SST_REC_OFF + SST_REC_BYTES, 0x00000000u);
     CHECK(SstRead(&s, FakeRd, 0, 1, 1) == 1 && s.Valid == 0);
-    put32(SST_REC_OFF + SST_REC_BYTES, 0x64780063u);           /* "c\0xd" -- символ після нуля */
+    put32(SST_REC_OFF + SST_REC_BYTES, 0x64780063u);           /* "c\0xd" -- a character after the zero */
     CHECK(SstRead(&s, FakeRd, 0, 1, 1) == 1 && s.Valid == 0);
-    put32(SST_REC_OFF + SST_REC_BYTES, 0x20726464u);           /* "ddr " -- норма */
+    put32(SST_REC_OFF + SST_REC_BYTES, 0x20726464u);           /* "ddr " -- fine */
     CHECK(SstRead(&s, FakeRd, 0, 1, 1) == 1 && s.Valid == 1);
 
-    /* 7. дельта: переповнення u32, назад => Bad, сума */
+    /* 7. delta: overflow of u32, backwards => Bad, sum */
     fill(0xFFFFFFFEu, 5000);
     CHECK(SstRead(&a, FakeRd, 0, 1, 1));
     fill(3, 9000);
@@ -120,34 +120,34 @@ int main(void)
     memset(&sum, 0, sizeof(sum));
     SstDelta(&a, &b, &d, &sum);
     CHECK(d.Count[0] == 5 && d.Count[1] == 5 && d.Acc[0] == 4000 && d.Bad == 0);
-    SstDelta(&b, &a, &d, &sum);                                 /* час назад */
+    SstDelta(&b, &a, &d, &sum);                                 /* time goes back */
     CHECK(d.Bad == 3 && d.Acc[1] == 0 && sum.Bad == 3 && sum.Acc[0] == 4000);
     SstDelta(&a, &b, &d, 0);
     CHECK(d.Bad == 0);
 
-    /* 8. рішення тіку */
+    /* 8. decision of the tick */
     CHECK(SstWhat(0, 0, 0, 1, 1, 999, 60) == SST_A_NONE);
     CHECK(SstWhat(0, 1, 1, 0, 0, 0, 60) == SST_A_BASE);
     CHECK(SstWhat(1, 1, 1, 1, 0, 0, 60) == SST_A_IN);
-    CHECK(SstWhat(1, 1, 0, 1, 0, 0, 60) == SST_A_NONE);       /* WantIn поза epoch -- чекає */
+    CHECK(SstWhat(1, 1, 0, 1, 0, 0, 60) == SST_A_NONE);       /* WantIn outside an epoch -- waits */
     CHECK(SstWhat(1, 1, 0, 0, 1, 0, 60) == SST_A_OUT);
-    CHECK(SstWhat(1, 1, 0, 1, 1, 0, 60) == SST_A_OUT);         /* короткий epoch: спершу закрити */
-    CHECK(SstWhat(1, 1, 1, 0, 1, 0, 60) == SST_A_NONE);       /* WantOut у epoch -- чекає */
+    CHECK(SstWhat(1, 1, 0, 1, 1, 0, 60) == SST_A_OUT);         /* a short epoch: close it first */
+    CHECK(SstWhat(1, 1, 1, 0, 1, 0, 60) == SST_A_NONE);       /* WantOut inside an epoch -- waits */
     CHECK(SstWhat(1, 1, 0, 0, 0, 60, 60) == SST_A_LAST);
     CHECK(SstWhat(1, 1, 0, 0, 0, 59, 60) == SST_A_NONE);
-    CHECK(SstWhat(1, 1, 1, 0, 0, 999, 60) == SST_A_NONE);     /* у epoch періодичних немає */
+    CHECK(SstWhat(1, 1, 1, 0, 0, 999, 60) == SST_A_NONE);     /* no periodic ones inside an epoch */
     CHECK(SstWhat(1, 1, 0, 0, 0, 999, 0) == SST_A_NONE);
 
-    /* 8b. 3.0.0.35: Sst_Pend знімається лише після першої вдалої пари IN/OUT */
+    /* 8b. 3.0.0.35: Sst_Pend is removed only after the first good pair IN/OUT */
     {
         sst_u act, pend, inok, inok_cur, okv, k, t, cleared_at;
-        /* таблиця істинності: лише Pend && OUT && InOk && OutOk */
+        /* truth table: only Pend && OUT && InOk && OutOk */
         for (k = 0; k < 64; k++) {
             sst_u p = k & 1, a = (k >> 1) & 7, ii = (k >> 4) & 1, oo = (k >> 5) & 1;
             CHECK(SstPendClearOk(p, a, ii, oo) == (p && a == SST_A_OUT && ii && oo));
         }
-        /* модель тіків: база -> періодичні -> IN (з/без збою) -> OUT (з/без збою) */
-        for (k = 0; k < 4; k++) {                               /* біт0: IN падає, біт1: OUT падає */
+        /* model of the ticks: base -> periodic -> IN (with/without a failure) -> OUT (with/without a failure) */
+        for (k = 0; k < 4; k++) {                               /* bit0: IN fails, bit1: OUT fails */
             pend = 0; inok = 0; cleared_at = 0;
             memset(&g, 0, sizeof(g));
             SlgInit(&g, 1, 0);
@@ -167,10 +167,10 @@ int main(void)
                     if (SstPendClearOk(pend, act, inok, okv)) { pend = 0; cleared_at = t; }
                     inok = 0;
                 }
-                if (t < 200) CHECK(pend == 1);                  /* база і періодичні знімки маркер НЕ знімають */
+                if (t < 200) CHECK(pend == 1);                  /* the base and periodic snapshots do NOT remove the marker */
             }
-            if (k == 0) CHECK(cleared_at == 200);               /* перша пара вдалася */
-            else CHECK(cleared_at == 300);                      /* перша пара зі збоєм => лише друга знімає */
+            if (k == 0) CHECK(cleared_at == 200);               /* the first pair succeeded */
+            else CHECK(cleared_at == 300);                      /* the first pair failed => only the second removes it */
             CHECK(pend == 0);
         }
     }
@@ -180,6 +180,6 @@ int main(void)
     CHECK(SlqPeriod(0, 0, 1000) == 1000);
     for (i = 0; i < 16; i++) CHECK(SlqPeriod(1, 1u << i, 1000) == 1000);
 
-    printf("sstsim: %d перевірок, %d збоїв\n", gN, gFail);
+    printf("sstsim: %d checks, %d failures\n", gN, gFail);
     return gFail ? 1 : 0;
 }

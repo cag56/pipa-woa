@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 /*
- * epssglue.c — хост-тест драйверної частини модуля «EPSS напряму» (../pipapep_epss.h) разом зі СПРАВЖНІМИ PepHwSetIdx /
- * PepHwRestore / PepFailSafe* / PepApplyDomain з ../pipapep.c (epssmut.py витягує їх у pep_extract.h) і справжнім
- * pipapep_tscap.h (через tscapglue.c — там заглушки реєстру й MMIO). 3.0.0.27, NOTES §10.27. Не входить у драйвер.
- * Запуск: python3 -I pipapep/test/epssmut.py [каталог збірки]
+ * epssglue.c — host test of the driver part of the "EPSS direct" module (../pipapep_epss.h) together with the REAL PepHwSetIdx /
+ * PepHwRestore / PepFailSafe* / PepApplyDomain from ../pipapep.c (epssmut.py extracts them into pep_extract.h) and the real
+ * pipapep_tscap.h (via tscapglue.c, which holds the registry and MMIO stubs). 3.0.0.27. Not part of the driver.
+ * Run: python3 -I pipapep/test/epssmut.py [build dir]
  */
 #define main tsc_main
 #include "tscapglue.c"
@@ -18,10 +18,10 @@ typedef union { LONGLONG QuadPart; } PHYSICAL_ADDRESS;
 #define PAGE_READWRITE 4
 #define PAGE_NOCACHE 0x200
 
-/* ---- стан pipapep.c, який читає модуль ---- */
+/* ---- pipapep.c state read by the module ---- */
 static LONG64 gDrvStart;
 static BOOLEAN gE2Req;
-static ULONG gRpMode;                    /* pipapep_rpmh.h: RpmhMode цього буту */
+static ULONG gRpMode;                    /* pipapep_rpmh.h: RpmhMode of this boot */
 static volatile LONG gTlast, gTsBadRun;
 static ULONG gTempSoft = 850, gMapMask;
 static const ULONG64 gEpssPhys[3] = { 0x18591000ULL, 0x18592000ULL, 0x18593000ULL };
@@ -32,7 +32,7 @@ static PUCHAR PepMap(ULONG64 phys, BOOLEAN wr, BOOLEAN *fb)
 {
     ULONG d;
     *fb = FALSE;
-    if (!wr) abort();                                    /* модуль сам Ro не відображає */
+    if (!wr) abort();                                    /* the module does not map Ro itself */
     for (d = 0; d < 3; d++) {
         if (phys == gEpssPhys[d]) {
             if (gRwMapFail == (int)d + 1) return NULL;
@@ -40,16 +40,16 @@ static PUCHAR PepMap(ULONG64 phys, BOOLEAN wr, BOOLEAN *fb)
             return (PUCHAR)gReg[d];
         }
     }
-    abort();                                             /* інша адреса — провал тесту */
+    abort();                                             /* another address -- test failure */
 }
 static void PepUnmapRw(void) { ULONG d; for (d = 0; d < 3; d++) gDom[d].Rw = NULL; }
 
-#include "epss_narrow.h"                 /* pipapep_epss.h без префікса L */
+#include "epss_narrow.h"                 /* pipapep_epss.h without the prefix L */
 
-/* ---- сценарії ---- */
-static ULONG gL[3] = { 0, 0, 0 };        /* L після LMh: 0 => = L рядка запиту */
-static int gTsBad;                       /* 1 => PepTsSample не вдався цього тіку */
-static int gBadSensor = -1;             /* цей датчик TSENS0 невалідний (решта домену справні) */
+/* ---- scenarios ---- */
+static ULONG gL[3] = { 0, 0, 0 };        /* L after LMh: 0 => = L of the request row */
+static int gTsBad;                       /* 1 => PepTsSample failed this tick */
+static int gBadSensor = -1;             /* this TSENS0 sensor is invalid (the rest of the domain is fine) */
 static ULONG gPm = PM_V2 | PM_R1 | PM_R2;
 
 static void EBoot(int e2)
@@ -64,7 +64,7 @@ static void EBoot(int e2)
     Boot(e2);                                            /* tscapglue: gDom, gReg, TsCap */
     for (d = 0; d < 3; d++) {
         gDom[d].Enabled = TRUE; gDom[d].LutOk = TRUE; gDom[d].LutMatch = TRUE;
-        gDom[d].MaxIdx = (d == 0) ? 16 : (d == 1) ? 17 : 20;           /* PepMaxIdx 10,11,14 hex власника */
+        gDom[d].MaxIdx = (d == 0) ? 16 : (d == 1) ? 17 : 20;           /* PepMaxIdx 10,11,14 hex of the owner */
         for (i = 0; i < gDom[d].Rows; i++) { gDom[d].L[i] = ls[d][i]; gDom[d].Src[i] = (d == 0 && i == 0) ? 0 : 1; }
         gL[d] = 0;
     }
@@ -88,7 +88,7 @@ static void EBoot(int e2)
     EpsEntry();
 }
 
-/* Порядок — як PepEvtTimer: PepThermal, PepLmh, TscTick, EpsTick, запис E2, TscVerify. */
+/* Order -- as in PepEvtTimer: PepThermal, PepLmh, TscTick, EpsTick, E2 write, TscVerify. */
 static void ETick(int s, int g, int p)
 {
     ULONG n, d;
@@ -103,7 +103,7 @@ static void ETick(int s, int g, int p)
         gTsBadRun = 0; gThermOkTime = gNow;
         mx = s; if (g > mx) mx = g; if (p > mx) mx = p; gTlast = mx;
     }
-    for (d = 0; d < 3; d++) {                            /* PepLmh: +0x320 і +0x20 цього тіку */
+    for (d = 0; d < 3; d++) {                            /* PepLmh: +0x320 and +0x20 of this tick */
         ULONG req = gReg[d][EPSS_PERF / 4];
         gDom[d].Perf = req;
         gDom[d].State = (gL[d] != 0) ? gL[d] : (req < gDom[d].Rows ? gDom[d].L[req] : 0);
@@ -122,19 +122,19 @@ static void ETicks(int n, int s, int g, int p) { while (n-- > 0) ETick(s, g, p);
 static void Key2(void) { SetU("EpssMode", 2); SetU("EpssKey", EPS_KEY); }
 static void Clear(void) { gKvN = 0; }
 
-#ifndef EPSSGLUE_LIB                     /* epssoff.c включає цей файл без main */
+#ifndef EPSSGLUE_LIB                     /* epssoff.c includes this file without main */
 int main(void)
 {
     ULONG d, puts0;
     UCHAR idx[3] = { 16, 11, 10 }, bad[3] = { 16, 12, 10 };
 
-    /* 1. типово: інертно — жодного читання/запису реєстру в тіку, MMIO-записів, відображень; 2 значення у флаші */
+    /* 1. default: inert -- no register read/write in the tick, no MMIO writes, no mappings; 2 values in flash */
     Clear(); EBoot(0); ETicks(300, 900, 900, 900);
     CHECK(gPutN == 0 && gOpenN == 0 && gWrN == 0 && gRwMaps == 0 && gEpsTickN == 0 && gEpsWhy == EPS_W_OFF, "default inert");
     CHECK(Hw(0) == 13 && Hw(1) == 0 && Hw(2) == 0, "UEFI rows untouched");
     gFlushVals = 0; EpsFlush(0); CHECK(gFlushVals == 2, "default flush = 2 values (%d)", gFlushVals);
 
-    /* 2. режим 1: лог без записів; смуги, LMh, тіньова ціль; і з E2 теж нуль записів модуля */
+    /* 2. mode 1: log without writes; bands, LMh, shadow target; and with E2 also zero module writes */
     Clear(); SetU("EpssMode", 1); EBoot(0); gL[1] = 60; ETicks(200, 600, 780, 720);
     CHECK(gWrN == 0 && gRwMaps == 0 && gEpsWhy == EPS_W_LOG && gEpsTickN == 200, "mode 1: no writes (%u)", gEpsWhy);
     CHECK(gEpsTgt[0] == 13 && gEpsTgt[1] == 9 && gEpsTgt[2] == 8 && gEpsWouldS == 200, "shadow target %u %u %u (%u)", gEpsTgt[0], gEpsTgt[1], gEpsTgt[2], gEpsWouldS);
@@ -148,7 +148,7 @@ int main(void)
     Clear(); SetU("EpssMode", 1); EBoot(1); ETicks(150, 850, 850, 850);
     CHECK(gEpsWrN == 0 && gEpsWhy == EPS_W_LOG && Hw(1) == 17 && gEpsHotN == 150, "mode 1 under E2: E2 owns +0x320");
 
-    /* 3. режим 2 без ключа => 1; з E2 => відмова E2, нуль записів модуля */
+    /* 3. mode 2 without key => 1; with E2 => E2 refusal, zero module writes */
     Clear(); SetU("EpssMode", 2); EBoot(0); ETicks(200, 600, 600, 600);
     CHECK(gEpsMode == 1 && gWrN == 0 && gEpsWhy == EPS_W_LOG, "no key => log");
     Clear(); Key2(); EBoot(1); ETicks(200, 600, 600, 600);
@@ -162,7 +162,7 @@ int main(void)
     Clear(); SetU("EpssMode", 0); SetU("EpssKey", EPS_KEY); Set("EpssIdx", REG_BINARY, idx, 3); EBoot(0); ETicks(200, 600, 600, 600);
     CHECK(gWrN == 0 && gPutN == 0 && gOpenN == 0 && gEpsTickN == 0, "mode 0 with key/idx present: inert");
 
-    /* 4. режим 2: 120 с очікування, Pend ДО запису, ціль, рядки; Pend знято через 120 с */
+    /* 4. mode 2: 120 s wait, Pend BEFORE the write, target, rows; Pend cleared after 120 s */
     Clear(); Key2(); EBoot(0); ETicks(119, 600, 600, 600);
     CHECK(gWrN == 0 && gEpsWhy == EPS_W_WAIT && GetU("Epss_Pend") == -1, "wait 120 s (%u)", gEpsWhy);
     ETick(600, 600, 600);
@@ -173,7 +173,7 @@ int main(void)
     ETicks(59, 600, 600, 600); CHECK(GetU("Epss_Pend") == 1, "pend at 119 s");
     ETick(600, 600, 600); CHECK(GetU("Epss_Pend") == 0, "pend cleared at 120 s");
 
-    /* 5. 75/80 °C: стелі за TsCapIdx1/2, назад після охолодження */
+    /* 5. 75/80 °C: ceilings by TsCapIdx1/2, back after cooling */
     Clear(); Key2(); Set("EpssIdx", REG_BINARY, idx, 3); EBoot(0); ETicks(121, 600, 600, 600);
     CHECK(Hw(0) == 16 && Hw(1) == 11 && Hw(2) == 10, "cfg 16/11/10 (%u %u %u)", Hw(0), Hw(1), Hw(2));
     ETick(760, 600, 810);
@@ -184,7 +184,7 @@ int main(void)
     Set("EpssIdx", REG_BINARY, bad, 3); EBoot(0); ETicks(121, 600, 600, 600);
     CHECK(Hw(0) == 13 && Hw(1) == 9 && Hw(2) == 8 && (gEpsCfg.Rej & EPS_P_IDX), "bad EpssIdx => defaults");
 
-    /* 6. гаряче (85 °C, хоч на одному домені): рядки UEFI, FS_EPSS, авто-kill */
+    /* 6. hot (85 °C, on at least one domain): UEFI rows, FS_EPSS, auto-kill */
     Clear(); Key2(); EBoot(0); ETicks(125, 600, 600, 600); CHECK(Hw(1) == 9, "on");
     ETick(600, 600, 850);
     CHECK(Hw(0) == 13 && Hw(1) == 0 && Hw(2) == 0 && (gFailSafe & FS_EPSS) && gEpsLatch == EPS_W_HOT, "hot => UEFI rows");
@@ -192,32 +192,32 @@ int main(void)
     puts0 = gWrN; ETicks(30, 600, 600, 600); CHECK(gWrN == puts0 && Hw(1) == 0, "no writes after abort");
     EBoot(0); ETicks(200, 600, 600, 600); CHECK(gEpsWhy == EPS_W_OFF && gWrN == 0 && gEpsKill == 1, "next boot: killed");
     SetU("EpssMode", 2); EBoot(0); ETicks(200, 600, 600, 600); CHECK(gEpsWhy == EPS_W_KILL && gWrN == 0, "AutoKill holds even with EpssMode 2");
-    /* гаряче ДО першого запису: засувка, без FailSafe */
+    /* hot BEFORE the first write: latch, no FailSafe */
     Clear(); Key2(); EBoot(0); ETicks(100, 600, 600, 600); ETick(900, 600, 600); ETicks(100, 600, 600, 600);
     CHECK(gWrN == 0 && gEpsLatch == EPS_W_HOT && gFailSafe == 0 && GetU("Epss_AutoKill") == -1, "hot before write => latch only");
-    /* PepTempSoft з реєстру (у драйвері) */
+    /* PepTempSoft from the registry (in the driver) */
     Clear(); Key2(); EBoot(0); ETicks(125, 600, 600, 600); gTempSoft = 700; ETick(650, 650, 650);
     CHECK(Hw(1) == 9 && gEpsLatch == 0, "below PepTempSoft"); gTempSoft = 640; ETick(650, 600, 600);
     CHECK(Hw(1) == 0 && gEpsLatch == EPS_W_HOT, "PepTempSoft from registry honoured");
 
-    /* 7. readback: залізо не тримає => 3 тіки => FS_EPSS + kill */
+    /* 7. readback: hardware does not hold => 3 ticks => FS_EPSS + kill */
     Clear(); Key2(); EBoot(0); gStuckHw = 1; ETicks(122, 600, 600, 600);
     CHECK(gEpsRbBad == 4 && gFailSafe == 0, "2 mismatches per domain tolerated (%u)", gEpsRbBad);
     ETick(600, 600, 600);
     CHECK((gFailSafe & FS_EPSS) && gEpsLatch == EPS_W_RB && GetU("Epss_AutoKill") == 1, "rb => abort");
     gStuckHw = 0;
 
-    /* 8. TSENS: одна дірка — тримаємо; TSENS_BAD_RUN поспіль — аварійна зупинка */
+    /* 8. TSENS: one gap -- hold; TSENS_BAD_RUN in a row -- emergency stop */
     Clear(); Key2(); EBoot(0); ETicks(125, 600, 600, 600);
     gTsBad = 1; ETick(600, 600, 600); CHECK(Hw(1) == 9 && gEpsWhy == EPS_W_TS && gFailSafe == 0, "one bad: hold");
     ETick(600, 600, 600); CHECK(gFailSafe == 0, "two bad: hold");
     ETick(600, 600, 600); CHECK((gFailSafe & FS_EPSS) && gEpsLatch == EPS_W_TSBAD && Hw(1) == 0, "three bad => abort");
     gTsBad = 0;
-    /* датчик домену невалідний => Fault => не вище рядка UEFI */
+    /* domain sensor invalid => Fault => not above the UEFI row */
     Clear(); Key2(); EBoot(0); ETicks(125, 600, 600, 600); ETicks(3, 600, TSC_NONE, 600);
     CHECK(Hw(1) == 0 && Hw(0) == 13 && Hw(2) == 8 && gFailSafe == 0, "gold fault => row 0 (%u)", Hw(1));
 
-    /* 9. зниження EpssMode наживо => відкат до рядків UEFI, підтвердження readback; назад не піднімається */
+    /* 9. EpssMode lowered live => rollback to UEFI rows, readback confirmation; does not rise back */
     Clear(); Key2(); EBoot(0); ETicks(125, 600, 600, 600);
     SetU("EpssMode", 1); ETicks(6, 600, 600, 600);
     CHECK(Hw(0) == 13 && Hw(1) == 0 && Hw(2) == 0 && gEpsRestN == 1 && gEpsRbkOk == 3 && gFailSafe == 0, "live down => rollback (%u)", gEpsRbkOk);
@@ -225,13 +225,13 @@ int main(void)
     ETicks(120, 600, 600, 600); CHECK(GetU("Epss_Pend") == 0, "pend cleared after rollback");
     SetU("EpssMode", 0); ETicks(10, 600, 600, 600); CHECK(gEpsWhy == EPS_W_OFF, "off");
 
-    /* 10. крах у вікні Pend => наступний бут вимикає модуль; ручне скидання вмикає знову */
+    /* 10. crash in the Pend window => next boot disables the module; manual reset re-enables it */
     Clear(); Key2(); EBoot(0); ETicks(125, 600, 600, 600); CHECK(GetU("Epss_Pend") == 1, "pend");
     EBoot(0); CHECK(GetU("EpssMode") == 0 && GetU("Epss_AutoKill") == 1 && GetU("Epss_Pend") == 0, "auto-kill");
     ETicks(200, 600, 600, 600); CHECK(gWrN == 0, "killed boot: no writes");
     Key2(); SetU("Epss_AutoKill", 0); EBoot(0); ETicks(125, 600, 600, 600); CHECK(Hw(1) == 9, "re-enabled by hand");
 
-    /* 11. Pend не записався => жодного запису; значення, що могло лишитись, знімається */
+    /* 11. Pend not written => no writes; a value that may have remained is cleared */
     Clear(); Key2(); EBoot(0); ETicks(119, 600, 600, 600); gPutFail = 4; ETick(600, 600, 600);
     CHECK(gWrN == 0 && gEpsWhy == EPS_W_PEND && gEpsPendDirty, "pend failed => no write");
     gPutFail = 0; ETick(600, 600, 600);
@@ -240,7 +240,7 @@ int main(void)
     CHECK(gWrN == 0 && gEpsPendFail == EPS_PEND_TRIES, "tries exhausted, no writes (%u)", gEpsPendFail);
     gPutFail = 0;
 
-    /* 12. вимкнення: засувка, Pend знято; першого запису після shutdown немає; D0Exit-FailSafe повертає рядки UEFI */
+    /* 12. shutdown: latch, Pend cleared; no first write after shutdown; D0Exit-FailSafe restores UEFI rows */
     Clear(); Key2(); EBoot(0); ETicks(125, 600, 600, 600);
     EpsShutdown(); CHECK(GetU("Epss_Pend") == 0 && gEpsShut == 1, "shutdown clears pend");
     PepFailSafe(FS_D0EXIT); CHECK(Hw(0) == 13 && Hw(1) == 0 && Hw(2) == 0, "D0Exit restores UEFI rows");
@@ -248,45 +248,45 @@ int main(void)
     Clear(); Key2(); EBoot(0); ETicks(100, 600, 600, 600); EpsShutdown(); ETicks(50, 600, 600, 600);
     CHECK(gWrN == 0 && GetU("Epss_Pend") == -1 && gEpsWhy == EPS_W_SHUT, "no first write after shutdown (%u)", gEpsWhy);
 
-    /* 13. RW-відображення не вдалося: засувка MAP, нуль записів */
+    /* 13. RW mapping failed: MAP latch, zero writes */
     Clear(); Key2(); EBoot(0); gRwMapFail = 2; ETicks(130, 600, 600, 600);
     CHECK(gWrN == 0 && gEpsLatch == EPS_W_MAP && gDom[0].Rw == NULL && gFailSafe == 0, "map fail");
 
-    /* 14. TsCap у режимі 1 разом з EPSS 2 (TsCap лише лог) — EPSS пише, TsCap не публікує стель */
+    /* 14. TsCap in mode 1 together with EPSS 2 (TsCap log only) -- EPSS writes, TsCap does not publish a ceiling */
     Clear(); Key2(); Set("EpssIdx", REG_BINARY, idx, 3); SetU("TsCapMode", 1); EBoot(0); ETicks(125, 760, 600, 600);
     CHECK(Hw(0) == 13 && Hw(1) == 11 && gTsCapIdx[0] == PEP_NO_CAP && gTscWhy == TSC_W_LOG, "tscap log + epss write");
 
-    /* 14а. RpmhMode != 0 у цьому буті => EPSS не пише (один ризиковий модуль на бут) */
+    /* 14a. RpmhMode != 0 in this boot => EPSS does not write (one risky module per boot) */
     Clear(); Key2(); EBoot(0); gRpMode = 1; ETicks(130, 600, 600, 600);
     CHECK(gWrN == 0 && gEpsWhy == EPS_W_ONE && GetU("Epss_Pend") == -1, "rpmh active => one module (%u)", gEpsWhy);
     gRpMode = 0; ETick(600, 600, 600); CHECK(Hw(1) == 9, "rpmh off live => writes");
 
-    /* 15. один датчик домену невалідний (T домену є, але тік поганий) => Fault => рядок UEFI */
+    /* 15. one domain sensor invalid (domain T present, but the tick is bad) => Fault => UEFI row */
     Clear(); Key2(); EBoot(0); ETicks(125, 600, 600, 600); gBadSensor = 6; ETicks(3, 600, 600, 600); gBadSensor = -1;
     CHECK(Hw(1) == 0 && gEpsDom[1].Fault == 1 && gFailSafe == 0, "one bad gold sensor => fault, row 0 (%u)", Hw(1));
 
-    /* 16. невдалий Pend=1, що лишився у вулику, знімається, навіть коли запису так і не було (засувка HOT) */
+    /* 16. a failed Pend=1 left in the hive is cleared even when there was never a write (HOT latch) */
     Clear(); Key2(); EBoot(0); ETicks(119, 600, 600, 600); gPutFail = 4; ETick(600, 600, 600);
     CHECK(GetU("Epss_Pend") == 1 && gEpsPendDirty && gWrN == 0, "pend in hive, write failed");
     gPutFail = 0; ETick(900, 600, 600);
     CHECK(gWrN == 0 && gEpsLatch == EPS_W_HOT && GetU("Epss_Pend") == 0, "dirty pend undone (%ld)", (long)GetU("Epss_Pend"));
 
-    /* 17. чужий (не наш, не живлення) FailSafe, поки ми тримали рядки => Pend лишається => наступний бут вимкне модуль */
+    /* 17. foreign (not ours, not power) FailSafe while we held the rows => Pend stays => next boot disables the module */
     Clear(); Key2(); EBoot(0); ETicks(125, 600, 600, 600); PepFailSafe(FS_NOTIFY); ETicks(130, 600, 600, 600);
     CHECK(GetU("Epss_Pend") == 1 && Hw(1) == 0, "foreign failsafe keeps pend"); EpsShutdown(); CHECK(GetU("Epss_Pend") == 1, "and at shutdown");
     EBoot(0); CHECK(GetU("Epss_AutoKill") == 1, "next boot kills");
 
-    /* 18. після shutdown нова ціль (Pend уже стоїть) не пишеться */
+    /* 18. after shutdown a new target (Pend already set) is not written */
     Clear(); Key2(); Set("EpssIdx", REG_BINARY, idx, 3); EBoot(0); ETicks(125, 600, 600, 600); CHECK(Hw(0) == 16, "on 16");
     EpsShutdown(); puts0 = gWrN; ETicks(5, 760, 600, 600);
     CHECK(gWrN == puts0 && Hw(0) == 16 && gEpsWhy == EPS_W_SHUT, "no write after shutdown (%u)", gEpsWhy);
 
-    /* 19. відкат, який залізо не прийняло => RbkBad */
+    /* 19. rollback the hardware did not accept => RbkBad */
     Clear(); Key2(); EBoot(0); ETicks(125, 600, 600, 600); gStuckHw = 1; SetU("EpssMode", 1); ETicks(12, 600, 600, 600);
     CHECK(gEpsRbkBad == 2 && gEpsRbkOk == 1 && gEpsRbkPend == 0, "rollback not taken by hw (%u ok %u bad)", gEpsRbkOk, gEpsRbkBad);
     gStuckHw = 0;
 
-    printf("epssglue: %d перевірок, %d збоїв\n", gChecks, gFail);
+    printf("epssglue: %d checks, %d failures\n", gChecks, gFail);
     return gFail ? 1 : 0;
 }
 #endif

@@ -1,38 +1,38 @@
 // SPDX-License-Identifier: MIT
 /*
- * pipapep_sst.h -- 3.0.0.34, модулі сну M1 «SlpStats» і M2 «SlpQuiet» (NOTES §10.34; plans/sleep-m1-20261217.md).
- * Включається ОДИН раз у pipapep.c після pipapep_bcm.h. Чиста логіка -- pepsst.h (хост-тести test/sstsim.c, test/sstguard.py).
- * Нових потоків/таймерів/DDI немає: усе -- у таймері pipapep (PASSIVE). Сповіщення ядра (0x18, 0x27, 0x28) лише ставлять
- * прапорці gSlg (Interlocked), без MMIO і реєстру.
+ * pipapep_sst.h -- 3.0.0.34, sleep modules M1 "SlpStats" and M2 "SlpQuiet".
+ * Included ONCE in pipapep.c after pipapep_bcm.h. The pure logic is pepsst.h (host tests test/sstsim.c).
+ * No new threads/timers/DDI: everything runs in the timer of pipapep (PASSIVE). Kernel notifications (0x18, 0x27, 0x28) only set
+ * flags in gSlg (Interlocked), no MMIO and no registry.
  *
- *   Services\pipapep\Parameters (читаються ЛИШЕ в DriverEntry; INF нічого з цього не ставить):
- *     SlpStats   лише 1 вмикає M1: rpmh sleep stats AOP @0x0C3F0000 (READONLY-відображення 0x400 Б, читаються лише +0x04,
- *                +0x1C, +0x48..+0xA7). Знімки: база (>= SST_DELAY_MS від DriverEntry), вхід/вихід low-power epoch (перший
- *                тік після 0x18), періодично поза epoch. ЖОДНОГО запису в залізо.
- *     SlpQuiet   лише 1 вмикає M2: у epoch і коли жоден модуль керування не активний -- тік 30 с, без PepFlush.
- *     Sst_AutoKill (пише драйвер) -- 1 => M1 нічого не читає, доки людина не поставить 0.
- *   Sst_Pend=1 (ZwFlushKey) ДО першого MMIO; 3.0.0.35: знімається ЛИШЕ після першої вдалої пари IN/OUT (читання в epoch
- *   теж пройшло). Старт з Sst_Pend != 0 => Sst_AutoKill=1 (бут із M1 упав на читанні, у т.ч. в стандбаї).
+ *   Services\pipapep\Parameters (read ONLY in DriverEntry; the INF sets none of them):
+ *     SlpStats   only 1 turns M1 on: rpmh sleep stats of the AOP @0x0C3F0000 (READONLY mapping of 0x400 B, only +0x04,
+ *                +0x1C, +0x48..+0xA7 are read). Snapshots: base (>= SST_DELAY_MS from DriverEntry), entry/exit of a low-power epoch (the first
+ *                tick after 0x18), from time to time outside an epoch. NO write to the hardware.
+ *     SlpQuiet   only 1 turns M2 on: in an epoch and while no control module is active -- a tick of 30 s, no PepFlush.
+ *     Sst_AutoKill (written by the driver) -- 1 => M1 reads nothing until a person sets 0.
+ *   Sst_Pend=1 (ZwFlushKey) BEFORE the first MMIO; 3.0.0.35: removed ONLY after the first good pair IN/OUT (the read inside an epoch
+ *   passed too). A start with Sst_Pend != 0 => Sst_AutoKill=1 (the boot with M1 crashed on a read, in standby or not).
  *
- * Вимкнути: reg add HKLM\SYSTEM\CurrentControlSet\Services\pipapep\Parameters /v SlpStats /t REG_DWORD /d 0 /f
+ * To turn it off: reg add HKLM\SYSTEM\CurrentControlSet\Services\pipapep\Parameters /v SlpStats /t REG_DWORD /d 0 /f
  *           reg add HKLM\SYSTEM\CurrentControlSet\Services\pipapep\Parameters /v SlpQuiet /t REG_DWORD /d 0 /f
  */
 #ifndef PIPAPEP_SST_H
 #define PIPAPEP_SST_H
 
-#define SST_DELAY_MS     60000UL         /* база -- не раніше, від DriverEntry */
-#define SST_LAST_TICKS   60UL            /* періодичний знімок поза epoch (тіків) */
+#define SST_DELAY_MS     60000UL         /* base -- not earlier than this, from DriverEntry */
+#define SST_LAST_TICKS   60UL            /* periodic snapshot outside an epoch (ticks) */
 
 #define SST_W_OFF        1UL
 #define SST_W_KILL       2UL
 #define SST_W_WAIT       3UL
-#define SST_W_PEND       5UL             /* Sst_Pend не записався: MMIO немає */
-#define SST_W_OK         6UL             /* знімок валідний */
+#define SST_W_PEND       5UL             /* Sst_Pend was not written: no MMIO */
+#define SST_W_OK         6UL             /* snapshot valid */
 #define SST_W_MAP        11UL            /* MmMapIoSpaceEx = NULL */
-#define SST_W_RAM        12UL            /* діапазон у RAM Windows => не читаємо ніколи */
-#define SST_W_RD         13UL            /* читання не вдалося (білий список / розмір) */
-#define SST_W_INVAL      14UL            /* типи записів не друковані ASCII (розкладка не та) */
-#define SST_W_ERR        15UL            /* виняток під час читання => AutoKill */
+#define SST_W_RAM        12UL            /* the range is in the RAM of Windows => never read */
+#define SST_W_RD         13UL            /* the read failed (whitelist / size) */
+#define SST_W_INVAL      14UL            /* the types of the records are not printable ASCII (another layout) */
+#define SST_W_ERR        15UL            /* an exception while reading => AutoKill */
 
 static ULONG    gSstWhy = SST_W_OFF, gSstSeh = 0, gSstMapRc = 0, gSstKillPar = 0, gSstPendPrev = 0, gSstFails = 0;
 static ULONG    gSstN = 0, gSstEpN = 0, gSstEpMiss = 0, gSstBaseMs = 0, gSstLastTick = 0, gSstInOk = 0, gSstRamRc = 0;
@@ -43,7 +43,7 @@ static SST_SNAP  gSstBase, gSstIn, gSstOut, gSstLast;
 static SST_DELTA gSstD, gSstSum;
 static ULONG    gSlqBusy = 0, gSlqBusyEp = 0xFFFFFFFFUL, gSlqBusyOr = 0, gSlqQuietN = 0, gSlqNormN = 0;
 
-/* Позначити журнал брудним. gFlushNow -- лише поза epoch (у стандбаї M1 сам флаш не провокує). */
+/* Mark the log as dirty. gFlushNow -- only outside an epoch (in standby M1 itself causes no flush). */
 static VOID SstTouch(VOID)
 {
     InterlockedExchange(&gSstDirty, 2);
@@ -57,7 +57,7 @@ static VOID SstSetWhy(_In_ ULONG Why)
     SstTouch();
 }
 
-/* ---------------- параметри (DriverEntry, PepReadParameters) ---------------- */
+/* ---------------- parameters (DriverEntry, PepReadParameters) ---------------- */
 static VOID SlgReadParameters(_In_ WDFKEY Key)
 {
     DECLARE_CONST_UNICODE_STRING(nS, L"SlpStats");
@@ -71,7 +71,7 @@ static VOID SlgReadParameters(_In_ WDFKEY Key)
     v = 0;
     if (NT_SUCCESS(WdfRegistryQueryULong(Key, &nQ, &v))) q = v;
     SlgInit(&gSlg, s, q);
-    if (!gSlg.SstOn) return;                                 /* M1 вимкнено: більше НІЧОГО не читаємо */
+    if (!gSlg.SstOn) return;                                 /* M1 off: NOTHING more is read */
     v = 0;
     gSstKillPar = NT_SUCCESS(WdfRegistryQueryULong(Key, &nKill, &v)) ? v : 0UL;
     v = 0;
@@ -80,7 +80,7 @@ static VOID SlgReadParameters(_In_ WDFKEY Key)
     if (NT_SUCCESS(WdfRegistryQueryULong(Key, &nFails, &v))) gSstFails = v;
 }
 
-/* Sst_Pend знімаємо ОСТАННІМ і лише коли Sst_AutoKill записався. Заліза не чіпає. */
+/* Sst_Pend is removed LAST and only once Sst_AutoKill was written. Does not touch the hardware. */
 static VOID SstKill(_In_ BOOLEAN Entry)
 {
     ULONG z = 0, one = 1;
@@ -98,7 +98,7 @@ static VOID SstKill(_In_ BOOLEAN Entry)
     SstTouch();
 }
 
-/* DriverEntry після BcmEntry: без MMIO. */
+/* DriverEntry after BcmEntry: no MMIO. */
 static VOID SlgEntry(VOID)
 {
     if (!gSlg.SstOn) return;
@@ -122,7 +122,7 @@ static VOID SstPendClear(VOID)
     SstTouch();
 }
 
-/* 0 -- діапазон SST не належить RAM Windows. */
+/* 0 -- the SST range does not belong to the RAM of Windows. */
 static ULONG SstRamCheck(VOID)
 {
     PPHYSICAL_MEMORY_RANGE r = MmGetPhysicalMemoryRanges();
@@ -137,13 +137,13 @@ static ULONG SstRamCheck(VOID)
     return rc;
 }
 
-/* ---------------- доступ до заліза: ЛИШЕ читання ---------------- */
-/* __try ловить лише помилку трансляції; SError / external abort ARM64 -- bugcheck, від нього лише маркер Sst_Pend. */
+/* ---------------- hardware access: ONLY reads ---------------- */
+/* __try catches only a translation fault; an SError / external abort on ARM64 is a bugcheck, against it only the marker Sst_Pend. */
 static int SstIoRd(void *Ctx, sst_u Off, sst_u *Val)
 {
     volatile ULONG *b = (volatile ULONG *)Ctx;
 
-    if (b == NULL || Off >= SST_MAP_BYTES || !SstWlOk(Off)) return 0;   /* білий список удруге */
+    if (b == NULL || Off >= SST_MAP_BYTES || !SstWlOk(Off)) return 0;   /* the whitelist a second time */
     __try {
         *Val = (sst_u)READ_REGISTER_ULONG(b + Off / 4u);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -153,7 +153,7 @@ static int SstIoRd(void *Ctx, sst_u Off, sst_u *Val)
     return 1;
 }
 
-/* Один знімок: READONLY-відображення -> 26 читань -> зняти відображення. PASSIVE (таймер). */
+/* One snapshot: READONLY mapping -> 26 reads -> unmap. PASSIVE (timer). */
 static BOOLEAN SstSnap(_Out_ SST_SNAP *S)
 {
     PHYSICAL_ADDRESS pa;
@@ -181,7 +181,7 @@ static BOOLEAN SstSnap(_Out_ SST_SNAP *S)
     ok = SstRead(S, SstIoRd, (void *)m, (sst_q)t.QuadPart, (sst_q)f.QuadPart);
     MmUnmapIoSpace((PVOID)m, SST_MAP_BYTES);
     gSstN++;
-    if (gSstSeh != 0) {                                      /* виняток під час читання => авто-kill одразу */
+    if (gSstSeh != 0) {                                      /* an exception while reading => auto kill at once */
         gSstWhy = SST_W_ERR;
         SstKill(FALSE);
         return FALSE;
@@ -191,13 +191,13 @@ static BOOLEAN SstSnap(_Out_ SST_SNAP *S)
     return (BOOLEAN)(ok != 0);
 }
 
-/* ---------------- тік M1 (PepEvtTimer, PASSIVE, після BcmTick) ---------------- */
+/* ---------------- tick of M1 (PepEvtTimer, PASSIVE, after BcmTick) ---------------- */
 static VOID SstTick(VOID)
 {
     ULONG one = 1, now, act, epoch, ok;
 
     if (!gSlg.SstOn) return;
-    if (gSstKillNow) {                                       /* kill не на диску => повторюємо */
+    if (gSstKillNow) {                                       /* kill is not on the disk => try again */
         if (!NT_SUCCESS(gSstKillSt)) {
             gSstKillSt = PepParamPut(L"Sst_AutoKill", REG_DWORD, &one, sizeof(one));
             if (NT_SUCCESS(gSstKillSt)) SstPendClear();
@@ -208,19 +208,19 @@ static VOID SstTick(VOID)
         SstSetWhy(SST_W_KILL);
         return;
     }
-    if (gClean != 0 || gNoMmio != 0 || gSlg.Sys != 0) return;   /* сон / вимкнення: жодного MMIO */
+    if (gClean != 0 || gNoMmio != 0 || gSlg.Sys != 0) return;   /* sleep / shutdown: no MMIO */
     now = PepNowMs();
     epoch = (ULONG)gSlg.Epoch;
     act = SstWhat(gSstBaseDone, (LONG64)KeQueryInterruptTime() - gDrvStart >= (LONG64)SST_DELAY_MS * 10000, epoch,
                   (sst_u)gSlg.WantIn, (sst_u)gSlg.WantOut, gTick - gSstLastTick, SST_LAST_TICKS);
     switch (act) {
     case SST_A_BASE:
-        SstPendSet();                                        /* жодного MMIO без маркера на диску */
+        SstPendSet();                                        /* no MMIO without the marker on the disk */
         if (!NT_SUCCESS(gSstPendSt)) {
             SstSetWhy(SST_W_PEND);
             return;
         }
-        gSstBaseDone = TRUE;                                 /* раз на бут, хай чим скінчиться */
+        gSstBaseDone = TRUE;                                 /* once per boot, however it ends */
         gSstBaseMs = now;
         gSstLastTick = gTick;
         if (SstSnap(&gSstBase)) gSstLast = gSstBase;
@@ -242,7 +242,7 @@ static VOID SstTick(VOID)
             gSstLast = gSstOut;
             gSstLastTick = gTick;
         }
-        /* 3.0.0.35: маркер -- лише після першої вдалої пари IN/OUT (поза epoch за визначенням OUT) */
+        /* 3.0.0.35: the marker -- only after the first good pair IN/OUT (outside an epoch by the definition of OUT) */
         if (SstPendClearOk((sst_u)gSstPend, act, gSstInOk, ok) && !gSstKillNow) SstPendClear();
         gSstInOk = 0;
         break;
@@ -256,8 +256,8 @@ static VOID SstTick(VOID)
     }
 }
 
-/* ---------------- M2: чи тихий цей тік (кінець PepEvtTimer) ---------------- */
-/* TRUE => PepEvtTimer НЕ флашить і переозброюється на SLQ_TICK_MS. Будь-який «зайнятий» біт => FALSE (звичайний тік). */
+/* ---------------- M2: whether this tick is quiet (end of PepEvtTimer) ---------------- */
+/* TRUE => PepEvtTimer does NOT flush and is armed again for SLQ_TICK_MS. Any "busy" bit => FALSE (an ordinary tick). */
 static BOOLEAN SlqQuiet(VOID)
 {
     ULONG b = 0;
@@ -279,7 +279,7 @@ static BOOLEAN SlqQuiet(VOID)
     if (gClean != 0) b |= SLQ_B_CLEAN;
     if (InterlockedCompareExchange(&gFlushNow, 0, 0) != 0) b |= SLQ_B_FLUSHNOW;
     gSlqBusy = b;
-    if (gSlg.Epoch != 0) {                                   /* для журналу: що заважало саме в стандбаї */
+    if (gSlg.Epoch != 0) {                                   /* for the log: what was in the way in standby */
         gSlqBusyEp = b;
         gSlqBusyOr |= b;
     }
@@ -291,7 +291,7 @@ static BOOLEAN SlqQuiet(VOID)
     return TRUE;
 }
 
-/* ---------------- журнал (PepFlushLocked, PASSIVE) -- лише поза epoch / системним станом ---------------- */
+/* ---------------- log (PepFlushLocked, PASSIVE) -- only outside an epoch / system state ---------------- */
 static VOID SlgFlush(_In_ WDFKEY Key)
 {
     if (!gSlg.On || gSlg.Epoch != 0 || gSlg.Sys != 0) return;
@@ -301,8 +301,8 @@ static VOID SlgFlush(_In_ WDFKEY Key)
     PutU(Key, L"Slg_EpochN", (ULONG)gSlg.EpochN);
     PutU(Key, L"Slg_SysN", (ULONG)gSlg.SysN);
     if (gSlg.SlqOn) {
-        PutU(Key, L"Slq_BusyEp", gSlqBusyEp);               /* останній у epoch (0xFFFFFFFF -- epoch ще не було) */
-        PutU(Key, L"Slq_BusyOr", gSlqBusyOr);               /* OR усіх у epoch */
+        PutU(Key, L"Slq_BusyEp", gSlqBusyEp);               /* last one in an epoch (0xFFFFFFFF -- no epoch yet) */
+        PutU(Key, L"Slq_BusyOr", gSlqBusyOr);               /* OR of all in an epoch */
         PutU(Key, L"Slq_QuietN", gSlqQuietN);
         PutU(Key, L"Slq_NormN", gSlqNormN);
     }

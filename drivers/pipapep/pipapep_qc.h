@@ -1,41 +1,41 @@
 // SPDX-License-Identifier: MIT
 /*
- * pipapep_qc.h -- 3.0.0.22 (NOTES §10.22): хвиля 4a0 Wi-Fi (QCA6390) -- інтерфейси Qualcomm PEP, WLAN_EN, логи PCIe0
- * (лише GCC/TLMM), окреме кільце UAR7/GENI, продакшн-профіль. Включається ОДИН раз у pipapep.c, ПІСЛЯ pipapep_se6.h
- * (використовує SE6_REC/SE6_RING, gSe6Lock, Se6Snap, Se6Rd/Se6Wr).
+ * pipapep_qc.h -- 3.0.0.22: wave 4a0 Wi-Fi (QCA6390) -- Qualcomm PEP interfaces, WLAN_EN, PCIe0 logs
+ * (GCC/TLMM only), separate UAR7/GENI ring, production profile. Included ONCE in pipapep.c, AFTER pipapep_se6.h
+ * (uses SE6_REC/SE6_RING, gSe6Lock, Se6Snap, Se6Rd/Se6Wr).
  *
- * УСЕ НОВЕ ВИМКНЕНЕ ЗА ЗАМОВЧУВАННЯМ (INF: 0) і читається НА ЛЬОТУ: таймер (PASSIVE, 1 с) раз на QC_POLL_TICKS (5 с)
- * перечитує Services\pipapep\Parameters (WlanEnMode, WlanEn_AutoKill, Pep_QcIfaces, ProdProfile, ProdFlushMin, Uar7SnapS,
- * Pcie4a0S). Перевстановлення й ребут не потрібні (сам .sys .22 — потрібен ребут, див. README).
+ * EVERYTHING NEW IS OFF BY DEFAULT (INF: 0) and is read AT RUNTIME: the timer (PASSIVE, 1 s) once per QC_POLL_TICKS (5 s)
+ * re-reads Services\pipapep\Parameters (WlanEnMode, WlanEn_AutoKill, Pep_QcIfaces, ProdProfile, ProdFlushMin, Uar7SnapS,
+ * Pcie4a0S). No reinstall or reboot needed (the .22 .sys itself needs a reboot, see README).
  *
- *   WlanEnMode = 1: GPIO20 (WLAN_EN) => io = 2 (OUT=1) ПОТІМ ctl = 0x3C3 (func0, PU, 16 мА, OE) -- як Linux
- *     (gpio20 out high func0 16mA pull up), без low-імпульсу; читання назад, подія WLEN у Pcie_Ring. Раз на бут.
- *     Перед записом WlanEn_Pend=1 з ZwFlushKey (не вдалось => не пишемо, повтор наступного тіку); через 30 с => 0.
- *     Старт з WlanEn_Pend=1 (бут не дожив 30 с) => WlanEnMode=0, WlanEn_AutoKill=1 (знімає лише людина).
- *     1 -> 0 НЕ опускає WLAN_EN (лише подія), щоб не смикати живлення чипа.
- *   Pep_QcIfaces = 1: device interface {55beca03} (IoRegisterDeviceInterface на PDO лише при першому вмиканні +
- *     IoSetDeviceInterfaceState TRUE/FALSE за параметром, лише після D0Entry) і IRP_MN_QUERY_INTERFACE
- *     {a0e1dd36} 0x28/v1 (1 функція), {99f8bbdb-...d76c} і {...e76c} 0x38/v1 (3 функції). Функції-заглушки: лічильник,
- *     IRQL і аргументи у Pcie_Ring; STATUS_SUCCESS на PASSIVE, STATUS_ACCESS_DENIED (0xC0000022) вище. Запит при 0 =>
- *     не обробляємо (далі по стеку). r2 (рев'ю): буфер за аргументом НЕ читаємо взагалі -- MmIsAddressValid не захищає
- *     від MMIO/device memory; події BUF0 і L2PIN та значення Qc_Buf прибрано, BUF1 лише з B=0xFF і NTSTATUS.
- *     Pep_QcIfaces = 2: код {b923df84}/{a1a32ce8} є, але в .22 ЗАБЛОКОВАНО (QC_L2_ALLOWED 0): діє як 1 + подія QC_L2OFF
- *     («level 2 disabled in .22»); переклад PERST pin 35 -> 79 у r2 прибрано (потребував читання буфера).
- *   Pcie4a0S = 1..60: раз на N с знімок ЛИШЕ GCC/TLMM (завжди під клоком; READONLY-відображення): TLMM GPIO20/79/80/81
+ *   WlanEnMode = 1: GPIO20 (WLAN_EN) => io = 2 (OUT=1) THEN ctl = 0x3C3 (func0, PU, 16 mA, OE) -- as Linux
+ *     (gpio20 out high func0 16mA pull up), no low pulse; read back, WLEN event in Pcie_Ring. Once per boot.
+ *     Before the write WlanEn_Pend=1 with ZwFlushKey (failed => no write, retry next tick); after 30 s => 0.
+ *     Start with WlanEn_Pend=1 (boot did not survive 30 s) => WlanEnMode=0, WlanEn_AutoKill=1 (cleared only by a human).
+ *     1 -> 0 does NOT drive WLAN_EN low (event only), to avoid toggling chip power.
+ *   Pep_QcIfaces = 1: device interface {55beca03} (IoRegisterDeviceInterface on the PDO only at first enable +
+ *     IoSetDeviceInterfaceState TRUE/FALSE per the parameter, only after D0Entry) and IRP_MN_QUERY_INTERFACE
+ *     {a0e1dd36} 0x28/v1 (1 function), {99f8bbdb-...d76c} and {...e76c} 0x38/v1 (3 functions). Stub functions: counter,
+ *     IRQL and arguments in Pcie_Ring; STATUS_SUCCESS at PASSIVE, STATUS_ACCESS_DENIED (0xC0000022) above. Query at 0 =>
+ *     not handled (passed down the stack). r2 (review): the buffer behind an argument is NOT read at all -- MmIsAddressValid does not protect
+ *     against MMIO/device memory; BUF0 and L2PIN events and the Qc_Buf value removed, BUF1 only with B=0xFF and NTSTATUS.
+ *     Pep_QcIfaces = 2: code {b923df84}/{a1a32ce8} exists but is BLOCKED in .22 (QC_L2_ALLOWED 0): acts as 1 + event QC_L2OFF
+ *     ("level 2 disabled in .22"); the PERST pin 35 -> 79 translation was removed in r2 (it needed a buffer read).
+ *   Pcie4a0S = 1..60: once per N s a snapshot of GCC/TLMM ONLY (always under clock; READONLY mapping): TLMM GPIO20/79/80/81
  *     ctl+io, GCC PCIE_0_GDSCR 0x16B004, CBCR pcie_0 slv_q2a/slv_axi/mstr_axi/cfg_ahb/aux/pipe, phy_aux 0x16F004,
- *     phy_refgen 0x16F02C, clkref 0x18C004, голос 0x152008. Зміни => PCIE_CHG у Pcie_Ring. PARF/PHY/DBI НЕ ЧИТАЄМО.
- *   Uar7SnapS = 1..60: раз на N с, лише коли SE6 обслуговується (Se6Enable=1, відображення живі) і під gSe6Lock
- *     Se6Snap дав Why=0 (m_ahb/s_ahb/core/core_2x/CBCR s6/RCG увімкнені -- та сама перевірка, що Se6_Live у .21):
- *     GENI_STATUS, GENI_IOS (біт1 IO2 = CTS, біт0 = RX), UART_MANUAL_RFR (RTS), M_CMD0, M_IRQ_STATUS, S_CMD0,
- *     S_IRQ_STATUS, TX/RX_FIFO_STATUS => окреме кільце Uar7_Ring (32 x 48 Б; лише зміни або раз на 60 с).
- *   Se6WaitDurableMs (pipapep_se6.h): r2 -- ВИМКНЕНО на етапі компіляції (SE6_WAIT_ALLOWED 0), значення ігнорується.
- *   ProdProfile = 1: Device Parameters пишемо лише на подію (gFlushNow) і раз на ProdFlushMin хв (типово 10, 1..60;
- *     нові події кілець -- не частіше ніж раз на 60 с), ZwFlushKey лише з подією або періодичним флашем, Se6RingZw
- *     діє як 0, періодичний E1_Last* -- раз на ProdFlushMin хв. 0 = як .21 (Pep_* раз на 2 с, ZwFlushKey раз на 30 с,
- *     кільце SE6 щосекунди).
+ *     phy_refgen 0x16F02C, clkref 0x18C004, vote 0x152008. Changes => PCIE_CHG in Pcie_Ring. PARF/PHY/DBI are NOT READ.
+ *   Uar7SnapS = 1..60: once per N s, only when SE6 is serviced (Se6Enable=1, mappings alive) and under gSe6Lock
+ *     Se6Snap gave Why=0 (m_ahb/s_ahb/core/core_2x/CBCR s6/RCG enabled -- the same check as Se6_Live in .21):
+ *     GENI_STATUS, GENI_IOS (bit1 IO2 = CTS, bit0 = RX), UART_MANUAL_RFR (RTS), M_CMD0, M_IRQ_STATUS, S_CMD0,
+ *     S_IRQ_STATUS, TX/RX_FIFO_STATUS => separate ring Uar7_Ring (32 x 48 B; changes only or once per 60 s).
+ *   Se6WaitDurableMs (pipapep_se6.h): r2 -- DISABLED at compile time (SE6_WAIT_ALLOWED 0), the value is ignored.
+ *   ProdProfile = 1: Device Parameters are written only on an event (gFlushNow) and once per ProdFlushMin min (default 10, 1..60;
+ *     new ring events -- not more often than once per 60 s), ZwFlushKey only with an event or a periodic flush, Se6RingZw
+ *     acts as 0, periodic E1_Last* -- once per ProdFlushMin min. 0 = as .21 (Pep_* every 2 s, ZwFlushKey every 30 s,
+ *     SE6 ring every second).
  *
- * Пастки (рішення власника): жодного RMW спільних регістрів GCC (0x52008 лише ЧИТАЄМО); єдиний запис -- GPIO20 (TLMM,
- *   окремий регістр піна) під gSe6Lock. Жодного SPMI, жодних звернень через qcgpio/GIO0, жодних PARF/PHY/DBI.
+ * Pitfalls: no RMW of shared GCC registers (0x52008 is only READ); the only write is GPIO20 (TLMM,
+ *   the pin's own register) under gSe6Lock. No SPMI, no access via qcgpio/GIO0, no PARF/PHY/DBI.
  */
 
 /* ---------------- GUID ---------------- */
@@ -43,54 +43,54 @@ static const GUID GUID_QC_PEP_DI =      /* {55beca03-ba2c-4fbc-9efc-ee8eca56f0c7
     { 0x55beca03, 0xba2c, 0x4fbc, { 0x9e, 0xfc, 0xee, 0x8e, 0xca, 0x56, 0xf0, 0xc7 } };
 static const GUID GUID_QC_A0E1 =        /* {a0e1dd36-dfb9-4c0e-bbaa-78f0746be181}: 0x28/v1, f(AeoB) */
     { 0xa0e1dd36, 0xdfb9, 0x4c0e, { 0xbb, 0xaa, 0x78, 0xf0, 0x74, 0x6b, 0xe1, 0x81 } };
-static const GUID GUID_QC_99F8_D =      /* {99f8bbdb-5b65-444b-adbe-5b87efedd76c}: 0x38/v1, 3 функції */
+static const GUID GUID_QC_99F8_D =      /* {99f8bbdb-5b65-444b-adbe-5b87efedd76c}: 0x38/v1, 3 functions */
     { 0x99f8bbdb, 0x5b65, 0x444b, { 0xad, 0xbe, 0x5b, 0x87, 0xef, 0xed, 0xd7, 0x6c } };
-static const GUID GUID_QC_99F8_E =      /* {99f8bbdb-5b65-444b-adbe-5b87efede76c}: варіант з qcpep */
+static const GUID GUID_QC_99F8_E =      /* {99f8bbdb-5b65-444b-adbe-5b87efede76c}: qcpep variant */
     { 0x99f8bbdb, 0x5b65, 0x444b, { 0xad, 0xbe, 0x5b, 0x87, 0xef, 0xed, 0xe7, 0x6c } };
-static const GUID GUID_QC_PPX_NOTIFY =  /* {b923df84-dc45-48da-a023-65a59ee2e62a}: рівень 2 (заблоковано в .22) */
+static const GUID GUID_QC_PPX_NOTIFY =  /* {b923df84-dc45-48da-a023-65a59ee2e62a}: level 2 (blocked in .22) */
     { 0xb923df84, 0xdc45, 0x48da, { 0xa0, 0x23, 0x65, 0xa5, 0x9e, 0xe2, 0xe6, 0x2a } };
-static const GUID GUID_QC_PPX_DDI =     /* {a1a32ce8-899d-4b9b-b089-ba84d1da5caf}: рівень 2, 0x28/v1 */
+static const GUID GUID_QC_PPX_DDI =     /* {a1a32ce8-899d-4b9b-b089-ba84d1da5caf}: level 2, 0x28/v1 */
     { 0xa1a32ce8, 0x899d, 0x4b9b, { 0xb0, 0x89, 0xba, 0x84, 0xd1, 0xda, 0x5c, 0xaf } };
 
-#define QC_L2_ALLOWED    0               /* .22: рівень 2 лише лог */
-#define QC_POLL_TICKS    5               /* перечитування Parameters, тіків (с) */
-#define QC_PROD_RING_S   60              /* ProdProfile: флаш через нові події кілець не частіше, с */
+#define QC_L2_ALLOWED    0               /* .22: level 2 is log only */
+#define QC_POLL_TICKS    5               /* Parameters re-read interval, ticks (s) */
+#define QC_PROD_RING_S   60              /* ProdProfile: flush for new ring events not more often than, s */
 
-/* ---------------- Pcie_Ring: 16 + 64 x 24 Б (той самий формат, що Se6_Ring; інший Magic) ---------------- */
+/* ---------------- Pcie_Ring: 16 + 64 x 24 B (same format as Se6_Ring; different Magic) ---------------- */
 #define PCIE_RING_MAGIC  0x52494350UL    /* "PCIR" */
 typedef struct _QC_RING_LIVE {
     SE6_REC R[SE6_RING_N];
-    volatile LONG Seq;                   /* останній виданий Seq */
-    volatile LONG Flushed;               /* Seq на момент останнього знімка в реєстр */
+    volatile LONG Seq;                   /* last issued Seq */
+    volatile LONG Flushed;               /* Seq at the moment of the last snapshot into the registry */
 } QC_RING_LIVE;
 static QC_RING_LIVE gPcieRing;
-static SE6_RING gPcieRingSnap;           /* лише під gFlushLock (PepFlushLocked) */
+static SE6_RING gPcieRingSnap;           /* only under gFlushLock (PepFlushLocked) */
 
-/* Типи подій Pcie_Ring (Type у старших 16 бітах Tci). */
-#define QC_EV_LEVEL      1   /* A: Pep_QcIfaces як прочитано, B: ефективний рівень, C: попередній ефективний          */
-#define QC_EV_L2OFF      2   /* A: 2 -- «level 2 disabled in .22» (діє рівень 1)                                    */
-#define QC_EV_DI         3   /* A: бажаний стан 0/1, B: NTSTATUS IoRegisterDeviceInterface, C: IoSetDeviceInterfaceState */
-#define QC_EV_QI         4   /* A: if | handled<<8 | Version<<16, B: Size запиту, C: NTSTATUS відповіді (0xFFFFFFFF -- далі по стеку) */
-#define QC_EV_CALL       5   /* A: fn | n<<16, B/C: arg0 (молодші/старші 32 біти); IRQL -- у Tci                    */
-#define QC_EV_ARGS       6   /* A/B: arg1 (мол./ст.), C: arg2 (мол.)                                               */
-#define QC_EV_BUF0       7   /* r2: НЕ пишеться (буфер не читаємо); номер зарезервовано                            */
-#define QC_EV_BUF1       8   /* r2: A: 0, B: 0xFF (буфер не читаємо), C: повернений NTSTATUS                        */
-#define QC_EV_WLEN       9   /* A: код (WLEN_*), B: ctl | io<<16 ДО, C: ctl | io<<16 ПІСЛЯ                          */
-#define QC_EV_PCIE_CHG  10   /* A: індекс DWORD у PCIE_SNAP, B: було, C: стало                                     */
-#define QC_EV_PCIE_ON   11   /* A: Pcie4a0S, B: маска відображень, C: 0                                            */
-#define QC_EV_PROD      12   /* A: ProdProfile, B: ProdFlushMin, C: попередній ProdProfile                         */
-#define QC_EV_L2PIN     13   /* r2: НЕ пишеться (переклад pin потребував читання буфера); номер зарезервовано       */
-#define QC_EV_UAR7      14   /* A: Uar7SnapS, B: Se6_On, C: 0 (зміна параметра)                                   */
-#define QC_EV_RPMH      15   /* 3.0.0.25. A: Rpmh_Why | Rpmh_Rc<<8, B: записів cmd-db (kill: Rpmh_Fails), C: DupSame | DupDiff<<16 (kill: NTSTATUS) */
+/* Pcie_Ring event types (Type in the upper 16 bits of Tci). */
+#define QC_EV_LEVEL      1   /* A: Pep_QcIfaces as read, B: effective level, C: previous effective */
+#define QC_EV_L2OFF      2   /* A: 2 -- "level 2 disabled in .22" (level 1 in effect) */
+#define QC_EV_DI         3   /* A: desired state 0/1, B: NTSTATUS of IoRegisterDeviceInterface, C: IoSetDeviceInterfaceState */
+#define QC_EV_QI         4   /* A: if | handled<<8 | Version<<16, B: request Size, C: reply NTSTATUS (0xFFFFFFFF -- passed down the stack) */
+#define QC_EV_CALL       5   /* A: fn | n<<16, B/C: arg0 (low/high 32 bits); IRQL is in Tci */
+#define QC_EV_ARGS       6   /* A/B: arg1 (low/high), C: arg2 (low) */
+#define QC_EV_BUF0       7   /* r2: NOT written (buffer is not read); number reserved */
+#define QC_EV_BUF1       8   /* r2: A: 0, B: 0xFF (buffer not read), C: returned NTSTATUS */
+#define QC_EV_WLEN       9   /* A: code (WLEN_*), B: ctl | io<<16 BEFORE, C: ctl | io<<16 AFTER */
+#define QC_EV_PCIE_CHG  10   /* A: DWORD index in PCIE_SNAP, B: was, C: became */
+#define QC_EV_PCIE_ON   11   /* A: Pcie4a0S, B: mask of mappings, C: 0 */
+#define QC_EV_PROD      12   /* A: ProdProfile, B: ProdFlushMin, C: previous ProdProfile */
+#define QC_EV_L2PIN     13   /* r2: NOT written (pin translation needed a buffer read); number reserved */
+#define QC_EV_UAR7      14   /* A: Uar7SnapS, B: Se6_On, C: 0 (parameter change) */
+#define QC_EV_RPMH      15   /* 3.0.0.25. A: Rpmh_Why | Rpmh_Rc<<8, B: cmd-db records (kill: Rpmh_Fails), C: DupSame | DupDiff<<16 (kill: NTSTATUS) */
 
-/* коди WLEN (A) */
-#define WLEN_ALREADY     0   /* ctl уже 0x3C3 і OUT=1 -- не писали */
-#define WLEN_WROTE       1   /* io=2, ctl=0x3C3 записано */
-#define WLEN_BADRB       0x100   /* | : після запису читання назад не збіглося */
-#define WLEN_IGN_LOW     0x10    /* WlanEnMode 1 -> 0: не опускаємо, лише лог */
-#define WLEN_KILL        0x20    /* авто-kill на старті (WlanEn_Pend=1 з попереднього буту) */
+/* WLEN codes (A) */
+#define WLEN_ALREADY     0   /* ctl already 0x3C3 and OUT=1 -- not written */
+#define WLEN_WROTE       1   /* io=2, ctl=0x3C3 written */
+#define WLEN_BADRB       0x100   /* | : readback after the write did not match */
+#define WLEN_IGN_LOW     0x10    /* WlanEnMode 1 -> 0: not lowered, log only */
+#define WLEN_KILL        0x20    /* auto-kill at start (WlanEn_Pend=1 from the previous boot) */
 
-/* Будь-який IRQL <= HIGH_LEVEL, без блокувань і алокацій (як Se6Ring). */
+/* Any IRQL <= HIGH_LEVEL, no blocking and no allocations (as Se6Ring). */
 static VOID QcRingAdd(_Inout_ QC_RING_LIVE *L, _In_ ULONG Type, _In_ ULONG A, _In_ ULONG B, _In_ ULONG C)
 {
     LONG s = InterlockedIncrement(&L->Seq);
@@ -106,7 +106,7 @@ static VOID QcRingAdd(_Inout_ QC_RING_LIVE *L, _In_ ULONG Type, _In_ ULONG A, _I
     InterlockedExchange((volatile LONG *)&r->Seq, s);
 }
 
-/* PASSIVE (під gFlushLock): узгоджений знімок, як Se6RingSnapshot. */
+/* PASSIVE (under gFlushLock): consistent snapshot, like Se6RingSnapshot. */
 static VOID QcRingSnapshot(_Inout_ QC_RING_LIVE *L, _Out_ SE6_RING *d, _In_ ULONG Magic)
 {
     ULONG i, s1, s2;
@@ -140,41 +140,41 @@ static BOOLEAN QcRingDirty(_In_ QC_RING_LIVE *L)
 
 #define PcieRing(t, a, b, c) QcRingAdd(&gPcieRing, (ULONG)(t), (ULONG)(a), (ULONG)(b), (ULONG)(c))
 
-/* ---------------- параметри (на льоту) ---------------- */
-static ULONG    gWlanEnModeRaw = 0;              /* Parameters\WlanEnMode (немає => 0) */
-static ULONG    gWlanKillPar = 0;                /* Parameters\WlanEn_AutoKill (живий; != 0 => WlanEnMode ігнорується) */
-static ULONG    gWlanPendPrev = 0;               /* Parameters\WlanEn_Pend на старті (лише DriverEntry) */
-static ULONG    gQcLevelRaw = 0;                 /* Parameters\Pep_QcIfaces як прочитано */
-static volatile LONG gQcLevel = 0;               /* ефективний рівень 0/1 (2 => 1 у .22) */
+/* ---------------- parameters (runtime) ---------------- */
+static ULONG    gWlanEnModeRaw = 0;              /* Parameters\WlanEnMode (absent => 0) */
+static ULONG    gWlanKillPar = 0;                /* Parameters\WlanEn_AutoKill (live; != 0 => WlanEnMode is ignored) */
+static ULONG    gWlanPendPrev = 0;               /* Parameters\WlanEn_Pend at start (DriverEntry only) */
+static ULONG    gQcLevelRaw = 0;                 /* Parameters\Pep_QcIfaces as read */
+static volatile LONG gQcLevel = 0;               /* effective level 0/1 (2 => 1 in .22) */
 static volatile LONG gProd = 0;                  /* Parameters\ProdProfile 0/1 */
 static ULONG    gProdFlushMin = 10;              /* Parameters\ProdFlushMin 1..60 */
 static ULONG    gUar7SnapS = 0;                  /* Parameters\Uar7SnapS 0..60 */
 static ULONG    gPcieS = 0;                      /* Parameters\Pcie4a0S 0..60 */
-static ULONG    gParPollN = 0;                   /* скільки разів перечитано */
-static NTSTATUS gParPollSt = PEP_NOT_TRIED;      /* статус останнього відкриття ключа */
+static ULONG    gParPollN = 0;                   /* how many times re-read */
+static NTSTATUS gParPollSt = PEP_NOT_TRIED;      /* status of the last key open */
 static ULONG    gProdLastTick = 0, gProdFlushN = 0;
-static KSPIN_LOCK gQcLock;                       /* знімки PCIE_SNAP і Uar7_Ring (таймер <-> PepFlush) */
+static KSPIN_LOCK gQcLock;                       /* snapshots of PCIE_SNAP and Uar7_Ring (timer <-> PepFlush) */
 
 /* ---------------- WLAN_EN (GPIO20) ---------------- */
 #define QC_PA_TLMM_N     0x0F900000ULL   /* tlmm north (pinctrl-sm8250.c: GPIO20/79/80/81 = NORTH), ctl = +0x1000*n, io = +4 */
 #define QC_WLEN_GPIO     20
-#define QC_WLEN_CFG      SE6_TLMM(0, 3, 7, 1)   /* func0, pull-up, 16 мА, OE = 0x3C3 (Linux: out high func0 16mA pull up) */
-#define QC_TLMM_OUT      0x2UL           /* io біт1 = GPIO_OUT */
-static PUCHAR   gWlanPin = NULL;                 /* RW-відображення сторінки GPIO20 (лише після WlanEnMode=1) */
-static ULONG    gWlanApplied = 0;                /* 1 -- застосовано в цьому буті */
-static ULONG    gWlanWhy = 1;                    /* 0 застосовано; 1 WlanEnMode!=1; 2 WlanEn_AutoKill; 3 1->0 (лише лог);
-                                                  * 5 відображення; 6 WlanEn_Pend не записався (повтор) */
+#define QC_WLEN_CFG      SE6_TLMM(0, 3, 7, 1)   /* func0, pull-up, 16 mA, OE = 0x3C3 (Linux: out high func0 16mA pull up) */
+#define QC_TLMM_OUT      0x2UL           /* io bit1 = GPIO_OUT */
+static PUCHAR   gWlanPin = NULL;                 /* RW mapping of the GPIO20 page (only after WlanEnMode=1) */
+static ULONG    gWlanApplied = 0;                /* 1 -- applied in this boot */
+static ULONG    gWlanWhy = 1;                    /* 0 applied; 1 WlanEnMode!=1; 2 WlanEn_AutoKill; 3 1->0 (log only);
+                                                  * 5 mapping; 6 WlanEn_Pend not written (retry) */
 static ULONG    gWlanCtl0 = 0xFFFFFFFFUL, gWlanIo0 = 0xFFFFFFFFUL, gWlanCtl1 = 0xFFFFFFFFUL, gWlanIo1 = 0xFFFFFFFFUL;
 static ULONG    gWlanMs = 0xFFFFFFFFUL, gWlanCode = 0xFFFFFFFFUL, gWlanPendFailN = 0;
 static NTSTATUS gWlanPendSt = PEP_NOT_TRIED, gWlanPendClrSt = PEP_NOT_TRIED, gWlanKillSt = PEP_NOT_TRIED;
 static BOOLEAN  gWlanPendClr = FALSE, gWlanLowLogged = FALSE;
 static ULONG    gWlanAutoKillNow = 0;
 
-/* ---------------- інтерфейси Qualcomm PEP ---------------- */
+/* ---------------- Qualcomm PEP interfaces ---------------- */
 #define QC_IF_A0E1       0
 #define QC_IF_99F8_D     1
 #define QC_IF_99F8_E     2
-#define QC_IF_PPX        3               /* рівень 2 */
+#define QC_IF_PPX        3               /* level 2 */
 #define QC_IF_N          4
 #define QC_FN_N          8               /* 0: a0e1.f0; 1..3: 99f8 d76c f0..f2; 4..6: 99f8 e76c f0..f2; 7: a1a32ce8.f0 */
 
@@ -185,19 +185,19 @@ C_ASSERT(sizeof(INTERFACE) == 0x20);
 C_ASSERT(sizeof(QC_IF28) == 0x28);
 C_ASSERT(sizeof(QC_IF38) == 0x38);
 
-static ULONG    gQcCtx[QC_IF_N];                 /* Context інтерфейсу = &gQcCtx[i] (щоб бачити, чи його передають) */
+static ULONG    gQcCtx[QC_IF_N];                 /* interface Context = &gQcCtx[i] (to see whether it is passed) */
 static volatile LONG gQcCallN[QC_FN_N], gQcCallIrql[QC_FN_N];
 static volatile LONG gQcQiN = 0, gQcQiOk = 0, gQcQiRej = 0, gQcQiOther = 0, gQcQiOtherLast = 0;
 static volatile LONG gQcRefN = 0, gQcDerefN = 0;
-static UNICODE_STRING gQcSym;                    /* символьне посилання {55beca03} (IoRegisterDeviceInterface) */
+static UNICODE_STRING gQcSym;                    /* symbolic link {55beca03} (IoRegisterDeviceInterface) */
 static BOOLEAN  gQcDiReg = FALSE;
 static volatile LONG gQcDiOn = 0;
 static ULONG    gQcDiN = 0, gQcDiFail = 0;
 static NTSTATUS gQcDiRegSt = PEP_NOT_TRIED, gQcDiSetSt = PEP_NOT_TRIED;
 static ULONG    gQcL2Logged = 0;
 
-/* Спільна заглушка (будь-який IRQL): лічильник, IRQL, аргументи. Нічого не робить із залізом.
- * r2 (рев'ю): пам'ять за аргументами НЕ читаємо взагалі (MmIsAddressValid не захищає від MMIO/device memory). */
+/* Shared stub (any IRQL): counter, IRQL, arguments. Does nothing with the hardware.
+ * r2 (review): memory behind the arguments is NOT read at all (MmIsAddressValid does not protect against MMIO/device memory). */
 static NTSTATUS QcCall(_In_ ULONG Fn, _In_opt_ PVOID A0, _In_opt_ PVOID A1, _In_opt_ PVOID A2)
 {
     KIRQL irql = KeGetCurrentIrql();
@@ -208,7 +208,7 @@ static NTSTATUS QcCall(_In_ ULONG Fn, _In_opt_ PVOID A0, _In_opt_ PVOID A1, _In_
     PepMaxL(&gQcCallIrql[Fn], (LONG)irql);
     PcieRing(QC_EV_CALL, Fn | ((ULONG)n << 16), (ULONG)a0, (ULONG)(a0 >> 32));
     PcieRing(QC_EV_ARGS, (ULONG)a1, (ULONG)(a1 >> 32), (ULONG)(ULONG_PTR)A2);
-    PcieRing(QC_EV_BUF1, 0, 0xFFUL, (ULONG)st);              /* r2: B = 0xFF -- буфер не читається */
+    PcieRing(QC_EV_BUF1, 0, 0xFFUL, (ULONG)st);              /* r2: B = 0xFF -- buffer is not read */
     return st;
 }
 
@@ -226,7 +226,7 @@ static VOID QcDeref(PVOID Ctx) { UNREFERENCED_PARAMETER(Ctx); InterlockedIncreme
 
 static BOOLEAN AdQueryInterface(_In_ PIO_STACK_LOCATION S, _Out_ NTSTATUS *St);   /* pipapep_adsp.h: pepif v2 {5ceceab2} */
 
-/* IRP_MN_QUERY_INTERFACE (PASSIVE). TRUE => оброблено, *St -- статус IRP; FALSE => далі по стеку. */
+/* IRP_MN_QUERY_INTERFACE (PASSIVE). TRUE => handled, *St = IRP status; FALSE => pass down the stack. */
 static BOOLEAN QcQueryInterface(_In_ PIO_STACK_LOCATION S, _Out_ NTSTATUS *St)
 {
     const GUID *g = S->Parameters.QueryInterface.InterfaceType;
@@ -237,7 +237,7 @@ static BOOLEAN QcQueryInterface(_In_ PIO_STACK_LOCATION S, _Out_ NTSTATUS *St)
 #if QC_L2_ALLOWED
     BOOLEAN l2 = (BOOLEAN)(gQcLevelRaw == 2);
 #else
-    BOOLEAN l2 = FALSE;                                      /* .22: {a1a32ce8} не віддаємо ніколи */
+    BOOLEAN l2 = FALSE;                                      /* .22: {a1a32ce8} is never given out */
 #endif
 
     *St = STATUS_NOT_SUPPORTED;
@@ -246,7 +246,7 @@ static BOOLEAN QcQueryInterface(_In_ PIO_STACK_LOCATION S, _Out_ NTSTATUS *St)
     else if (IsEqualGUID(g, &GUID_QC_99F8_D)) idx = QC_IF_99F8_D;
     else if (IsEqualGUID(g, &GUID_QC_99F8_E)) idx = QC_IF_99F8_E;
     else if (IsEqualGUID(g, &GUID_QC_PPX_DDI)) idx = QC_IF_PPX;
-    else if (AdQueryInterface(S, St)) return TRUE;           /* 3.0.0.28: лише AdspMode=3; інакше -- як раніше */
+    else if (AdQueryInterface(S, St)) return TRUE;           /* 3.0.0.28: only AdspMode=3; otherwise as before */
     else {
         *St = STATUS_NOT_SUPPORTED;
         InterlockedIncrement(&gQcQiOther);
@@ -279,15 +279,15 @@ static BOOLEAN QcQueryInterface(_In_ PIO_STACK_LOCATION S, _Out_ NTSTATUS *St)
     } else {
         ((QC_IF28 *)itf)->Fn[0] = QcFn7;
     }
-    QcRef(itf->Context);                                     /* постачальник посилається перед поверненням */
+    QcRef(itf->Context);                                     /* the provider takes a reference before returning */
     InterlockedIncrement(&gQcQiOk);
     *St = STATUS_SUCCESS;
     PcieRing(QC_EV_QI, idx | 0x100UL | ((ULONG)ver << 16), size, (ULONG)STATUS_SUCCESS);
     return TRUE;
 }
 
-/* EvtDeviceWdmIrpPreprocess (IRP_MJ_PNP / IRP_MN_QUERY_INTERFACE), PASSIVE. Призначається завжди (DeviceAdd); рішення --
- * за поточним gQcLevel. Не наш GUID або рівень 0 => як .21 (KMDF передає далі по стеку). */
+/* EvtDeviceWdmIrpPreprocess (IRP_MJ_PNP / IRP_MN_QUERY_INTERFACE), PASSIVE. Always assigned (DeviceAdd); the decision is
+ * by the current gQcLevel. Not our GUID or level 0 => as .21 (KMDF passes it down the stack). */
 static NTSTATUS QcEvtPreprocessPnp(_In_ WDFDEVICE Device, _Inout_ PIRP Irp)
 {
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(Irp);
@@ -304,14 +304,14 @@ static NTSTATUS QcEvtPreprocessPnp(_In_ WDFDEVICE Device, _Inout_ PIRP Irp)
 
 static UCHAR gQcPnpMinors[] = { IRP_MN_QUERY_INTERFACE };
 
-/* PepEvtDeviceAdd, ДО WdfDeviceCreate. */
+/* PepEvtDeviceAdd, BEFORE WdfDeviceCreate. */
 static VOID QcDeviceInit(_Inout_ PWDFDEVICE_INIT DeviceInit)
 {
     (VOID)WdfDeviceInitAssignWdmIrpPreprocessCallback(DeviceInit, QcEvtPreprocessPnp, IRP_MJ_PNP, gQcPnpMinors,
                                                       ARRAYSIZE(gQcPnpMinors));
 }
 
-/* Таймер (PASSIVE): стан {55beca03} за рівнем. Реєстрація -- лише при першому вмиканні; лише після D0Entry. */
+/* Timer (PASSIVE): state of {55beca03} by level. Registration only at first enable; only after D0Entry. */
 static VOID QcDiTick(_In_ WDFDEVICE Dev)
 {
     LONG want = InterlockedCompareExchange(&gQcLevel, 0, 0);
@@ -345,8 +345,8 @@ static VOID QcDiTick(_In_ WDFDEVICE Dev)
 }
 
 #if QC_L2_ALLOWED
-/* Рівень 2 (НЕ компілюється в .22): device interfaces {b923df84} (PnP-сповіщення qcppx) і {a1a32ce8} (QI QCPPX DDI).
- * Лише вмикання; переклад PERST 35 -> 79 прибрано в r2 (потребував читання буфера; запис GPIO79 -- .23+). */
+/* Level 2 (NOT compiled in .22): device interfaces {b923df84} (PnP notification qcppx) and {a1a32ce8} (QI QCPPX DDI).
+ * Enable only; the PERST 35 -> 79 translation was removed in r2 (it needed a buffer read; GPIO79 write is .23+). */
 static UNICODE_STRING gQcSymL2[2];
 static BOOLEAN gQcL2Reg = FALSE;
 static VOID QcDiL2Tick(_In_ WDFDEVICE Dev)
@@ -362,7 +362,7 @@ static VOID QcDiL2Tick(_In_ WDFDEVICE Dev)
 }
 #endif
 
-/* PepEvtD0Exit (D3Final): вимкнути інтерфейс, якщо ввімкнений. */
+/* PepEvtD0Exit (D3Final): disable the interface if enabled. */
 static VOID QcDiOff(VOID)
 {
     if (gQcDiReg && InterlockedCompareExchange(&gQcDiOn, 0, 0) != 0) {
@@ -372,8 +372,8 @@ static VOID QcDiOff(VOID)
     }
 }
 
-/* ---------------- 4a0: GCC/TLMM PCIe0 (лише читання) ---------------- */
-#define QC_PA_GCC52      0x00152000ULL   /* +0x008 голос APCS (біти 0..5 = pcie_0 slv_axi/mstr/cfg/aux/pipe/slv_q2a) */
+/* ---------------- 4a0: GCC/TLMM PCIe0 (read only) ---------------- */
+#define QC_PA_GCC52      0x00152000ULL   /* +0x008 APCS vote (bits 0..5 = pcie_0 slv_axi/mstr/cfg/aux/pipe/slv_q2a) */
 #define QC_PA_GCC6B      0x0016B000ULL   /* +0x004 PCIE_0_GDSCR, +0x010 slv_q2a, +0x014 slv_axi, +0x01C mstr_axi,
                                           * +0x024 cfg_ahb, +0x028 aux, +0x02C pipe (gcc-sm8250.c halt_reg) */
 #define QC_PA_GCC6F      0x0016F000ULL   /* +0x004 pcie_phy_aux, +0x02C pcie0_phy_refgen */
@@ -436,7 +436,7 @@ static VOID PcieSample(_Out_ PCIE_SNAP *s)
     s->Vote = Se6Rd(gPcieMap[0], 0x008);
 }
 
-/* Таймер (PASSIVE). Лише Pcie4a0S != 0, раз на N тіків. Зміни DWORD 2..20 => PCIE_CHG (до 8 подій за знімок). */
+/* Timer (PASSIVE). Only Pcie4a0S != 0, once per N ticks. DWORD 2..20 changes => PCIE_CHG (up to 8 events per snapshot). */
 static VOID PcieTick(VOID)
 {
     PCIE_SNAP s;
@@ -476,7 +476,7 @@ static VOID PcieTick(VOID)
     }
 }
 
-/* ---------------- Uar7_Ring: знімки GENI SE6 (лише під клоком) ---------------- */
+/* ---------------- Uar7_Ring: GENI SE6 snapshots (under clock only) ---------------- */
 #define UAR7_RING_N      32
 #define UAR7_RING_MAGIC  0x37524155UL    /* "UAR7" */
 #define SE6_O_MCMD0      0x600           /* geni-se.h SE_GENI_M_CMD0 */
@@ -484,22 +484,22 @@ static VOID PcieTick(VOID)
 #define SE6_O_SCMD0      0x630           /* SE_GENI_S_CMD0 */
 #define SE6_O_SIRQ       0x640           /* SE_GENI_S_IRQ_STATUS */
 #define SE6_O_TXFS       0x800           /* SE_GENI_TX_FIFO_STATUS */
-#define SE6_O_RXFS       0x804           /* SE_GENI_RX_FIFO_STATUS (НЕ 0x780 RX_FIFOn -- читання вийняло б байт) */
-#define SE6_O_IOS        0x908           /* SE_GENI_IOS: біт1 IO2_DATA_IN (CTS), біт0 RX_DATA_IN */
-#define SE6_O_RFR        0x2AC           /* SE_UART_MANUAL_RFR (qcom_geni_serial.c): біт31 EN, біт1 NOT_READY (RTS) */
-typedef struct _UAR7_REC {               /* 48 байт */
+#define SE6_O_RXFS       0x804           /* SE_GENI_RX_FIFO_STATUS (NOT 0x780 RX_FIFOn -- reading would take a byte) */
+#define SE6_O_IOS        0x908           /* SE_GENI_IOS: bit1 IO2_DATA_IN (CTS), bit0 RX_DATA_IN */
+#define SE6_O_RFR        0x2AC           /* SE_UART_MANUAL_RFR (qcom_geni_serial.c): bit31 EN, bit1 NOT_READY (RTS) */
+typedef struct _UAR7_REC {               /* 48 bytes */
     ULONG Seq, Ms;                       /* Seq 1..; Ms -- KeQueryInterruptTime/10000 */
-    ULONG Why;                           /* SE6_WHY_* | Skip << 8; 0 => регістри SE прочитано */
-    ULONG Status, Ios, Rfr, MCmd0, MIrq, SCmd0, SIrq, TxFifo, RxFifo;   /* 0xFFFFFFFF -- не читали */
+    ULONG Why;                           /* SE6_WHY_* | Skip << 8; 0 => SE registers read */
+    ULONG Status, Ios, Rfr, MCmd0, MIrq, SCmd0, SIrq, TxFifo, RxFifo;   /* 0xFFFFFFFF -- not read */
 } UAR7_REC;
-typedef struct _UAR7_RING {              /* REG_BINARY Uar7_Ring = 16 + 32 x 48 = 1552 байти */
+typedef struct _UAR7_RING {              /* REG_BINARY Uar7_Ring = 16 + 32 x 48 = 1552 bytes */
     ULONG Magic, Layout, Seq, Rsv;
     UAR7_REC R[UAR7_RING_N];
 } UAR7_RING;
 C_ASSERT(sizeof(UAR7_REC) == 48);
 C_ASSERT(sizeof(UAR7_RING) == 16 + UAR7_RING_N * 48);
-static UAR7_RING gUar7Ring;                      /* живе (пише лише таймер), копіюється під gQcLock */
-static UAR7_RING gUar7Snap;                      /* лише під gFlushLock */
+static UAR7_RING gUar7Ring;                      /* live (written only by the timer), copied under gQcLock */
+static UAR7_RING gUar7Snap;                      /* only under gFlushLock */
 static UAR7_REC gUar7Last;
 static ULONG    gUar7Flushed = 0, gUar7N = 0, gUar7SkipN = 0, gUar7RecN = 0;
 
@@ -511,7 +511,7 @@ static VOID Uar7Tick(VOID)
 
     if (gUar7SnapS == 0 || gSe6On == 0 || (gTick % gUar7SnapS) != 0) return;
     RtlFillMemory(&r, sizeof(r), 0xFF);
-    KeAcquireSpinLock(&gSe6Lock, &old);                      /* клок SE6 не зміниться посеред читання */
+    KeAcquireSpinLock(&gSe6Lock, &old);                      /* the SE6 clock will not change in the middle of a read */
     Se6Snap(&s);
     r.Why = (s.Why & 0xFFUL) | ((s.Skip & 0xFFUL) << 8);
     if (s.Why == 0 && s.Skip == 0 && gSe6.Se != NULL) {
@@ -531,7 +531,7 @@ static VOID Uar7Tick(VOID)
     r.Ms = PepNowMs();
     if (gUar7RecN != 0 && RtlCompareMemory(&r.Why, &gUar7Last.Why, sizeof(r) - 2 * sizeof(ULONG)) ==
                               sizeof(r) - 2 * sizeof(ULONG) && r.Ms - gUar7Last.Ms < 60000UL) {
-        return;                                              /* без змін і < 60 с від останнього запису */
+        return;                                              /* no changes and < 60 s since the last write */
     }
     gUar7RecN++;
     r.Seq = gUar7RecN;
@@ -551,9 +551,9 @@ static VOID RpReadLive(_In_ WDFKEY Key);                     /* 3.0.0.25: pipape
 static VOID RpShutdown(VOID);
 static VOID AdShutdown(VOID);                            /* pipapep_adsp.h */
 
-/* ---------------- параметри ---------------- */
+/* ---------------- parameters ---------------- */
 
-/* Спільне читання (DriverEntry і таймер). Значення немає => типове. */
+/* Shared read (DriverEntry and timer). Absent value => default. */
 static VOID QcReadLive(_In_ WDFKEY Key)
 {
     DECLARE_CONST_UNICODE_STRING(nWlan, L"WlanEnMode");
@@ -577,7 +577,7 @@ static VOID QcReadLive(_In_ WDFKEY Key)
     prevEff = (ULONG)InterlockedExchange(&gQcLevel, (LONG)eff);
     if (raw != gQcLevelRaw || eff != prevEff) {
         PcieRing(QC_EV_LEVEL, raw, eff, prevEff);
-        gQcDiFail = 0;                                       /* нова спроба після зміни */
+        gQcDiFail = 0;                                       /* new attempt after a change */
     }
     if (raw == 2 && gQcLevelRaw != 2) {
         gQcL2Logged++;
@@ -591,7 +591,7 @@ static VOID QcReadLive(_In_ WDFKEY Key)
     prodMin = (NT_SUCCESS(WdfRegistryQueryULong(Key, &nProdMin, &v)) && v >= 1 && v <= 60) ? v : 10UL;
     if (prod != (ULONG)gProd || prodMin != gProdFlushMin) {
         PcieRing(QC_EV_PROD, prod, prodMin, (ULONG)gProd);
-        InterlockedExchange(&gFlushNow, 1);                  /* зафіксувати зміну профілю одразу */
+        InterlockedExchange(&gFlushNow, 1);                  /* record the profile change at once */
     }
     gProdFlushMin = prodMin;
     InterlockedExchange(&gProd, (LONG)prod);
@@ -607,9 +607,9 @@ static VOID QcReadLive(_In_ WDFKEY Key)
     v = 0;
     v = NT_SUCCESS(WdfRegistryQueryULong(Key, &nWait, &v)) ? v : 0UL;
 #if SE6_WAIT_ALLOWED
-    gSe6WaitMs = (v > 60000) ? 60000UL : v;                  /* pipapep_se6.h; DriverEntry читає Se6ReadParameters */
+    gSe6WaitMs = (v > 60000) ? 60000UL : v;                  /* pipapep_se6.h; DriverEntry reads Se6ReadParameters */
 #else
-    gSe6WaitMs = 0;                                          /* r2: очікування вимкнене при компіляції */
+    gSe6WaitMs = 0;                                          /* r2: wait disabled at compile time */
 #endif
 }
 
@@ -623,7 +623,7 @@ static VOID QcReadParameters(_In_ WDFKEY Key)
     QcReadLive(Key);
 }
 
-/* DriverEntry після Se6Entry. Авто-kill WLAN_EN: попередній бут застосував WLAN_EN і не дожив 30 с. */
+/* DriverEntry after Se6Entry. WLAN_EN auto-kill: the previous boot applied WLAN_EN and did not survive 30 s. */
 static VOID QcEntry(VOID)
 {
     ULONG z = 0, one = 1;
@@ -640,7 +640,7 @@ static VOID QcEntry(VOID)
     InterlockedExchange(&gFlushNow, 1);
 }
 
-/* IRP_MJ_SHUTDOWN (PepEvtShutdown, PASSIVE): чисте вимкнення до 30 с після WLAN_EN -- не причина для авто-kill. */
+/* IRP_MJ_SHUTDOWN (PepEvtShutdown, PASSIVE): clean shutdown within 30 s of WLAN_EN is not a reason for auto-kill. */
 static VOID QcShutdown(VOID)
 {
     ULONG z = 0;
@@ -648,11 +648,11 @@ static VOID QcShutdown(VOID)
         gWlanPendClrSt = PepParamPut(L"WlanEn_Pend", REG_DWORD, &z, sizeof(z));
         if (NT_SUCCESS(gWlanPendClrSt)) gWlanPendClr = TRUE;
     }
-    RpShutdown();                                            /* 3.0.0.25: Rpmh_Pend=0 при чистому вимкненні */
-    AdShutdown();                                            /* 3.0.0.28: засувка, Adsp_Pend=0; заліза не чіпає */
+    RpShutdown();                                            /* 3.0.0.25: Rpmh_Pend=0 on clean shutdown */
+    AdShutdown();                                            /* 3.0.0.28: latch, Adsp_Pend=0; does not touch the hardware */
 }
 
-/* Таймер (PASSIVE). */
+/* Timer (PASSIVE). */
 static VOID WlanEnTick(VOID)
 {
     ULONG z = 0, one = 1, ctl0, io0, ctl1, io1, code;
@@ -667,7 +667,7 @@ static VOID WlanEnTick(VOID)
     if (gWlanEnModeRaw != 1) {
         if (gWlanApplied != 0) {
             gWlanWhy = 3;
-            if (!gWlanLowLogged) {                           /* 1 -> 0: НЕ опускаємо, лише подія (раз на перехід) */
+            if (!gWlanLowLogged) {                           /* 1 -> 0: do NOT lower, event only (once per transition) */
                 gWlanLowLogged = TRUE;
                 PcieRing(QC_EV_WLEN, WLEN_IGN_LOW, gWlanEnModeRaw, 0);
                 InterlockedExchange(&gFlushNow, 1);
@@ -680,9 +680,9 @@ static VOID WlanEnTick(VOID)
     gWlanLowLogged = FALSE;
     if (gWlanApplied != 0) {
         gWlanWhy = 0;
-        return;                                              /* раз на бут */
+        return;                                              /* once per boot */
     }
-    if (gWlanKillPar != 0 || gWlanAutoKillNow != 0) {        /* r2 (рев'ю): і авто-kill цього буту */
+    if (gWlanKillPar != 0 || gWlanAutoKillNow != 0) {        /* r2 (review): and this boot's auto-kill too */
         gWlanWhy = 2;
         return;
     }
@@ -693,21 +693,21 @@ static VOID WlanEnTick(VOID)
             return;
         }
     }
-    st = PepParamPut(L"WlanEn_Pend", REG_DWORD, &one, sizeof(one));   /* з ZwFlushKey; до smss -- помилка, повтор */
+    st = PepParamPut(L"WlanEn_Pend", REG_DWORD, &one, sizeof(one));   /* with ZwFlushKey; before smss -- error, retry */
     gWlanPendSt = st;
     if (!NT_SUCCESS(st)) {
         gWlanPendFailN++;
         gWlanWhy = 6;
         return;
     }
-    KeAcquireSpinLock(&gSe6Lock, &old);                      /* той самий лок, що й записи SE6 у TLMM/GCC */
+    KeAcquireSpinLock(&gSe6Lock, &old);                      /* the same lock as SE6 writes to TLMM/GCC */
     ctl0 = Se6Rd(gWlanPin, 0x0);
     io0 = Se6Rd(gWlanPin, 0x4);
     if ((ctl0 & 0x3FFUL) == QC_WLEN_CFG && (io0 & QC_TLMM_OUT) != 0) {
         code = WLEN_ALREADY;
     } else {
-        Se6Wr(gWlanPin, 0x4, QC_TLMM_OUT);                   /* спершу OUT=1 ... */
-        Se6Wr(gWlanPin, 0x0, QC_WLEN_CFG);                   /* ... потім OE: без low-імпульсу */
+        Se6Wr(gWlanPin, 0x4, QC_TLMM_OUT);                   /* OUT=1 first ... */
+        Se6Wr(gWlanPin, 0x0, QC_WLEN_CFG);                   /* ... then OE: no low pulse */
         code = WLEN_WROTE;
     }
     ctl1 = Se6Rd(gWlanPin, 0x0);
@@ -726,7 +726,7 @@ static VOID WlanEnTick(VOID)
     InterlockedExchange(&gFlushNow, 1);
 }
 
-/* PepEvtTimer, після Se6Tick (PASSIVE). */
+/* PepEvtTimer, after Se6Tick (PASSIVE). */
 static VOID QcTick(_In_ WDFDEVICE Dev)
 {
     WDFKEY key;
@@ -749,7 +749,7 @@ static VOID QcTick(_In_ WDFDEVICE Dev)
     Uar7Tick();
 }
 
-/* PepFlushLocked (під gFlushLock, PASSIVE). */
+/* PepFlushLocked (under gFlushLock, PASSIVE). */
 static VOID QcFlush(_In_ WDFKEY Key)
 {
     ULONG n[QC_FN_N], q[QC_FN_N], i;

@@ -1,48 +1,48 @@
 // SPDX-License-Identifier: MIT
 /*
- * pipapep_adsp.h -- 3.0.0.30, модуль 4 «ADSP rails»: AOP QMP load_state adsp on/off і голоси RPMh LCX/LMX (бут C плану звуку S1,
- * сервіс pepif v2 для pipadsp у буті E). NOTES §10.28. Включається ОДИН раз у pipapep.c після pipapep_epss.h. Чиста логіка --
- * pepadsp.h (хост-модель test/adspsim.c, мутанти test/adspmut.py). Нових потоків і таймерів немає: таймер pipapep (1 с, PASSIVE)
- * і потік викликача pepif; серіалізація -- KMUTEX gAdMx.
+ * pipapep_adsp.h -- 3.0.0.30, module 4 "ADSP rails": AOP QMP load_state adsp on/off and RPMh votes LCX/LMX (boot C of the sound plan,
+ * the service pepif v2 for pipadsp in boot E). Included ONCE in pipapep.c after pipapep_epss.h. The pure logic is
+ * pepadsp.h (host model test/adspsim.c, mutants test/adspmut.py). No new threads or timers: the pipapep timer (1 s, PASSIVE)
+ * and the thread of the pepif caller; serialised by KMUTEX gAdMx.
  *
- * Збірка (макроси компілятора; значень ключів у git НЕМАЄ):
- *   ADSP_WR_ALLOWED 0 (типово, звичайна збірка) -- у коді модуля НЕМАЄ функції запису (AdIoWr / WRITE_REGISTER_ULONG), відображення
- *     PAGE_READWRITE, відображення IPCC і тіла AdArm: усе це стоїть під #if ADSP_WR_ALLOWED. PA_IO.Wr = NULL, тож навіть помилка
- *     логіки з Live = 1 дала б PA_E_IO, а не запис. Режими 2 і 3 діють як 1 / без pepif.
- *   ADSP_WR_ALLOWED 1 -- лише окрема збірка після рев'ю, разом з ключем ззовні: -DADSP_TEST_KEY=0x... (бут C, режим 2) і / або
- *     -DADSP_SVC_KEY=0x... (бут E, режим 3). Ключ, якого не задано, дорівнює 0 => свого режиму запису в цій збірці немає (збірка
- *     бута C не може стати сервісом pepif). Без жодного ключа збірка з 1 не компілюється (#error).
+ * Build (compiler macros; key values are NOT in git):
+ *   ADSP_WR_ALLOWED 0 (default, ordinary build) -- the module has NO write function (AdIoWr / WRITE_REGISTER_ULONG), no mapping
+ *     PAGE_READWRITE, no mapping of the IPCC and no body of AdArm: all of it is under #if ADSP_WR_ALLOWED. PA_IO.Wr = NULL, so even a logic
+ *     error with Live = 1 would give PA_E_IO and not a write. Modes 2 and 3 act as 1 / without pepif.
+ *   ADSP_WR_ALLOWED 1 -- only a separate build after a review, with a key from outside: -DADSP_TEST_KEY (boot C, mode 2) and / or
+ *     -DADSP_SVC_KEY=0x... (boot E, mode 3). A key that is not given is 0 => that write mode does not exist in the build (a build
+ *     for boot C cannot become the pepif service). A build with 1 and no key at all does not compile (#error).
  *
- *   Services\pipapep\Parameters\AdspMode (REG_DWORD, типово 0; читається ЛИШЕ в DriverEntry -- наживо режим не міняється, план §5):
- *     0 -- вимкнено: жодного відображення, MMIO, пулу, значень Adsp_*; pepif не віддається.
- *     1 -- dry, раз на бут, не раніше AD_DELAY_MS: відображення ЛИШЕ на читання (cmd-db, MSGRAM, сторінка RSC; IPCC не
- *          відображається), lcx.lvl/lmx.lvl з cmd-db, DRV_ID, стан каналу QMP, стан TCS0, план записів => Adsp_Dry.
- *     2 -- самоперевірка бута C: dry як у 1; реальні дії ЛИШЕ якщо збірка з ADSP_WR_ALLOWED 1 і ADSP_TEST_KEY != 0, AdspTestKey =
- *          ADSP_TEST_KEY (одноразовий: драйвер пише 0 з ZwFlushKey ДО першої дії) і dry чистий: повний handshake QMP, load_state
- *          on -> 10 с -> load_state off (у C немає Pin / Hold, тож off шлеться завжди), голос top/top -> 10 с -> Drop (обидві
- *          рейки в 0). Інакше діє як 1 (Adsp_Why 8 / 9 / 10).
- *     3 -- сервіс pepif v2 {5ceceab2-...} для pipadsp: віддається лише якщо збірка з ADSP_WR_ALLOWED 1 і ADSP_SVC_KEY != 0 і
- *          AdspSvcKey = ADSP_SVC_KEY (одноразовий так само); dry і RW-відображення -- при першому виклику.
- *     інше -- відмова (Adsp_Why = 4).
- *   AdspUpOk = 1 -- дозволити канал, де всі слова стану вже UP (без handshake). Типово 0: такий канал = відмова.
- *   Пише драйвер: Adsp_Pend (маркер), Adsp_AutoKill (1 => модуль не діє, доки людина не поставить 0), Adsp_Fails.
+ *   Services\pipapep\Parameters\AdspMode (REG_DWORD, default 0; read ONLY in DriverEntry -- the mode does not change at run time):
+ *     0 -- off: no mapping, MMIO, pool or Adsp_* values; pepif is not offered.
+ *     1 -- dry, once per boot, not before AD_DELAY_MS: maps ONLY for reading (cmd-db, MSGRAM, the RSC page; the IPCC is not
+ *          mapped), lcx.lvl/lmx.lvl from cmd-db, DRV_ID, state of the QMP channel, state of TCS0, plan of the writes => Adsp_Dry.
+ *     2 -- self test of boot C: dry as in 1; real actions ONLY if the build has ADSP_WR_ALLOWED 1 and ADSP_TEST_KEY != 0, AdspTestKey =
+ *          ADSP_TEST_KEY (single use: the driver writes 0 with ZwFlushKey BEFORE the first action) and dry is clean: full QMP handshake, load_state
+ *          on -> 10 s -> load_state off (C has no Pin / Hold, so off is always sent), vote top/top -> 10 s -> Drop (both
+ *          rails to 0). Otherwise it acts as 1 (Adsp_Why 8 / 9 / 10).
+ *     3 -- the service pepif v2 {5ceceab2-...} for pipadsp: offered only if the build has ADSP_WR_ALLOWED 1 and ADSP_SVC_KEY != 0 and
+ *          AdspSvcKey = ADSP_SVC_KEY (single use as well); dry and the RW mapping happen at the first call.
+ *     other -- refused (Adsp_Why = 4).
+ *   AdspUpOk = 1 -- allow a channel whose state words are all UP already (no handshake). Default 0: such a channel = refusal.
+ *   The driver writes: Adsp_Pend (marker), Adsp_AutoKill (1 => the module does nothing until a person sets 0), Adsp_Fails.
  *
- * Запобіжник: Adsp_Pend = 1 з ZwFlushKey ДО першого відображення; 0 -- через AD_CONFIRM_MS після dry, через AD_PEND_WR_MS після
- * останнього реального запису або при чистому вимкненні. Старт з Adsp_Pend != 0 => Adsp_AutoKill = 1, Adsp_Fails + 1.
- * Озброєння (AdArm) без маркера на диску неможливе: якщо його вже знято, він ставиться знову до стирання ключа; не записався --
- * дії немає (Adsp_Why 5). Маркер -- єдиний захист від SError / abort шини на ARM64: SEH (__try) їх не ловить, буде bugcheck.
- * Засувка помилки (Err*) => AutoKill одразу; сам AutoKill заліза НЕ чіпає.
- * Зняття: Drop і load_state off -- окремі операції; автозняття (обидві) лише на D0Exit і FailSafe і лише для клієнтів без
- * Pin/Hold. IRP_MJ_SHUTDOWN заліза не чіпає. Один ризиковий модуль на бут: з RpmhMode != 0 або EpssMode != 0 модуль чекає.
- * Зупинка (gAdStop) ставиться лише під gAdMx і до ребуту не знімається. Кожне рішення ДІЯТИ (dry, самоперевірка, зняття маркера,
- * виклик pepif) перевіряє gAdStop під gAdMx; читання без замка дозволене лише для відмови (TRUE уже не стане FALSE).
- * Адреси: лише вікна pepadsp.h (білий список PaWlOk). SEND_ID IPCC пише тільки цей модуль.
+ * Safety: Adsp_Pend = 1 with ZwFlushKey BEFORE the first mapping; 0 -- AD_CONFIRM_MS after dry, AD_PEND_WR_MS after the
+ * last real write, or at a clean shutdown. A start with Adsp_Pend != 0 => Adsp_AutoKill = 1, Adsp_Fails + 1.
+ * Arming (AdArm) without a marker on the disk is impossible: if it was already removed, it is set again before the key is erased; not written --
+ * no action (Adsp_Why 5). The marker is the only protection against an SError / bus abort on ARM64: SEH (__try) does not catch them, it is a bugcheck.
+ * An error latch (Err*) => AutoKill at once; AutoKill itself does NOT touch the hardware.
+ * Release: Drop and load_state off are separate operations; the automatic release (both) only on D0Exit and FailSafe and only for clients without
+ * Pin/Hold. IRP_MJ_SHUTDOWN does not touch the hardware. One risky module per boot: with RpmhMode != 0 or EpssMode != 0 this one waits.
+ * Stop (gAdStop) is set only under gAdMx and stays until the reboot. Every decision TO ACT (dry, self test, removing the marker,
+ * a pepif call) checks gAdStop under gAdMx; reading without the lock is allowed only to refuse (TRUE never becomes FALSE again).
+ * Addresses: only the windows of pepadsp.h (whitelist PaWlOk). Only this module writes SEND_ID of the IPCC.
  *
- * 3.0.0.30 (гілка pep-mod-30, план pipadsp 0.3 Р1, NOTES §10.30): транспорт pepif. pipadsp шукає стек pipapep через
- *   IoGetDeviceInterfaces({5ceceab2-...}) і шле IRP_MN_QUERY_INTERFACE на вершину стека (AdQueryInterface -- без змін). Device
- *   interface реєструє AdDeviceAdd (PepEvtDeviceAdd, після WdfDeviceCreate) ЛИШЕ у збірці бута E (ADSP_WR_ALLOWED 1 і ADSP_SVC_KEY
- *   != 0; у типовій збірці і збірці бута C цього коду немає -- cc -E) і ЛИШЕ з AdspMode 3, правильним AdspSvcKey і без kill. Інакше
- *   інтерфейсу немає => pipadsp: STATUS_NOT_FOUND => ворота PEPIF, жодної дії. Поза AdspMode 3 модуль поводиться як у 3.0.0.29.
+ * 3.0.0.30: how pepif is reached. pipadsp finds the pipapep stack through
+ *   IoGetDeviceInterfaces({5ceceab2-...}) and sends IRP_MN_QUERY_INTERFACE to its top (AdQueryInterface -- unchanged). The device
+ *   interface is registered by AdDeviceAdd (PepEvtDeviceAdd, after WdfDeviceCreate) ONLY in the build of boot E (ADSP_WR_ALLOWED 1 and ADSP_SVC_KEY
+ *   != 0; the default build and the build of boot C do not have this code -- cc -E) and ONLY with AdspMode 3, the right AdspSvcKey and no kill. Otherwise
+ *   there is no interface => pipadsp: STATUS_NOT_FOUND => gate PEPIF, no action. Outside AdspMode 3 the module behaves as in 3.0.0.29.
  */
 #ifndef PIPAPEP_ADSP_H
 #define PIPAPEP_ADSP_H
@@ -50,10 +50,10 @@
 #include "pepadsp.h"
 
 #ifndef ADSP_WR_ALLOWED
-#define ADSP_WR_ALLOWED  0               /* 1 -- лише окрема збірка бута C / E після рев'ю */
+#define ADSP_WR_ALLOWED  0               /* 1 -- only a separate build for boot C / E after a review */
 #endif
-/* Ключі -- лише ззовні (-DADSP_TEST_KEY=0x... / -DADSP_SVC_KEY=0x...: випадкове число з BUILD-INFO збірки, у git його немає).
- * Не задано => 0 => цього режиму запису в збірці немає. Типових «відомих» ключів у коді немає. */
+/* Keys -- only from outside (-DADSP_TEST_KEY=0x... / -DADSP_SVC_KEY=0x...: a random number, not in git).
+ * Not given => 0 => the build does not have that write mode. There are no default "known" keys any more (until .28: 'AS2C' / 'AS3E'). */
 #ifndef ADSP_TEST_KEY
 #define ADSP_TEST_KEY    0
 #endif
@@ -61,35 +61,35 @@
 #define ADSP_SVC_KEY     0
 #endif
 #if ADSP_WR_ALLOWED && (ADSP_TEST_KEY) == 0 && (ADSP_SVC_KEY) == 0
-#error "ADSP_WR_ALLOWED 1 needs a random non-zero ADSP_TEST_KEY or ADSP_SVC_KEY passed from outside git (NOTES 10.28.8)"
+#error "ADSP_WR_ALLOWED 1 needs a random non-zero ADSP_TEST_KEY or ADSP_SVC_KEY passed from outside git"
 #endif
 
-#define AD_DELAY_MS      120000UL        /* dry -- не раніше, від DriverEntry */
-#define AD_CONFIRM_MS    60000UL         /* після dry без реальних записів => Adsp_Pend = 0 */
-#define AD_PEND_WR_MS    300000UL        /* після останнього реального запису (design §3.5) */
-#define AD_HOLD_MS       10000UL         /* самоперевірка: on -> 10 с -> off; голос -> 10 с -> Drop */
+#define AD_DELAY_MS      120000UL        /* dry -- not earlier than this, from DriverEntry */
+#define AD_CONFIRM_MS    60000UL         /* after dry without real writes => Adsp_Pend = 0 */
+#define AD_PEND_WR_MS    300000UL        /* after the last real write */
+#define AD_HOLD_MS       10000UL         /* self test: on -> 10 s -> off; vote -> 10 s -> Drop */
 #define AD_TAG           'dsAP'
 #define AD_FS_POWER      (FS_D0EXIT | FS_SYSSTATE | FS_UNLOAD | FS_SPIN)
 
 #define AD_W_OFF         1UL
 #define AD_W_KILL        2UL
 #define AD_W_WAIT        3UL
-#define AD_W_MODE        4UL             /* невідомий AdspMode */
-#define AD_W_PEND        5UL             /* Adsp_Pend не записався на диск */
-#define AD_W_DRY         6UL             /* dry зроблено; результат -- Adsp_Dry */
-#define AD_W_ONE         7UL             /* діє інший ризиковий модуль (RpmhMode / EpssMode) */
-#define AD_W_NOWR        8UL             /* режим 2/3 без ADSP_WR_ALLOWED або без ключа: лише dry */
-#define AD_W_DIRTY       9UL             /* dry не чистий: реальних дій немає */
-#define AD_W_KEY         10UL            /* ключ не вдалося стерти з диска */
-#define AD_W_MAP         11UL            /* відображення / пул / RAM */
-#define AD_W_T_ON        12UL            /* самоперевірка: load_state on надіслано, тримаємо */
-#define AD_W_T_VOTE      13UL            /* самоперевірка: голос top/top стоїть, тримаємо */
-#define AD_W_T_PASS      14UL            /* самоперевірка пройшла повністю */
-#define AD_W_ERR         15UL            /* засувка помилки => AutoKill */
-#define AD_W_SVC         16UL            /* сервіс pepif озброєний */
-#define AD_W_STOP        17UL            /* D0Exit / вимкнення / FailSafe: до ребуту нових дій немає */
+#define AD_W_MODE        4UL             /* unknown AdspMode */
+#define AD_W_PEND        5UL             /* Adsp_Pend was not written to the disk */
+#define AD_W_DRY         6UL             /* dry done; the result is Adsp_Dry */
+#define AD_W_ONE         7UL             /* another risky module is active (RpmhMode / EpssMode) */
+#define AD_W_NOWR        8UL             /* mode 2/3 without ADSP_WR_ALLOWED or without a key: dry only */
+#define AD_W_DIRTY       9UL             /* dry is not clean: no real actions */
+#define AD_W_KEY         10UL            /* the key could not be erased from the disk */
+#define AD_W_MAP         11UL            /* mapping / pool / RAM */
+#define AD_W_T_ON        12UL            /* self test: load_state on was sent, holding */
+#define AD_W_T_VOTE      13UL            /* self test: vote top/top is set, holding */
+#define AD_W_T_PASS      14UL            /* self test passed completely */
+#define AD_W_ERR         15UL            /* error latch => AutoKill */
+#define AD_W_SVC         16UL            /* the pepif service is armed */
+#define AD_W_STOP        17UL            /* D0Exit / shutdown / FailSafe: no new actions until the reboot */
 
-/* Контракт pepif v2: ТОЙ САМИЙ текст у pipadsp/pipadsp_pepif.h (гілка pipadsp). */
+/* Contract pepif v2: the SAME text is in pipadsp/pipadsp_pepif.h. */
 static const GUID GUID_PIPADSP_PEPIF = { 0x5ceceab2, 0xbfcb, 0x4dd7, { 0x90, 0x05, 0x4c, 0xd6, 0x1c, 0x20, 0x06, 0x93 } };
 #define AD_PEPIF_VERSION 2
 typedef struct _AD_PEPIF {
@@ -105,7 +105,7 @@ typedef struct _AD_PEPIF {
 } AD_PEPIF;
 C_ASSERT(sizeof(AD_PEPIF) == 64);
 
-typedef struct _AD_SCR {                 /* тимчасовий пул для RpDbScan */
+typedef struct _AD_SCR {                 /* temporary pool for RpDbScan */
     unsigned int Hdr[RPDB_HDR_BYTES / 4];
     RPDB_REC Rec[RPDB_REC_MAX];
 } AD_SCR;
@@ -117,17 +117,17 @@ static BOOLEAN  gAdEver = FALSE, gAdKillNow = FALSE, gAdDryDone = FALSE, gAdLive
 static BOOLEAN  gAdStop = FALSE, gAdDropped = FALSE, gAdMxOk = FALSE;
 static NTSTATUS gAdPendSt = PEP_NOT_TRIED, gAdClrSt = PEP_NOT_TRIED, gAdKillSt = PEP_NOT_TRIED, gAdKeySt = PEP_NOT_TRIED;
 static volatile LONG gAdDirty = 0;
-static volatile ULONG *gAdMap[PA_W_N];   /* база вікна (зсув 0); TCS і RSC -- одна сторінка */
-static PVOID    gAdPage[3];              /* MSGRAM, RSC, IPCC: що саме відображено (для unmap) */
+static volatile ULONG *gAdMap[PA_W_N];   /* base of the window (offset 0); TCS and RSC are one page */
+static PVOID    gAdPage[3];              /* MSGRAM, RSC, IPCC: what exactly is mapped (for the unmap) */
 static PA_ST    gAdDry, gAd;
 static KMUTEX   gAdMx;
-static int      gAdCtx;                  /* Context інтерфейсу */
+static int      gAdCtx;                  /* Context of the interface */
 
-/* 3.0.0.30: збірка бута E -- єдина, де є device interface pepif (і значення Adsp_DiSt). */
+/* 3.0.0.30: the build of boot E -- the only one with the device interface pepif (and the value Adsp_DiSt). */
 #define AD_SVC_BUILD     (ADSP_WR_ALLOWED && (ADSP_SVC_KEY) != 0)
 #if AD_SVC_BUILD
-#define AD_DI_OTHER      ((NTSTATUS)0xE0300001L)  /* Adsp_DiSt: інтерфейс не створено, бо діє інший ризиковий модуль (EpssMode / RpmhMode != 0); не NTSTATUS системи */
-static NTSTATUS gAdDiSt = PEP_NOT_TRIED;  /* WdfDeviceCreateDeviceInterface {5ceceab2}; PEP_NOT_TRIED -- не кликали */
+#define AD_DI_OTHER      ((NTSTATUS)0xE0300001L)  /* Adsp_DiSt: interface not made because another risky module is active (EpssMode / RpmhMode != 0); not an NTSTATUS of the system */
+static NTSTATUS gAdDiSt = PEP_NOT_TRIED;  /* WdfDeviceCreateDeviceInterface {5ceceab2}; PEP_NOT_TRIED -- was not called */
 #endif
 
 static VOID AdTouch(VOID)
@@ -154,8 +154,8 @@ static VOID AdUnlock(VOID)
     if (gAdMxOk) (VOID)KeReleaseMutex(&gAdMx, FALSE);
 }
 
-/* Чи може ця збірка з цими параметрами взагалі писати (режим 2 -- ключ тесту, режим 3 -- ключ сервісу). Ключ збірки 0 (не
- * задано) => гілки режиму немає: значення 0 у реєстрі (або відсутнє) ніколи не збігається з ключем. */
+/* Whether this build with these parameters can write at all (mode 2 -- the test key, mode 3 -- the service key). Build key 0 (not
+ * given) => the branch of the mode does not exist: 0 (or nothing) in the registry never matches the key. */
 static BOOLEAN AdCanWrite(VOID)
 {
 #if ADSP_WR_ALLOWED
@@ -169,7 +169,7 @@ static BOOLEAN AdCanWrite(VOID)
     return FALSE;
 }
 
-/* ---------------- параметри, авто-kill ---------------- */
+/* ---------------- parameters, auto kill ---------------- */
 static VOID AdReadParameters(_In_ WDFKEY Key)
 {
     DECLARE_CONST_UNICODE_STRING(nMode, L"AdspMode");
@@ -188,7 +188,7 @@ static VOID AdReadParameters(_In_ WDFKEY Key)
     }
     v = 0;
     gAdMode = NT_SUCCESS(WdfRegistryQueryULong(Key, &nMode, &v)) ? v : 0UL;
-    if (gAdMode == 0) return;                                /* вимкнено: більше нічого не читаємо */
+    if (gAdMode == 0) return;                                /* off: nothing more is read */
     v = 0;
     gAdKillPar = NT_SUCCESS(WdfRegistryQueryULong(Key, &nKill, &v)) ? v : 0UL;
     v = 0;
@@ -199,7 +199,7 @@ static VOID AdReadParameters(_In_ WDFKEY Key)
     gAdUpOk = (NT_SUCCESS(WdfRegistryQueryULong(Key, &nUp, &v)) && v == 1) ? 1UL : 0UL;
 }
 
-/* Adsp_Pend знімаємо ОСТАННІМ і лише коли Adsp_AutoKill записався. Заліза не чіпає (і під піном теж). */
+/* Adsp_Pend is removed LAST and only once Adsp_AutoKill was written. Does not touch the hardware (pinned or not). */
 static VOID AdKill(_In_ BOOLEAN Entry)
 {
     ULONG z = 0, one = 1;
@@ -217,7 +217,7 @@ static VOID AdKill(_In_ BOOLEAN Entry)
     AdTouch();
 }
 
-/* DriverEntry після EpsEntry: без MMIO. */
+/* DriverEntry after EpsEntry: no MMIO. */
 static VOID AdEntry(VOID)
 {
     KeInitializeMutex(&gAdMx, 0);
@@ -233,10 +233,10 @@ static VOID AdPendClear(VOID)
     if (NT_SUCCESS(gAdClrSt)) gAdPend = FALSE;
 }
 
-/* ---------------- доступ до заліза ---------------- */
-/* __try тут ловить лише те, що Windows подає як виняток (напр. помилку трансляції зі знятим відображенням). Відмову самої шини
- * на ARM64 (SError / external abort: закритий XPU регістр, вимкнений домен) SEH НЕ ловить -- це bugcheck; від нього захищають
- * лише маркер Adsp_Pend (=> AutoKill на наступному буті) і попередній dry тих самих адрес на читання. */
+/* ---------------- hardware access ---------------- */
+/* __try here catches only what Windows raises as an exception (e.g. a translation fault with the mapping gone). A refusal of the bus itself
+ * on ARM64 (SError / external abort: register closed by the XPU, domain off) is NOT caught by SEH -- it is a bugcheck; against it help
+ * only the marker Adsp_Pend (=> AutoKill at the next boot) and the earlier dry read of the same addresses. */
 static int AdIoRd(void *Ctx, unsigned int Win, unsigned int Off, unsigned int *Val)
 {
     volatile ULONG *b = (Win < PA_W_N) ? gAdMap[Win] : NULL;
@@ -252,8 +252,8 @@ static int AdIoRd(void *Ctx, unsigned int Win, unsigned int Off, unsigned int *V
     return 1;
 }
 
-/* ЄДИНЕ місце запису в залізо в модулі. У збірці з ADSP_WR_ALLOWED 0 цієї функції немає (перевіряє adspmut.py: gcc -E).
- * Рубежі після PaWlOk: вікно відображене, екземпляр Live, зсув у межах вікна (cmd-db і RSC не пишуться ніколи). Про __try -- вище. */
+/* The ONLY place of a hardware write in the module. A build with ADSP_WR_ALLOWED 0 does not have this function (adspmut.py checks it: gcc -E).
+ * A barrier even after PaWlOk: window mapped, instance Live, offset inside the window (cmd-db and RSC are never written). About __try -- above. */
 #if ADSP_WR_ALLOWED
 static int AdIoWr(void *Ctx, unsigned int Win, unsigned int Off, unsigned int Val)
 {
@@ -261,8 +261,8 @@ static int AdIoWr(void *Ctx, unsigned int Win, unsigned int Off, unsigned int Va
     volatile ULONG *b = (Win < PA_W_N) ? gAdMap[Win] : NULL;
 
     UNREFERENCED_PARAMETER(Ctx);
-    if (b == NULL || !gAdLive) return 0;                     /* dry-відображення -- лише на читання; другий рубіж */
-    if (Off >= span[Win] || (Off & 3u) != 0) return 0;       /* поза вікном: сторінка відображена ширше, ніж дозволено писати */
+    if (b == NULL || !gAdLive) return 0;                     /* a dry mapping is read only; second barrier */
+    if (Off >= span[Win] || (Off & 3u) != 0) return 0;       /* outside the window: the mapped page is wider than what may be written */
     gAdWrMs = PepNowMs();
     __try {
         WRITE_REGISTER_ULONG(b + Off / 4u, Val);
@@ -297,7 +297,7 @@ static const PA_IO gAdIo = { NULL, AdIoRd,
 #if ADSP_WR_ALLOWED
     AdIoWr,
 #else
-    NULL,                                                    /* функції запису немає: PaWr з Live = 1 дав би PA_E_IO */
+    NULL,                                                    /* there is no write function: PaWr with Live = 1 would give PA_E_IO */
 #endif
     AdIoWait, AdIoNow };
 
@@ -312,8 +312,8 @@ static VOID AdUnmap(VOID)
     }
 }
 
-/* Сторінки MSGRAM і RSC (TCS0 у тій самій сторінці) -- на читання. Write (лише збірка з ADSP_WR_ALLOWED 1): ті самі сторінки
- * PAGE_READWRITE і сторінка IPCC. У збірці з 0 коду RW-відображення та відображення IPCC немає, Write => відмова. */
+/* The pages of MSGRAM and RSC (TCS0 is in the same page) -- for reading. Write (only a build with ADSP_WR_ALLOWED 1): the same pages
+ * PAGE_READWRITE and the IPCC page. A build with 0 has no code for the RW mapping or the IPCC mapping, Write => refusal. */
 static BOOLEAN AdMapPages(_In_ BOOLEAN Write)
 {
     PHYSICAL_ADDRESS pa;
@@ -348,8 +348,8 @@ static BOOLEAN AdMapPages(_In_ BOOLEAN Write)
     return TRUE;
 }
 
-/* ---------------- dry: маркер, відображення на читання, cmd-db, план ---------------- */
-/* Під gAdMx. TRUE => dry зроблено (результат у gAdDry); FALSE => повтор наступного разу або kill. */
+/* ---------------- dry: marker, read mapping, cmd-db, plan ---------------- */
+/* Under gAdMx. TRUE => dry done (result in gAdDry); FALSE => again next time, or kill. */
 static BOOLEAN AdDry(VOID)
 {
     PHYSICAL_ADDRESS pa;
@@ -358,16 +358,16 @@ static BOOLEAN AdDry(VOID)
     ULONG one = 1;
 
     if (gAdDryDone) return TRUE;
-    gAdPend = TRUE;                                          /* і якщо flush не вдався: значення вже може бути у вулику */
+    gAdPend = TRUE;                                          /* even if the flush failed: the value may already be in the hive */
     gAdPendSt = PepParamPut(L"Adsp_Pend", REG_DWORD, &one, sizeof(one));
     if (!NT_SUCCESS(gAdPendSt)) {
         AdSetWhy(AD_W_PEND);
         return FALSE;
     }
-    gAdDryDone = TRUE;                                       /* раз на бут, хай чим скінчиться */
+    gAdDryDone = TRUE;                                       /* once per boot, however it ends */
     gAdDryMs = PepNowMs();
     PaInit(&gAdDry, &gAdIo, 0);
-    gAdMapRc = RpRamCheck();                                 /* cmd-db не в RAM Windows (pipapep_rpmh.h) */
+    gAdMapRc = RpRamCheck();                                 /* cmd-db is not in the RAM of Windows (pipapep_rpmh.h) */
     scr = (gAdMapRc == 0) ? (AD_SCR *)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*scr), AD_TAG) : NULL;
     if (scr == NULL) {
         if (gAdMapRc == 0) gAdMapRc = RP_RC_POOL;
@@ -390,7 +390,7 @@ static BOOLEAN AdDry(VOID)
     MmUnmapIoSpace(db, PA_CMDDB_BYTES);
     ExFreePool(scr);
     AdUnmap();
-    if (gAdSeh != 0) {                                       /* виняток під час читання => авто-kill одразу (SError SEH не ловить) */
+    if (gAdSeh != 0) {                                       /* an exception while reading => auto kill at once (SEH does not catch an SError) */
         gAdWhy = AD_W_ERR;
         AdKill(FALSE);
         return TRUE;
@@ -400,8 +400,8 @@ static BOOLEAN AdDry(VOID)
     return TRUE;
 }
 
-/* Під gAdMx, після AdDry. Ключ стерто з диска ДО першого запису; RW-відображення; свіжий екземпляр Live.
- * У збірці з ADSP_WR_ALLOWED 0 тіла немає: gAdLive ніколи не стає TRUE. */
+/* Under gAdMx, after AdDry. The key is erased from the disk BEFORE the first write; RW mapping; a fresh Live instance.
+ * A build with ADSP_WR_ALLOWED 0 has no body here: gAdLive never becomes TRUE. */
 static BOOLEAN AdArm(VOID)
 {
 #if ADSP_WR_ALLOWED
@@ -416,10 +416,10 @@ static BOOLEAN AdArm(VOID)
         AdSetWhy(gAdKillNow ? gAdWhy : AD_W_DIRTY);
         return FALSE;
     }
-    /* Жодного запису без маркера на диску. Між dry і озброєнням тік міг зняти Adsp_Pend (минуло AD_CONFIRM_MS: сон / вихід з D0
-     * у режимі 2, повтор після невдачі в режимі 3) => ставимо знову (PepParamPut = запис + ZwFlushKey) ДО стирання ключа. */
+    /* No write without the marker on the disk. Between dry and arming the tick may have removed Adsp_Pend (AD_CONFIRM_MS passed: sleep / D0 exit
+     * in mode 2, a retry after a failure in mode 3) => set it again (PepParamPut = write + ZwFlushKey) BEFORE the key is erased. */
     if (!gAdPend) {
-        gAdPend = TRUE;                                      /* і якщо flush не вдався: значення вже може бути у вулику */
+        gAdPend = TRUE;                                      /* even if the flush failed: the value may already be in the hive */
         gAdPendSt = PepParamPut(L"Adsp_Pend", REG_DWORD, &one, sizeof(one));
     }
     if (!gAdPend || !NT_SUCCESS(gAdPendSt)) {
@@ -431,7 +431,7 @@ static BOOLEAN AdArm(VOID)
         AdSetWhy(AD_W_KEY);
         return FALSE;
     }
-    gAdKeyT = gAdKeyS = 0;                                   /* одноразовий: другого озброєння в цьому буті немає */
+    gAdKeyT = gAdKeyS = 0;                                   /* single use: no second arming in this boot */
     if (!AdMapPages(TRUE)) {
         gAdMapRc = RP_RC_MAP;
         AdSetWhy(AD_W_MAP);
@@ -455,7 +455,7 @@ static BOOLEAN AdArm(VOID)
 #endif
 }
 
-/* Після кожної дії Live: засувка помилки => AutoKill (без доступу до заліза). */
+/* After every Live action: error latch => AutoKill (no hardware access). */
 static VOID AdAfter(VOID)
 {
     if (gAdLive && (gAd.P.ErrAll != 0 || gAd.P.ErrQ != 0 || gAd.P.ErrT != 0) && !gAdKillNow) {
@@ -470,8 +470,8 @@ static BOOLEAN AdOther(VOID)
     return (BOOLEAN)(gRpMode != 0 || gEpsMode != 0);
 }
 
-/* ---------------- зупинка ---------------- */
-/* D0Exit (PASSIVE, ДО PepFailSafe(FS_D0EXIT)) і FailSafe з тіку: засувка до ребуту; автозняття раз і лише без Pin/Hold. */
+/* ---------------- stop ---------------- */
+/* D0Exit (PASSIVE, BEFORE PepFailSafe(FS_D0EXIT)) and FailSafe from the tick: a latch until the reboot; automatic release once and only without Pin/Hold. */
 static VOID AdD0Exit(VOID)
 {
     if (gAdMode == 0) return;
@@ -486,7 +486,7 @@ static VOID AdD0Exit(VOID)
     AdUnlock();
 }
 
-/* IRP_MJ_SHUTDOWN (PASSIVE): заліза не чіпає. Чисте вимкнення -- не причина для авто-kill. */
+/* IRP_MJ_SHUTDOWN (PASSIVE): does not touch the hardware. A clean shutdown is no reason for an auto kill. */
 static VOID AdShutdown(VOID)
 {
     if (gAdMode == 0 && !gAdPend) return;
@@ -496,7 +496,7 @@ static VOID AdShutdown(VOID)
     AdUnlock();
 }
 
-/* ---------------- pepif v2 (потік pipadsp, PASSIVE) ---------------- */
+/* ---------------- pepif v2 (thread of pipadsp, PASSIVE) ---------------- */
 static NTSTATUS AdIfRc(_In_ ULONG Fn, _In_ unsigned int r)
 {
     gAdIfLast = (Fn << 8) | r;
@@ -510,7 +510,7 @@ static NTSTATUS AdIfRc(_In_ ULONG Fn, _In_ unsigned int r)
     }
 }
 
-/* Замок узято. TRUE => gAd озброєний і дія дозволена. */
+/* The lock is held. TRUE => gAd is armed and the action is allowed. */
 static BOOLEAN AdIfReady(VOID)
 {
     if (gAdMode != 3 || gAdKillPar != 0 || gAdKillNow || gAdStop || AdOther()) return FALSE;
@@ -567,7 +567,7 @@ static NTSTATUS AdIfLoad(PVOID Ctx, ULONG Client, BOOLEAN On)
     return st;
 }
 
-/* Пін -- без заліза; приймається і після зупинки (щоб D0Exit, який уже чекає на замок, нічого не зняв). */
+/* Pin -- no hardware; accepted after the stop too (so that a D0Exit that already waits for the lock releases nothing). */
 static NTSTATUS AdIfPin(PVOID Ctx, ULONG Client)
 {
     NTSTATUS st = STATUS_DEVICE_NOT_READY;
@@ -587,19 +587,19 @@ static NTSTATUS AdIfPin(PVOID Ctx, ULONG Client)
 static VOID AdIfRef(PVOID Ctx) { UNREFERENCED_PARAMETER(Ctx); }
 static VOID AdIfDeref(PVOID Ctx) { UNREFERENCED_PARAMETER(Ctx); }
 
-/* IRP_MN_QUERY_INTERFACE з QcQueryInterface (PASSIVE). TRUE => GUID наш і оброблено. Рішення -- лише за тим, що прочитано в
- * DriverEntry: без режиму 3, дозволу збірки, ключа або з kill інтерфейсу немає (pipadsp => DSP_W_PEPIF, старту немає). */
+/* IRP_MN_QUERY_INTERFACE from QcQueryInterface (PASSIVE). TRUE => the GUID is ours and handled. Decided only by what was read in
+ * DriverEntry: without mode 3, the permission of the build, the key, or with kill there is no interface (pipadsp => DSP_W_PEPIF, no start). */
 static BOOLEAN AdQueryInterface(_In_ PIO_STACK_LOCATION S, _Out_ NTSTATUS *St)
 {
     const GUID *g = S->Parameters.QueryInterface.InterfaceType;
     AD_PEPIF *itf = (AD_PEPIF *)S->Parameters.QueryInterface.Interface;
 
     *St = STATUS_NOT_SUPPORTED;
-    if (gAdMode != 3 || g == NULL || !IsEqualGUID(g, &GUID_PIPADSP_PEPIF)) return FALSE;   /* не режим 3 => як .27 */
+    if (gAdMode != 3 || g == NULL || !IsEqualGUID(g, &GUID_PIPADSP_PEPIF)) return FALSE;   /* not mode 3 => as .27 */
     gAdQiN++;
     if (!AdCanWrite() || gAdKillPar != 0 || gAdKillNow || gAdStop || itf == NULL ||
         S->Parameters.QueryInterface.Size != sizeof(AD_PEPIF) || S->Parameters.QueryInterface.Version != AD_PEPIF_VERSION) {
-        return TRUE;                                         /* наш GUID, але відмова: далі по стеку не передаємо */
+        return TRUE;                                         /* our GUID, but refused: not passed down the stack */
     }
     RtlZeroMemory(itf, sizeof(*itf));
     itf->Size = (USHORT)sizeof(*itf);
@@ -616,27 +616,27 @@ static BOOLEAN AdQueryInterface(_In_ PIO_STACK_LOCATION S, _Out_ NTSTATUS *St)
     return TRUE;
 }
 
-/* 3.0.0.30: device interface pepif {5ceceab2} -- щоб pipadsp знайшов цей стек (IoGetDeviceInterfaces => QUERY_INTERFACE).
- * PepEvtDeviceAdd, ПІСЛЯ WdfDeviceCreate (PASSIVE). Рішення -- лише за тим, що прочитано в DriverEntry (ті самі умови, що в
- * AdQueryInterface, крім gAdStop, якого до DeviceAdd бути не може). KMDF сам вмикає інтерфейс, коли пристрій стартує, і вимикає при
- * видаленні. Невдача -- лише значення Adsp_DiSt: DeviceAdd її не бачить (PEP не можна лишити без пристрою). Раз на завантаження.
- * Поза збіркою бута E тіла немає; поза AdspMode 3 -- вихід першим рядком (жодного стану, значення, виклику). */
+/* 3.0.0.30: device interface pepif {5ceceab2} -- so that pipadsp finds this stack (IoGetDeviceInterfaces => QUERY_INTERFACE).
+ * PepEvtDeviceAdd, AFTER WdfDeviceCreate (PASSIVE). Decided only by what was read in DriverEntry (the same conditions as in
+ * AdQueryInterface except gAdStop, which cannot be set before DeviceAdd). KMDF itself enables the interface when the device starts and disables it on
+ * removal. A failure is only the value Adsp_DiSt: DeviceAdd does not see it (the PEP must not stay without a device). Once per load.
+ * Outside the build of boot E there is no body; outside AdspMode 3 the first line returns (no state, value or call). */
 static VOID AdDeviceAdd(_In_ WDFDEVICE Dev)
 {
 #if AD_SVC_BUILD
     if (gAdMode != 3) return;
     if (gAdDiSt != PEP_NOT_TRIED) return;
     if (AdCanWrite() && gAdKillPar == 0 && !gAdKillNow) {
-        if (AdOther()) gAdDiSt = AD_DI_OTHER;                /* EpssMode / RpmhMode != 0: pepif відмовляв би кожному виклику -- інтерфейсу немає */
+        if (AdOther()) gAdDiSt = AD_DI_OTHER;                /* EpssMode / RpmhMode != 0: pepif would refuse every call -- no interface */
         else gAdDiSt = WdfDeviceCreateDeviceInterface(Dev, &GUID_PIPADSP_PEPIF, NULL);
     }
-    AdTouch();                                               /* режим 3: Adsp_* (і Adsp_DiSt) на диск і без викликів pipadsp */
+    AdTouch();                                               /* mode 3: Adsp_* (and Adsp_DiSt) go to the disk even without calls of pipadsp */
 #else
     UNREFERENCED_PARAMETER(Dev);
 #endif
 }
 
-/* ---------------- самоперевірка бута C (режим 2), по кроку на тік, під gAdMx ---------------- */
+/* ---------------- self test of boot C (mode 2), one step per tick, under gAdMx ---------------- */
 static VOID AdSelfTest(VOID)
 {
     unsigned int r;
@@ -644,7 +644,7 @@ static VOID AdSelfTest(VOID)
     switch (gAdPhase) {
     case 0:
         if (!AdArm()) {
-            gAdPhase = 9;                                    /* лишилось dry; причина -- у Adsp_Why */
+            gAdPhase = 9;                                    /* dry only; the reason is in Adsp_Why */
             return;
         }
         r = PaLoad(&gAd, PA_CL_ADSP, 1u, gAdUpOk);
@@ -654,7 +654,7 @@ static VOID AdSelfTest(VOID)
         break;
     case 1:
         if (PepNowMs() - gAdHoldMs < AD_HOLD_MS) return;
-        r = PaLoad(&gAd, PA_CL_ADSP, 0u, gAdUpOk);           /* бут C без PAS: off шлеться ЗАВЖДИ (Pin / Hold тут немає) */
+        r = PaLoad(&gAd, PA_CL_ADSP, 0u, gAdUpOk);           /* boot C without PAS: off is ALWAYS sent (there is no Pin / Hold here) */
         gAdPhase = (r == PA_R_OK && gAd.P.QLoad == 2u) ? 2UL : 8UL;
         break;
     case 2:
@@ -673,14 +673,14 @@ static VOID AdSelfTest(VOID)
         return;
     }
     AdAfter();
-    if (gAdPhase == 8 && !gAdKillNow) {                      /* відмова без засувки (не мало б статися) */
+    if (gAdPhase == 8 && !gAdKillNow) {                      /* a refusal without a latch (should not happen) */
         gAdWhy = AD_W_ERR;
         AdKill(FALSE);
     }
 }
 
-/* Пізні ЧИТАННЯ після тайм-ауту COMPL (+1, +10, +60 с): лише PaRd (STATUS, CMD_STATUS, IRQ_STATUS), жодного запису; працюють і
- * після kill / засувки (заради діагностики), але не під час сну / вимкнення (gClean / gNoMmio). Замок як у решті тіку. */
+/* Late READS after a COMPL time-out (+1, +10, +60 s): only PaRd (STATUS, CMD_STATUS, IRQ_STATUS), no write; they work
+ * after kill / latch too (for diagnostics) but not during sleep / shutdown (gClean / gNoMmio). Locked like the rest of the tick. */
 static VOID AdLate(VOID)
 {
     if (!gAdLive || gAd.P.TLateOn == 0 || gAd.P.TLateN >= PA_LATE_N) return;
@@ -691,21 +691,21 @@ static VOID AdLate(VOID)
     AdUnlock();
 }
 
-/* Чи минув час зняття маркера. Остаточно -- лише під gAdMx і з часом, прочитаним під замком: gAdWrMs міняє потік pepif / D0Exit,
- * і «Now, узятий до замка, мінус новіший gAdWrMs» дало б велике беззнакове число, тобто хибне «пора». */
+/* Whether it is time to remove the marker. Final only under gAdMx and with a time read under the lock: gAdWrMs is changed by the pepif thread / D0Exit,
+ * and "Now taken before the lock minus a newer gAdWrMs" would be a huge unsigned number, that is a false "due". */
 static BOOLEAN AdPendDue(_In_ ULONG Now)
 {
     if (!gAdLive) return (BOOLEAN)(Now - gAdDryMs >= AD_CONFIRM_MS);
     return (BOOLEAN)(gAdWrMs != 0 && Now - gAdWrMs >= AD_PEND_WR_MS);
 }
 
-/* PepEvtTimer після RpTick (PASSIVE). AdspMode = 0 => одразу вихід. */
+/* PepEvtTimer after RpTick (PASSIVE). AdspMode = 0 => returns at once. */
 static VOID AdTick(VOID)
 {
     ULONG one = 1, now;
 
-    AdLate();                                                /* лише читання; до kill-гілки, бо вона виходить */
-    if (gAdKillNow) {                                        /* kill не на диску => повторюємо; маркер лишається */
+    AdLate();                                                /* reads only; before the kill branch, because that one returns */
+    if (gAdKillNow) {                                        /* kill is not on the disk => try again; the marker stays */
         if (!NT_SUCCESS(gAdKillSt)) {
             gAdKillSt = PepParamPut(L"Adsp_AutoKill", REG_DWORD, &one, sizeof(one));
             if (NT_SUCCESS(gAdKillSt)) {
@@ -717,9 +717,9 @@ static VOID AdTick(VOID)
     }
     if (gAdMode == 0) return;
     now = PepNowMs();
-    if (gAdPend && gAdDryDone && AdPendDue(now)) {           /* без замка -- лише підказка, чи брати замок */
-        AdLock();                                            /* рішення -- під замком: зупинку і свіжий запис видно лише тут */
-        if (!gAdStop && gAdPend && !gAdKillNow && AdPendDue(PepNowMs())) AdPendClear();   /* невдача => повтор наступного тіку */
+    if (gAdPend && gAdDryDone && AdPendDue(now)) {           /* without the lock -- only a hint whether to take the lock */
+        AdLock();                                            /* the decision is made under the lock: a stop and a fresh write are visible only here */
+        if (!gAdStop && gAdPend && !gAdKillNow && AdPendDue(PepNowMs())) AdPendClear();   /* failure => again at the next tick */
         AdUnlock();
         if (!gAdPend) AdTouch();
     }
@@ -731,22 +731,22 @@ static VOID AdTick(VOID)
         AdSetWhy(AD_W_KILL);
         return;
     }
-    if (gAdStop) {                                           /* без замка: лише відмова (TRUE не стає FALSE); дії нижче -- під замком */
+    if (gAdStop) {                                           /* without the lock: only a refusal (TRUE never becomes FALSE); the actions below are under the lock */
         AdSetWhy(AD_W_STOP);
         return;
     }
-    if (((ULONG)gFailSafe & ~AD_FS_POWER) != 0) {            /* FailSafe стався на будь-якому IRQL; знімаємо тут, PASSIVE */
+    if (((ULONG)gFailSafe & ~AD_FS_POWER) != 0) {            /* FailSafe happened at some IRQL; release here, PASSIVE */
         AdD0Exit();
         AdSetWhy(AD_W_STOP);
         return;
     }
-    if (gClean != 0 || gNoMmio != 0) return;                 /* сон / вимкнення: жодного MMIO з тіку */
+    if (gClean != 0 || gNoMmio != 0) return;                 /* sleep / shutdown: no MMIO from the tick */
     if (AdOther()) {
         AdSetWhy(AD_W_ONE);
         return;
     }
     if (!gAdDryDone) {
-        if (gAdMode == 3) return;                            /* сервіс: dry при першому виклику pepif */
+        if (gAdMode == 3) return;                            /* service: dry at the first pepif call */
         if ((LONG64)KeQueryInterruptTime() - gDrvStart < (LONG64)AD_DELAY_MS * 10000) {
             AdSetWhy(AD_W_WAIT);
             return;
@@ -762,7 +762,7 @@ static VOID AdTick(VOID)
     AdUnlock();
 }
 
-/* PepFlushLocked (PASSIVE). Модуль ніколи не вмикали і kill не було => жодного значення. */
+/* PepFlushLocked (PASSIVE). The module was never switched on and there was no kill => no value at all. */
 static VOID AdFlush(_In_ WDFKEY Key)
 {
     if (!gAdEver || InterlockedCompareExchange(&gAdDirty, 0, 0) <= 0) return;
@@ -786,7 +786,7 @@ static VOID AdFlush(_In_ WDFKEY Key)
     PutB(Key, L"Adsp_IfN", gAdIfN, sizeof(gAdIfN));
     PutU(Key, L"Adsp_QiN", gAdQiN);
 #if AD_SVC_BUILD
-    if (gAdMode == 3) PutU(Key, L"Adsp_DiSt", (ULONG)gAdDiSt);       /* 3.0.0.30: лише збірка E і лише режим 3 */
+    if (gAdMode == 3) PutU(Key, L"Adsp_DiSt", (ULONG)gAdDiSt);       /* 3.0.0.30: only build E and only mode 3 */
 #endif
     if (gAdDryDone) PutB(Key, L"Adsp_Dry", &gAdDry.P, sizeof(gAdDry.P));
     if (gAdLive) PutB(Key, L"Adsp_St", &gAd.P, sizeof(gAd.P));

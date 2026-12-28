@@ -1,11 +1,12 @@
-# pipapep 3.0.0.35 (Power Engine Plugin, ACPI\PIPA0002)
+# pipapep 3.0.0.46 (Power Engine Plugin, ACPI\PIPA0002)
 
 ## Summary
 
 | | |
 |---|---|
 | **What it does** | Boot-start Power Engine Plugin: device PEP whitelist, read-only EPSS/TSENS, CPU performance states with fail-safe and a stepped thermal limiter, Bluetooth UART clock; further modules (cmd-db/RPMh, sleep M0/M1/M2, DDR/BCM, ADSP rails) are off by default. |
-| **Status** | 3.0.0.35 booted on the tablet (17.12.2026: audio plays clean on UEFI r13a; default switches). Sleep and DDR/BCM voting are NOT done: read/log only, off by default |
+| **Status** | 3.0.0.46 has been on the tablet since 23 Dec 2026. **This text has not run there**: two small helpers were written anew (`pephelp.h`) and the comments were translated; every other token of the driver source is the same. Sleep and the memory clock modules are off by default; deep idle is not reached |
+| **Risk** | High. It loads at boot, sets CPU clocks, and with some switches votes for the memory clock and the audio processor's rails. A mistake can hang the tablet or keep Windows from starting. Keep the limits, and have the offline rollback below ready before you install it |
 | **Hardware ID** | `ACPI\PIPA0002` (`pep0-pipa0002.asl`) |
 | **License** | MIT |
 
@@ -15,7 +16,7 @@ Test-signed builds only (this repository ships no binaries): build it ([../../do
 
 ## Registry parameters
 
-`Parameters\PepMode` (bit table below), `Parameters\Enable`, and per-module switches (`TsCapMode`, `EpssMode`, `RpmhMode`, `Se6Enable`, `AdspMode`, `SleepM0`, `SlpStats`, `SlpQuiet`, `BcmMode`); see `pipapep.inf`. The INF sets every risky switch to 0 or leaves it absent (= off).
+`Parameters\PepMode` (bit table below), `Parameters\Enable`, and per-module switches (`TsCapMode`, `EpssMode`, `RpmhMode`, `Se6Enable`, `AdspMode`, `SleepM0`, `SlpStats`, `SlpQuiet`, `BcmMode`, `L3Read`); see `pipapep.inf`. The INF sets every risky switch to 0 or leaves it absent (= off).
 
 ## Build flavours and the ADSP key
 
@@ -72,14 +73,23 @@ Diagnostics: `Pep_*`, `Se6_*`, `Rpmh_*`, `TsCap_*`, `Epss_*` values under the de
 `tools/rpmh_read.py` decodes the `Rpmh_*` values, `test/pep18read.py` the thermal ring.
 
 Host tests (Linux, gcc/cc + Python 3): `bash test/run.sh` builds the pure-logic headers into host simulators
-(`thrsim`, `tscapsim`, `rpmhtest`, `rpmhdrv`, `epsssim`, `sstsim`, `bcmsim`, `slp0sim`) and runs the mutant checks (`pepboth.py`, `epssmut.py`,
+(`helptest`, `thrsim`, `tscapsim`, `l3sim`, `rpmhtest`, `rpmhdrv`, `epsssim`, `sstsim`, `bcmsim`, `slp0sim`) and runs the mutant checks (`pepboth.py`, `epssmut.py`,
 `tscapmut.py`, `adspmut.py`): every mutant must be caught. `tools/gen_se6_rcg.py` regenerates `se6_rcg_tbl.h`.
 
 PPM structures and IDs were checked against `pepfx.h` from WDK 10.0.26100. cmd-db layout facts come from the public
 Linux `drivers/soc/qcom/cmd-db.c`; no code was taken from it.
 
-Comments in the 3.0.0.28+ sources are partly in Ukrainian and refer to `NOTES.md` sections; that internal log is not in this repository.
-This tree is `sleep-m1-sprint` 5f86459 (the build CI run 50012098329) with only these changes: SPDX headers, one comment in `pipapep_adsp.h`
-and two host-test fixture constants in `test/adspsim.c` / `test/adspmut.py` replaced by neutral values (neither affects the binary). The static
-guards of that branch (`slp0guard.py`, `bcmguard.py`, `sstguard.py`) compare against git snapshots of earlier builds and are not part of this repository.
-The host tests were not run again after these edits on the laptop that prepared them (no C compiler there).
+`BcmMode` 2 (memory clock) writes only together with `BcmWriteOk` 1 and a confirmation in every start, stays below the temperature cap
+and goes back to the lowest level on any doubt; see the head of `pipapep_bcm.h`. `L3Read` 1 only reads the clock of the L3 cache.
+
+## What was checked, 28 Dec 2026
+
+- Translated sources against the build that is on the tablet: equal without comments, except for the two helpers and the SPDX lines.
+- `test/helptest.c`: the two helpers, 86 checks, and four broken versions of them are caught.
+- Not here: static checks that compare with builds which are not public.
+
+## Credit
+
+[NikkaGames/QualcommPEP](https://github.com/NikkaGames/QualcommPEP) (MIT, © 2026 Nika Okromtchedlishvili) helped to understand the
+interface: the names of the `PEP_DPM_*` notifications, the shape of the calls into the framework and the interface GUIDs in
+`pipapep_qc.h`. No block of its code is in this driver.

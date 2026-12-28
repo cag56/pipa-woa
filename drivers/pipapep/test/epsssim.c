@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /*
- * epsssim.c — хост-тест чистої логіки модуля «EPSS напряму» (../pepepss.h + ../peptscap.h), 3.0.0.27, NOTES §10.27.
- * Збирає epssmut.py з -DEPS_WR_ALLOWED=1 (режим 2 у логіці); epssoff.c — без нього, як драйвер. Не входить у драйвер.
+ * epsssim.c — host test of the pure logic of the "EPSS direct" module (../pepepss.h + ../peptscap.h), 3.0.0.27.
+ * Builds with epssmut.py using -DEPS_WR_ALLOWED=1 (mode 2 in the logic); epssoff.c builds without it, like the driver. Not part of the driver.
  */
 #include <stdio.h>
 #include <string.h>
@@ -40,7 +40,7 @@ int main(void)
     unsigned int d, i, t;
     int temps[3];
 
-    /* ---- режим ---- */
+    /* ---- mode ---- */
     c = Parse(0, 0, 0, 0, 0, 0); CHECK(c.Mode == 0 && c.Rej == 0, "absent => 0");
     c = Parse(EPS_P_MODE, 0, 0, 0, 0, 0); CHECK(c.Mode == 0 && c.Rej == 0, "0 => 0");
     c = Parse(EPS_P_MODE, 1, 0, 0, 0, 0); CHECK(c.Mode == 1 && c.Rej == 0, "1 => 1");
@@ -60,7 +60,7 @@ int main(void)
     c = Parse(EPS_P_IDX, 0, 0, 16, 12, 10); CHECK(c.Idx[1] == 9 && c.Idx[0] == 13 && c.Rej == EPS_P_IDX, "gold 12 > hard max");
     c = Parse(EPS_P_IDX, 0, 0, 16, 11, 11); CHECK(c.Idx[2] == 8 && c.Idx[0] == 13 && c.Rej == EPS_P_IDX, "prime 11 > hard max");
     c = Parse(EPS_P_IDX, 0, 0, 0xFF, 0, 0); CHECK(c.Idx[0] == 13 && c.Rej == EPS_P_IDX, "0xFF");
-    {   /* межа рядків: таблиця з 10 рядками => 10 відкинуто, 9 прийнято, типові обрізано до rows-1 */
+    {   /* row limit: a table with 10 rows => 10 rejected, 9 accepted, typical trimmed to rows-1 */
         unsigned int small[3] = { 10, 10, 10 };
         EPS_RAW r; memset(&r, 0, sizeof(r));
         r.Have = EPS_P_IDX; r.Idx[0] = 9; r.Idx[1] = 9; r.Idx[2] = 9;
@@ -69,7 +69,7 @@ int main(void)
         EpsParse(&r, small, &c); CHECK(c.Rej == EPS_P_IDX && c.Idx[0] == 9 && c.Idx[1] == 9 && c.Idx[2] == 8, "rows rejected, default clipped %u %u %u", c.Idx[0], c.Idx[1], c.Idx[2]);
     }
 
-    /* ---- ворота: кожна умова і порядок ---- */
+    /* ---- gates: each condition and the order ---- */
     CHECK(EpsGate(0, 1, EPS_W_HOT, 1, 1, 0, 1, 0) == EPS_W_OFF, "off first");
     CHECK(EpsGate(2, 1, EPS_W_HOT, 1, 1, 0, 1, 0) == EPS_W_KILL, "kill");
     CHECK(EpsGate(1, 0, EPS_W_HOT, 1, 1, 0, 1, 0) == EPS_W_LOG, "log");
@@ -83,7 +83,7 @@ int main(void)
     CHECK(EpsGate(3, 0, 0, 0, 0, 1, 0, 1) == EPS_W_LOG, "mode 3 never writes");
     CHECK(EpsModeDown(2, 1) == 1 && EpsModeDown(1, 2) == 1 && EpsModeDown(2, 0) == 0 && EpsModeDown(0, 2) == 0, "mode down only");
 
-    /* ---- ціль ---- */
+    /* ---- target ---- */
     c = Parse(EPS_P_IDX, 0, 0, 16, 11, 10);
     CHECK(EpsTarget(&c, 0, 16, 17, TSC_NOCAP) == 16, "no caps");
     CHECK(EpsTarget(&c, 0, 12, 17, TSC_NOCAP) == 12, "PepMaxIdx");
@@ -91,10 +91,10 @@ int main(void)
     CHECK(EpsTarget(&c, 2, 20, 21, 6) == 6, "tsens cap");
     CHECK(EpsTarget(&c, 0, 16, 5, TSC_NOCAP) == 4, "rows-1");
     CHECK(EpsTarget(&c, 0, 16, 0, TSC_NOCAP) == EPS_NONE, "rows 0");
-    c.Idx[2] = 20;                                              /* навіть якщо Idx обійшов EpsParse — жорстка стеля */
+    c.Idx[2] = 20;                                              /* even if Idx bypassed EpsParse -- hard ceiling */
     CHECK(EpsTarget(&c, 2, 20, 21, TSC_NOCAP) == 10, "hard max inside target");
 
-    /* ---- гаряче ---- */
+    /* ---- hot ---- */
     temps[0] = 849; temps[1] = TSC_NONE; temps[2] = 600;
     CHECK(EpsHot(temps, 849, 850) == 0, "849 not hot");
     CHECK(EpsHot(temps, 850, 850) == 1, "tAll 850 hot");
@@ -103,7 +103,7 @@ int main(void)
     temps[2] = 600; temps[1] = 900; CHECK(EpsHot(temps, 0, 850) == 1, "gold hot");
     temps[0] = temps[1] = temps[2] = TSC_NONE; CHECK(EpsHot(temps, TSC_NONE, 850) == 0, "all none");
 
-    /* ---- смуги, LMh, сторонній запис ---- */
+    /* ---- bands, LMh, foreign write ---- */
     CHECK(EpsBand(599) == 0 && EpsBand(600) == 1 && EpsBand(699) == 1 && EpsBand(700) == 2 && EpsBand(749) == 2, "bands lo");
     CHECK(EpsBand(750) == 3 && EpsBand(799) == 3 && EpsBand(800) == 4 && EpsBand(849) == 4 && EpsBand(850) == 5, "bands mid");
     CHECK(EpsBand(899) == 5 && EpsBand(900) == 6 && EpsBand(1250) == 6 && EpsBand(-200) == 0 && EpsBand(TSC_NONE) == 7, "bands hi");
@@ -113,7 +113,7 @@ int main(void)
     CHECK(EpsForeign(0, 0, 13, 13) == 0 && EpsForeign(0, 0, 14, 13) == 1, "foreign");
     CHECK(EpsForeign(1, 0, 14, 13) == 0 && EpsForeign(0, 1, 14, 13) == 0, "foreign: ours/E2");
 
-    /* ---- разом із peptscap.h: ціль за рівнями 75/80 °C (стелі TsCapIdx1/2) ---- */
+    /* ---- together with peptscap.h: target by 75/80 °C levels (TsCapIdx1/2 ceilings) ---- */
     c = Parse(EPS_P_IDX, 0, 0, 16, 11, 10);
     for (d = 0; d < 3; d++) {
         unsigned int safe = (d == 0) ? 13 : 0, want1[3] = { 13, 9, 8 }, want2[3] = { 10, 7, 6 };
@@ -137,10 +137,10 @@ int main(void)
         t = EpsTarget(&c, d, kRows[d] - 1, kRows[d], TscDomCap(&tc, &s, d, safe, kRows[d]));
         CHECK(s.Fault == 1 && t == safe, "dom %u fault => <= UEFI row (%u)", d, t);
     }
-    /* типова ціль ніколи не вища за рівень 1 TSENS-капу => сам по собі рівень 1 її не знижує */
+    /* typical target is never above TSENS cap level 1 => level 1 alone does not lower it */
     c = Parse(0, 0, 0, 0, 0, 0);
     for (d = 0; d < 3; d++) CHECK(c.Idx[d] == tc.Idx1[d], "default = TsCapIdx1 dom %u", d);
 
-    printf("epsssim: %d перевірок, %d збоїв\n", gChecks, gFail);
+    printf("epsssim: %d checks, %d failures\n", gChecks, gFail);
     return gFail ? 1 : 0;
 }

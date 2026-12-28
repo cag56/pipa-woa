@@ -10,12 +10,19 @@ cc -std=c99 -O2 -Wall -Wextra -Wconversion -Werror -DTSC_CAP_ALLOWED=1 -o "$B/ts
 cc -std=c99 -O1 -g -Wall -Wextra -Werror "${SAN[@]}" -o "$B/rpmhtest" "$T/rpmhtest.c" && timeout 120 "$B/rpmhtest"
 cc -std=gnu99 -O1 -g -Wall -Wno-unused-function -Wno-multichar -pthread "${SAN[@]}" -o "$B/rpmhdrv" "$T/rpmhdrv.c" && timeout 120 "$B/rpmhdrv"
 python3 -I "$T/pepboth.py" "$B/both"
-# 3.0.0.35 modules (sleep M0/M1/M2, DDR/BCM, ADSP rails): host models
+# the two small helpers, and four broken versions of them that the test has to catch
+cc -std=gnu99 -O1 -g -Wall -Wextra -Werror -pthread "${SAN[@]}" -o "$B/helptest" "$T/helptest.c" && timeout 120 "$B/helptest"
+for m in 1 2 3 4; do
+  cc -std=gnu99 -O1 -pthread -DHELP_MUTANT=$m -o "$B/helpmut" "$T/helptest.c"
+  if timeout 120 "$B/helpmut" > /dev/null; then echo "helptest: mutant $m was not caught"; exit 1; fi
+done
+echo "helptest: 4 mutants caught"
+# modules for sleep (M0/M1/M2), DDR/BCM, L3 and the ADSP rails: host models
 cc -std=gnu99 -O1 -g -Wall -Wextra -Werror "${SAN[@]}" -o "$B/sstsim" "$T/sstsim.c" && timeout 120 "$B/sstsim"
 cc -std=gnu99 -O1 -g -Wall -Wextra -Werror -Wno-unused-function "${SAN[@]}" -o "$B/bcmsim" "$T/bcmsim.c" && timeout 120 "$B/bcmsim"
 cc -std=gnu99 -O1 -g -Wall -Wextra -Werror "${SAN[@]}" -o "$B/slp0sim" "$T/slp0sim.c" && timeout 120 "$B/slp0sim"
+cc -std=gnu99 -O1 -g -Wall -Wextra -Wno-unused-function "${SAN[@]}" -o "$B/l3sim" "$T/l3sim.c" && timeout 120 "$B/l3sim"
 python3 -I "$T/adspmut.py" "$B/adsp"
-# not run here: the static guards (slp0guard/bcmguard/sstguard) need git snapshots of earlier builds (branch sleep-m1-sprint)
 python3 -I "$T/epssmut.py" "$B/epss"
 python3 -I "$T/tscapmut.py" "$B/tscap"
 echo "pipapep host tests: OK"

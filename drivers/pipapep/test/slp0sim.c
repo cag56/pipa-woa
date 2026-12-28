@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 /*
- * slp0sim.c — хост-тест модуля сну M0 (pepslp0.h, pipapep 3.0.0.32, NOTES §10.32). Не входить у збірку драйвера.
- * Запуск: cc -std=gnu99 -Wall -fsanitize=address,undefined -o slp0sim pipapep/test/slp0sim.c && ./slp0sim
+ * slp0sim.c - host test of the sleep module M0 (pepslp0.h, pipapep 3.0.0.32). Not part of the driver build.
+ * Run: cc -std=gnu99 -Wall -fsanitize=address,undefined -o slp0sim slp0sim.c && ./slp0sim
  *
- * Частина 1 «вимкнено = 0 змін»: для SleepM0 відсутній / 0 / 2 / 0xFFFFFFFF жоден виклик не змінює ЖОДНОГО байта стану
- *   (крім Raw/On у Slp0Init), Slp0FlushOk = 0 (дампу немає). Вхідні масиви ядра лише читаються (const) і не змінюються.
- * Частина 2 «увімкнено»: причини REGISTER, переповнення, гістограма 0x25/0x26 і час, Veto, epoch, 0x27/0x28, F/D-стани.
+ * Part 1 "off = 0 changes": with SleepM0 absent / 0 / 2 / 0xFFFFFFFF no call changes a SINGLE byte of the state
+ *   (except Raw/On in Slp0Init), Slp0FlushOk = 0 (no dump). The input arrays of the kernel are only read (const) and do not change.
+ * Part 2 "on": reasons of REGISTER, overflow, histogram of 0x25/0x26 and time, Veto, epoch, 0x27/0x28, F/D-states.
  */
 #include <stdio.h>
 #include <string.h>
@@ -42,7 +42,7 @@ int main(void)
     slp_u st[3] = { 0, 2, 17 }, stc[3];
     slp_u i;
 
-    /* ---- 1. вимкнено: 0 змін ---- */
+    /* ---- 1. off: 0 changes ---- */
     for (i = 0; i < sizeof(raws) / sizeof(raws[0]); i++) {
         memset(&S, 0, sizeof(S));
         Slp0Init(&S, raws[i]);
@@ -55,13 +55,13 @@ int main(void)
         CHECK(memcmp(&S, &Z, sizeof(S)) == 0, "raw 0x%lx: state changed while off", (unsigned long)raws[i]);
         CHECK(!Slp0FlushOk(&S), "raw 0x%lx: flush allowed while off", (unsigned long)raws[i]);
     }
-    /* стан після нулів (до PepReadParameters / ключ не відкрився) — теж вимкнено */
+    /* the state after zeros (before PepReadParameters / the key could not be opened) is off too */
     memset(&S, 0, sizeof(S));
     Drive(&S, st, 3);
     memset(&Z, 0, sizeof(Z));
     CHECK(memcmp(&S, &Z, sizeof(S)) == 0 && !Slp0FlushOk(&S), "zero state must stay inert");
 
-    /* ---- 2. увімкнено ---- */
+    /* ---- 2. on ---- */
     memset(&S, 0, sizeof(S));
     Slp0Init(&S, 1);
     CHECK(S.On == 1, "SleepM0=1 must enable");
@@ -76,7 +76,7 @@ int main(void)
     CHECK(Slp0WhyChar(0) == 'A' && Slp0WhyChar(1) == '1' && Slp0WhyChar(4) == '4' && Slp0WhyChar(9) == '?', "why char");
     CHECK(S.LpiPre[0] == 20 && S.LpiPre[2] == 20 && S.LpiCpl[0] == 20 && S.LpiCpl[2] == 20, "lpi hist");
     CHECK(S.LpiAcc[0] == 100 && S.LpiAcc[2] == 100, "lpi acc %lld", (long long)S.LpiAcc[0]);
-    CHECK(S.LpiBad == 20 + 20 + 20, "lpi bad %ld", (long)S.LpiBad);   /* 17 у Pre і Cpl + NULL-масив */
+    CHECK(S.LpiBad == 20 + 20 + 20, "lpi bad %ld", (long)S.LpiBad);   /* 17 in Pre and Cpl + a NULL array */
     CHECK(S.LpiPreN0 == 20 && S.LpiCplN0 == 20 && S.LpiCntLast == 2, "lpi n0/last");
     CHECK(S.Veto == 20, "veto counts our non-success status: %ld", (long)S.Veto);
     CHECK(S.EpochOn == 10 && S.EpochOff == 10 && S.EpochAcc == 1000 && S.EpochIn == 0, "epoch %lld", (long long)S.EpochAcc);
@@ -89,13 +89,13 @@ int main(void)
     CHECK(Slp0FlushOk(&S), "flush after resume");
     Slp0Epoch(&S, 1, 1);
     CHECK(!Slp0FlushOk(&S), "no flush inside epoch");
-    Slp0Epoch(&S, 0, 0);                                  /* час назад — не додаємо */
+    Slp0Epoch(&S, 0, 0);                                  /* time goes back: not added */
     CHECK(S.EpochAcc == 1000 && Slp0FlushOk(&S), "epoch exit");
     Slp0Sys(&S, 1, 1);
     CHECK(!Slp0FlushOk(&S), "no flush inside system state");
-    Slp0Epoch(&S, 0, 50);                                 /* вихід з epoch без входу */
+    Slp0Epoch(&S, 0, 50);                                 /* leaving an epoch without having entered */
     CHECK(S.EpochAcc == 1000, "epoch exit without enter");
 
-    printf("slp0sim: %d перевірок, %d збоїв\n", gChecks, gFail);
+    printf("slp0sim: %d checks, %d failures\n", gChecks, gFail);
     return gFail != 0;
 }

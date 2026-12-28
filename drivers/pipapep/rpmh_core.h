@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: MIT
 /*
- * rpmh_core.h -- 3.0.0.25 (NOTES §10.25): чистий розбір cmd-db (Qualcomm command DB), без WDK і без прямого MMIO.
- * Включають pipapep_rpmh.h (драйвер) і test/rpmhtest.c (хост): тестується ТОЙ САМИЙ код.
+ * rpmh_core.h -- 3.0.0.25: pure cmd-db (Qualcomm command DB) parser, no WDK and no direct MMIO.
+ * Included by pipapep_rpmh.h (driver) and test/rpmhtest.c (host): the SAME code is tested.
  *
- * Код написано з нуля. Факти формату: Linux drivers/soc/qcom/cmd-db.c (struct cmd_db_header / rsc_hdr / entry_header;
- * сам код GPL-2.0 НЕ копіювався); QualcommPEP SystemLibs/CmdDb (MIT, (c) 2026 Nika Okromtchedlishvili) -- лише як друге
- * джерело тих самих чисел, рядків коду не взято; ios-umi 0235 (APSL 2.0) -- лише факт «той самий ресурс може стояти двічі
- * під двома заголовками слейва; однакова адреса -- прийняти, різна -- відмова».
+ * Written from scratch. Facts of the format: Linux drivers/soc/qcom/cmd-db.c (struct cmd_db_header / rsc_hdr / entry_header;
+ * the GPL-2.0 code itself was NOT copied); QualcommPEP SystemLibs/CmdDb (MIT, (c) 2026 Nika Okromtchedlishvili) -- only as a second
+ * source of the same numbers, no lines of code were taken; ios-umi 0235 (APSL 2.0) -- only the fact "one resource may stand twice
+ * under two slave headers; the same address -- accept, different -- refuse".
  *
- *   +0 u32 version, +4 байти DB 30 03 0C, +8 8 x rsc_hdr, +136 checksum (не використовується), +140 reserved, +144 data[]
- *   rsc_hdr (16):  u16 slv_id, header_offset, data_offset, cnt, version, rsv[3]; slv_id 0 = кінець списку (як у Linux)
- *   entry   (24):  u8 id[8], u32 priority[2], u32 addr, u16 len, u16 offset; зміщення -- від data[]
+ *   +0 u32 version, +4 DB bytes 30 03 0C, +8 8 x rsc_hdr, +136 checksum (unused), +140 reserved, +144 data[]
+ *   rsc_hdr (16):  u16 slv_id, header_offset, data_offset, cnt, version, rsv[3]; slv_id 0 = end of list (as in Linux)
+ *   entry   (24):  u8 id[8], u32 priority[2], u32 addr, u16 len, u16 offset; offsets are relative to data[]
  *
- * Усе читання -- через Rd (зміщення й довжина кратні 4) і лише туди, куди вказують перевірені заголовки; кожен діапазон
- * звірено з Size ДО читання. Решти області 0x20000 не торкаємось. Помилка заголовка => його пропущено, Rc = RPDB_E_HDR;
- * помилка запису => прапорець у записі. «Годиться для голосу» -- лише RpDbUsable().
+ * All reads go through Rd (offset and length multiples of 4) and only where validated headers point; every range is
+ * checked against Size BEFORE reading. The rest of the 0x20000 area is not touched. Header error => header skipped, Rc = RPDB_E_HDR;
+ * entry error => flag in the record. "Fit for voting" is decided only by RpDbUsable().
  */
 #pragma once
 
@@ -23,7 +23,7 @@
 #define RPDB_ENT_BYTES    24u
 #define RPDB_SLV_N        8u
 #define RPDB_SIZE_MAX     0x20000u
-#define RPDB_REC_MAX      384u           /* більше записів => RPDB_E_MANY, жодного запису не читаємо */
+#define RPDB_REC_MAX      384u           /* more records => RPDB_E_MANY, no record is read */
 #define RPDB_AUX_MAX      32u
 
 #define RPDB_SLV_ARC      3u
@@ -34,43 +34,43 @@
 #define RPDB_E_ARG        1u
 #define RPDB_E_SIZE       2u
 #define RPDB_E_MAGIC      3u
-#define RPDB_E_HDR        4u             /* є биті заголовки (HdrErr); решту розібрано */
+#define RPDB_E_HDR        4u             /* corrupt headers present (HdrErr); the rest was parsed */
 #define RPDB_E_MANY       5u
 #define RPDB_E_EMPTY      6u
-#define RPDB_E_READ       7u             /* Rd відмовив (час / вимкнення): таблиця неповна */
+#define RPDB_E_READ       7u             /* Rd refused (time / shutdown): table incomplete */
 
-#define RPDB_F_DUP_SAME   0x01u          /* те саме ім'я ще раз, адреса та сама -- прийнятно */
-#define RPDB_F_DUP_DIFF   0x02u          /* те саме ім'я з ІНШОЮ адресою -- відмова */
-#define RPDB_F_NAME       0x04u          /* порожнє / недруковане ім'я */
-#define RPDB_F_ADDR       0x08u          /* адреса 0, не кратна 4 або слейв у адресі (біти 19:16) != slv_id заголовка */
-#define RPDB_F_AUX        0x10u          /* aux виходить за межі; не читали */
+#define RPDB_F_DUP_SAME   0x01u          /* same name again, same address -- acceptable */
+#define RPDB_F_DUP_DIFF   0x02u          /* same name with a DIFFERENT address -- reject */
+#define RPDB_F_NAME       0x04u          /* empty / non-printable name */
+#define RPDB_F_ADDR       0x08u          /* address 0, not a multiple of 4, or slave in address (bits 19:16) != header slv_id */
+#define RPDB_F_AUX        0x10u          /* aux out of bounds; not read */
 #define RPDB_F_BAD        (RPDB_F_DUP_DIFF | RPDB_F_NAME | RPDB_F_ADDR | RPDB_F_AUX)
 
-typedef int (*RPDB_RD)(void *Ctx, unsigned int Off, unsigned int *Dst, unsigned int Words);   /* 0 => відмова */
+typedef int (*RPDB_RD)(void *Ctx, unsigned int Off, unsigned int *Dst, unsigned int Words);   /* 0 => refused */
 
-typedef struct RPDB_REC {                /* 28 байт; REG_BINARY Rpmh_Tab */
+typedef struct RPDB_REC {                /* 28 bytes; REG_BINARY Rpmh_Tab */
     unsigned char  Id[8];
     unsigned int   Addr;
-    unsigned char  Hdr, Slv;             /* індекс заголовка 0..7, slv_id */
+    unsigned char  Hdr, Slv;             /* header index 0..7, slv_id */
     unsigned short Flags, AuxLen, AuxOff;
-    unsigned char  Aux[8];               /* перші байти aux */
+    unsigned char  Aux[8];               /* first aux bytes */
 } RPDB_REC;
 
-typedef struct RPDB_WANT {               /* 52 байти; REG_BINARY Rpmh_Want */
+typedef struct RPDB_WANT {               /* 52 bytes; REG_BINARY Rpmh_Want */
     unsigned char  Id[8];
-    unsigned int   Addr;                 /* перший збіг; 0 -- немає */
+    unsigned int   Addr;                 /* first match; 0 = none */
     unsigned short N, Flags, AuxLen, Usable;
     unsigned char  Aux[RPDB_AUX_MAX];
 } RPDB_WANT;
 
 typedef struct RPDB_STAT {               /* 20 DWORD; REG_BINARY Rpmh_Stat */
-    unsigned int Rc, Version, Magic, HdrN, HdrErr;      /* HdrErr -- маска битих заголовків */
-    unsigned int SlvRep;                 /* маска заголовків, чий slv_id уже був (дублікат заголовка слейва) */
+    unsigned int Rc, Version, Magic, HdrN, HdrErr;      /* HdrErr = mask of corrupt headers */
+    unsigned int SlvRep;                 /* mask of headers whose slv_id was already seen (duplicate slave header) */
     unsigned int Total, Arc, Vrm, Bcm, Other;
-    unsigned int VrmF;                   /* VRM, чия PMIC-літера 'f' (smpfN/ldofN = PM8009): 0 => рейок F у cmd-db немає */
-    unsigned int DupSame, DupDiff, BadEnt;              /* записи з відповідним прапорцем (рахуються обидва дублікати) */
+    unsigned int VrmF;                   /* VRMs whose PMIC letter is 'f' (smpfN/ldofN = PM8009): 0 => no F rails in cmd-db */
+    unsigned int DupSame, DupDiff, BadEnt;              /* records with the matching flag (both duplicates are counted) */
     unsigned int WantOk, WantMiss, WantBad;
-    unsigned int MaxOff;                 /* найдальший прочитаний байт + 1 */
+    unsigned int MaxOff;                 /* farthest byte read + 1 */
     unsigned int Rsv;
 } RPDB_STAT;
 
@@ -79,7 +79,7 @@ static unsigned int RpU16(const unsigned int *W, unsigned int Byte)
     return (W[Byte / 4u] >> ((Byte & 2u) * 8u)) & 0xFFFFu;
 }
 
-/* Єдиний шлях до пам'яті: межі Size, вирівнювання, MaxOff. */
+/* The only path to memory: Size bounds, alignment, MaxOff. */
 static int RpRd(RPDB_RD Rd, void *Ctx, unsigned int Size, unsigned int Off, unsigned int *Dst, unsigned int Words,
                 RPDB_STAT *St)
 {
@@ -107,15 +107,15 @@ static int RpNameBad(const unsigned char *Id)
     return 0;
 }
 
-/* Ресурс можна було б використати: знайдено, жодного поганого прапорця, адресу перевірено. */
+/* The resource could be used: found, no bad flags, address validated. */
 static int RpDbUsable(const RPDB_WANT *W)
 {
     return W->N != 0 && W->Addr != 0 && (W->Flags & RPDB_F_BAD) == 0;
 }
 
 /*
- * Hdr -- куди покласти сирий заголовок (36 DWORD). Rec -- RPDB_REC_MAX записів. Want[i].Id заповнює викликач.
- * Size -- розмір області (кратний 4, <= RPDB_SIZE_MAX). Повертає St->Rc.
+ * Hdr -- where to put the raw header (36 DWORD). Rec -- RPDB_REC_MAX records. Want[i].Id is filled by the caller.
+ * Size -- area size (multiple of 4, <= RPDB_SIZE_MAX). Returns St->Rc.
  */
 static unsigned int RpDbScan(RPDB_RD Rd, void *Ctx, unsigned int Size, unsigned int *Hdr, RPDB_REC *Rec, RPDB_WANT *Want,
                              unsigned int WantN, RPDB_STAT *St)
@@ -134,14 +134,14 @@ static unsigned int RpDbScan(RPDB_RD Rd, void *Ctx, unsigned int Size, unsigned 
     for (i = 0; i < RPDB_HDR_BYTES / 4u; i++) Hdr[i] = 0;
     if (Size < RPDB_HDR_BYTES || Size > RPDB_SIZE_MAX || (Size & 3u) != 0) return St->Rc = RPDB_E_SIZE;
 
-    /* спершу лише version+magic: не та область => більше нічого не читаємо */
+    /* first only version+magic: wrong area => nothing else is read */
     if (!RpRd(Rd, Ctx, Size, 0, Hdr, 2, St)) return St->Rc = RPDB_E_READ;
     St->Version = Hdr[0];
     St->Magic = Hdr[1];
     if (Hdr[1] != RPDB_MAGIC) return St->Rc = RPDB_E_MAGIC;
     if (!RpRd(Rd, Ctx, Size, 8, Hdr + 2, RPDB_HDR_BYTES / 4u - 2u, St)) return St->Rc = RPDB_E_READ;
 
-    for (h = 0; h < RPDB_SLV_N; h++) {                       /* прохід 1: лише заголовки, без читання записів */
+    for (h = 0; h < RPDB_SLV_N; h++) {                       /* pass 1: headers only, no record reads */
         unsigned int b = 8u + 16u * h, slv = RpU16(Hdr, b), ent = RPDB_HDR_BYTES + RpU16(Hdr, b + 2u);
         unsigned int aux = RPDB_HDR_BYTES + RpU16(Hdr, b + 4u), cnt = RpU16(Hdr, b + 6u);
         if (slv == 0) break;
@@ -178,13 +178,13 @@ static unsigned int RpDbScan(RPDB_RD Rd, void *Ctx, unsigned int Size, unsigned 
             if (r->Addr == 0 || (r->Addr & 3u) != 0 || (r->Addr >> 16) != slv) r->Flags |= RPDB_F_ADDR;
             for (k = 0; k < sizeof(aw) / sizeof(aw[0]); k++) aw[k] = 0;
             if (r->AuxLen != 0) {
-                unsigned int a = aux + r->AuxOff;            /* <= 144 + 2 * 65535: без переповнення */
+                unsigned int a = aux + r->AuxOff;            /* <= 144 + 2 * 65535: no overflow */
                 if (a > Size || r->AuxLen > Size - a) {
                     r->Flags |= RPDB_F_AUX;
                 } else {
                     n = (r->AuxLen < RPDB_AUX_MAX) ? r->AuxLen : RPDB_AUX_MAX;
                     sh = a & 3u;
-                    /* Size кратний 4, тож округлення вгору не виходить за межі (RpRd усе одно перевіряє) */
+                    /* Size is a multiple of 4, so rounding up stays in bounds (RpRd checks anyway) */
                     if (!RpRd(Rd, Ctx, Size, a - sh, aw, (sh + n + 3u) / 4u, St)) return St->Rc = RPDB_E_READ;
                 }
             }
@@ -200,7 +200,7 @@ static unsigned int RpDbScan(RPDB_RD Rd, void *Ctx, unsigned int Size, unsigned 
             else St->Other++;
             for (j = 0; j < WantN; j++) {
                 if (!RpIdEq(Want[j].Id, r->Id)) continue;
-                if (Want[j].N == 0) {                        /* перший збіг -- як Linux; дублікати -- прапорцями нижче */
+                if (Want[j].N == 0) {                        /* first match -- as Linux; duplicates -- via flags below */
                     Want[j].Addr = r->Addr;
                     Want[j].AuxLen = r->AuxLen;
                     for (k = 0; k < n; k++) Want[j].Aux[k] = RP_AUXB(k);
@@ -226,7 +226,7 @@ static unsigned int RpDbScan(RPDB_RD Rd, void *Ctx, unsigned int Size, unsigned 
     }
     St->Rc = (St->HdrErr != 0) ? RPDB_E_HDR : ((St->Total == 0) ? RPDB_E_EMPTY : RPDB_OK);
     for (j = 0; j < WantN; j++) {
-        /* биті заголовки => дублікат міг лишитись непрочитаним, тож нічого не вважаємо придатним */
+        /* corrupt headers => a duplicate may have stayed unread, so nothing is considered usable */
         Want[j].Usable = (unsigned short)(St->Rc == RPDB_OK && RpDbUsable(&Want[j]));
         if (Want[j].Usable != 0) St->WantOk++;
         else if (Want[j].N == 0) St->WantMiss++;
